@@ -14,8 +14,13 @@ the conditional ZZ phases of the two halves add up: the target accumulates
 :math:`2\\pi\\zeta w` per half-wait :math:`w`.
 Finally, an :math:`R_Y(\\pi/2)` rotation is applied and :math:`\\zeta` is extracted from the
 fringe frequency of the target population.
+
+Reference:
+    - Ku et al., "Suppression of Unwanted ZZ Interactions in a Hybrid
+      Two-Qubit System", PRL 125, 200504 (2020).
 """
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
