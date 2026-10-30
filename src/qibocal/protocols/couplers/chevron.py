@@ -11,15 +11,14 @@ from qibolab import (
     AcquisitionType,
     AveragingMode,
     Delay,
-    GaussianSquare,
     Parameter,
     Pulse,
     PulseId,
     PulseLike,
     PulseSequence,
+    Rectangular,
     Sweeper,
 )
-from scipy.optimize import root
 
 from qibocal import update
 from qibocal.auto.operation import (
@@ -167,10 +166,11 @@ def _aquisition(
     coupler_pulse = Pulse(
         duration=params._duration[0],
         amplitude=params._coupler_amplitude[0],
-        envelope=GaussianSquare(
-            risefall=0,
-            sigma=0.2,
-        ),
+        # envelope=GaussianSquare(
+        #     risefall=0,
+        #     sigma=0.2,
+        # ),
+        envelope=Rectangular(),
     )
 
     acq_delay = Delay(duration=params._duration[0])
@@ -181,19 +181,20 @@ def _aquisition(
     time_swept_pulses: list[PulseLike] = [coupler_pulse, acq_delay]
     full_sequence = PulseSequence()
     for pair in sorted_pairs:
-        flux_dep_func = platform.calibration.single_qubits[pair[1]].qubit.detuning
-        low_frequency = platform.config(platform.qubits[pair[0]].drive).frequency
+        # flux_dep_func = platform.calibration.single_qubits[pair[1]].qubit.detuning
+        # low_frequency = platform.config(platform.qubits[pair[0]].drive).frequency
 
-        def func(x, flux_dep_func=flux_dep_func, low_frequency=low_frequency):
-            return flux_dep_func(x) - low_frequency
+        # def func(x, flux_dep_func=flux_dep_func, low_frequency=low_frequency):
+        #     return flux_dep_func(x) - low_frequency
 
-        amp_roots = root(func, 0)
-        if not amp_roots.success or not np.isfinite(amp_roots.x[0]):
-            raise ValueError(
-                f"Could not find the resonant amplitude for qubit pair {pair}: "
-                f"{amp_roots.message}"
-            )
-        res_amp = float(amp_roots.x[0])
+        # amp_roots = root(func, 0)
+        # if not amp_roots.success or not np.isfinite(amp_roots.x[0]):
+        #     raise ValueError(
+        #         f"Could not find the resonant amplitude for qubit pair {pair}: "
+        #         f"{amp_roots.message}"
+        #     )
+        # res_amp = float(amp_roots.x[0])
+        res_amp = -0.04
 
         low_freq_natives = platform.parameters.native_gates.single_qubit[pair[0]]
         high_freq_natives = platform.parameters.native_gates.single_qubit[pair[1]]
@@ -211,10 +212,11 @@ def _aquisition(
         high_freq_flux = Pulse(
             duration=sequence.duration,
             amplitude=res_amp,
-            envelope=GaussianSquare(
-                risefall=0,
-                sigma=0.2,
-            ),
+            # envelope=GaussianSquare(
+            #     risefall=0,
+            #     sigma=0.2,
+            # ),
+            envelope=Rectangular(),
         )
         time_swept_pulses.append(high_freq_flux)
 
@@ -273,8 +275,8 @@ def _aquisition(
 
     data = CouplerChevronData(
         native=params.native,
-        duration=np.array(sweeper_duration.values),
-        amplitude=np.array(sweeper_amplitude.values),
+        duration=np.array(sweeper_duration.values).tolist(),
+        amplitude=np.array(sweeper_amplitude.values).tolist(),
     )
     data.sorted_pairs = (sorted_pairs,)
 
