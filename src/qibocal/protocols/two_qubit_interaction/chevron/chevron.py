@@ -33,22 +33,22 @@ class ChevronParameters(Parameters):
     """CzFluxTime runcard inputs."""
 
     amplitude: RangeLike | None = None
-    """Flux pulse amplitudes."""
+    """Amplitude range."""
     duration: RangeLike | None = None
-    """Flux pulse durations [ns]."""
+    """Duration range."""
     amplitude_min: float | None = None
-    """Amplitude minimum, used when ``amplitude`` is not given."""
+    """Amplitude minimum. Deprecated, use :ref:`amplitude` instead."""
     amplitude_max: float | None = None
-    """Amplitude maximum, used when ``amplitude`` is not given."""
+    """Amplitude maximum. Deprecated, use :ref:`amplitude` instead."""
     amplitude_step: float | None = None
-    """Amplitude step, used when ``amplitude`` is not given."""
+    """Amplitude step. Deprecated, use :ref:`amplitude` instead."""
     duration_min: float | None = None
-    """Duration minimum, used when ``duration`` is not given."""
+    """Duration minimum. Deprecated, use :ref:`duration` instead."""
     duration_max: float | None = None
-    """Duration maximum, used when ``duration`` is not given."""
+    """Duration maximum. Deprecated, use :ref:`duration` instead."""
     duration_step: float | None = None
-    """Duration step, used when ``duration`` is not given."""
-    dt: int | None = 0
+    """Duration step. Deprecated, use :ref:`duration` instead."""
+    dt: int = 0
     """Time delay between flux pulses and readout."""
     parking: bool = True
     """Whether to park non interacting qubits or not."""
