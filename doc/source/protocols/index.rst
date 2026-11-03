@@ -40,6 +40,7 @@ In this section we introduce the basics of all protocols supported by ``qibocal`
     flux_gate/index
     drive_flux_timing/drive_flux_timing
     cryoscope/cryoscope
+    avoided_crossing
     chevron
     virtual_z
     snz/snz
