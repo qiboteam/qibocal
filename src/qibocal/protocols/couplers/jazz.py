@@ -20,7 +20,6 @@ Reference:
       Two-Qubit System", PRL 125, 200504 (2020).
 """
 
-from collections import defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -37,6 +36,7 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
+from scipy.signal import savgol_filter
 
 from qibocal import update
 from qibocal.auto.operation import Protocol, QubitPairId, Results
@@ -60,6 +60,11 @@ from qibocal.protocols.zz_interaction.utils import (
 )
 
 __all__ = ["coupler_jazz"]
+
+
+SAVGOL_POLYORDER = 3
+SAVGOL_WINDOW_LENGTH = 4
+SAVGOL_DERIV = 1
 
 
 @dataclass
@@ -153,7 +158,7 @@ def _acquisition(
 
     complete_sequence = PulseSequence()
 
-    delay_pulse = Delay(duration=params.delay_range[0])
+    delay_pulse = Delay(duration=params.delay[0])
 
     updates: dict = {}
     target_ro_pulses: dict[QubitPairId, PulseLike] = {}
@@ -212,7 +217,7 @@ def _acquisition(
 
     duration_sweeper = Sweeper(
         parameter=Parameter.duration,
-        range=params.delay_range,
+        range=params.delay,
         pulses=[delay_pulse],
     )
     acquired = platform.execute(
