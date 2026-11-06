@@ -36,7 +36,6 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
-from scipy.signal import savgol_filter
 
 from qibocal import update
 from qibocal.auto.operation import Protocol, QubitPairId, Results
@@ -60,11 +59,6 @@ from qibocal.protocols.zz_interaction.utils import (
 )
 
 __all__ = ["coupler_jazz"]
-
-
-SAVGOL_POLYORDER = 3
-SAVGOL_WINDOW_LENGTH = 4
-SAVGOL_DERIV = 1
 
 
 @dataclass
@@ -320,7 +314,8 @@ def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
     fitting_params: dict[QubitPairId, dict[float, list[float]]] = {}
     nulling_point: dict[QubitPairId, list[float]] = {}
     for pair in data.pairs:
-        for off in data.pair_offsets(pair):
+        pair_offsets = data.pair_offsets(pair)
+        for off in pair_offsets:
             offset_data = data.return_data_per_offset(pair, off)
             # NOTE: each trace is min-max scaled on its own inside
             # `jazz_fitting_process`, only to estimate and fit it; the parameters are
