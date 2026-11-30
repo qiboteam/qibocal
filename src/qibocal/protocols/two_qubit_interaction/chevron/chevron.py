@@ -19,7 +19,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
-from qibocal.protocols.utils import table_dict, table_html
+from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to_range
 
 from .... import update
 from ..utils import order_pair
@@ -32,24 +32,44 @@ __all__ = ["chevron"]
 class ChevronParameters(Parameters):
     """CzFluxTime runcard inputs."""
 
-    amplitude_min: float
-    """Amplitude minimum."""
-    amplitude_max: float
-    """Amplitude maximum."""
-    amplitude_step: float
-    """Amplitude step."""
-    duration_min: float
-    """Duration minimum."""
-    duration_max: float
-    """Duration maximum."""
-    duration_step: float
-    """Duration step."""
+    amplitude: RangeLike | None = None
+    """Flux pulse amplitudes."""
+    duration: RangeLike | None = None
+    """Flux pulse durations [ns]."""
+    amplitude_min: float | None = None
+    """Amplitude minimum, used when ``amplitude`` is not given."""
+    amplitude_max: float | None = None
+    """Amplitude maximum, used when ``amplitude`` is not given."""
+    amplitude_step: float | None = None
+    """Amplitude step, used when ``amplitude`` is not given."""
+    duration_min: float | None = None
+    """Duration minimum, used when ``duration`` is not given."""
+    duration_max: float | None = None
+    """Duration maximum, used when ``duration`` is not given."""
+    duration_step: float | None = None
+    """Duration step, used when ``duration`` is not given."""
     dt: int | None = 0
     """Time delay between flux pulses and readout."""
     parking: bool = True
     """Whether to park non interacting qubits or not."""
     native: Literal["CZ", "iSWAP"] = "CZ"
     """Two qubit interaction to be calibrated."""
+
+    def amplitude_range(self) -> Range:
+        if self.amplitude is not None:
+            return to_range(self.amplitude)
+        assert self.amplitude_min is not None
+        assert self.amplitude_max is not None
+        assert self.amplitude_step is not None
+        return (self.amplitude_min, self.amplitude_max, self.amplitude_step)
+
+    def duration_range(self) -> Range:
+        if self.duration is not None:
+            return to_range(self.duration)
+        assert self.duration_min is not None
+        assert self.duration_max is not None
+        assert self.duration_step is not None
+        return (self.duration_min, self.duration_max, self.duration_step)
 
 
 @dataclass
@@ -79,10 +99,10 @@ class ChevronData(Data):
     iSWAP and CZ are the possible options.
 
     """
-    amplitude: list
-    """Amplitude values."""
-    duration: list
-    """Duration values."""
+    amplitude: Range
+    """Swept amplitudes."""
+    duration: Range
+    """Swept durations [ns]."""
     nshots: int
     """Shots per point, which set the binomial noise of the probabilities."""
     _sorted_pairs: list = field(init=False, repr=False, metadata={"exclude": True})
@@ -139,14 +159,11 @@ def _aquisition(
         ChevronData: Acquisition data.
     """
 
+    amplitude, duration = params.amplitude_range(), params.duration_range()
     data = ChevronData(
         native=params.native,
-        amplitude=np.arange(
-            params.amplitude_min, params.amplitude_max, params.amplitude_step
-        ).tolist(),
-        duration=np.arange(
-            params.duration_min, params.duration_max, params.duration_step
-        ).tolist(),
+        amplitude=amplitude,
+        duration=duration,
         nshots=params.nshots,
     )
 
@@ -156,19 +173,19 @@ def _aquisition(
         sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
             platform=platform,
             ordered_pair=pair,
-            duration_max=params.duration_max,
+            duration_max=duration[1],
             parking=params.parking,
             dt=params.dt,
             native=params.native,
         )
         sweeper_amplitude = Sweeper(
             parameter=Parameter.amplitude,
-            range=(params.amplitude_min, params.amplitude_max, params.amplitude_step),
+            range=amplitude,
             pulses=[flux_pulse],
         )
         sweeper_duration = Sweeper(
             parameter=Parameter.duration,
-            range=(params.duration_min, params.duration_max, params.duration_step),
+            range=duration,
             pulses=[flux_pulse] + delays + parking_pulses,
         )
 
@@ -229,11 +246,12 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
         shared_xaxes="all",
     )
     fitting_report = ""
+    amplitude, duration = np.arange(*data.amplitude), np.arange(*data.duration)
     for i, _data in enumerate([data[data_target][0], data[data_target][1]]):
         fig.add_trace(
             go.Heatmap(
-                x=data.duration,
-                y=data.amplitude,
+                x=duration,
+                y=amplitude,
                 z=_data.T,
                 coloraxis="coloraxis",
             ),
@@ -243,8 +261,8 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
 
     if fit is not None:
         amplitude0, duration0 = fit.amplitude[data_target], fit.duration[data_target]
-        x_range = [min(data.duration), max(data.duration)]
-        y_range = [min(data.amplitude), max(data.amplitude)]
+        x_range = [duration[0], duration[-1]]
+        y_range = [amplitude[0], amplitude[-1]]
         lines = {
             "Resonance amplitude": (x_range, [amplitude0] * 2),
             f"{fit.native} duration": ([duration0] * 2, y_range),

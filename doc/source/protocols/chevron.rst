@@ -49,12 +49,8 @@ Below is an example runcard for this experiment.
     - id: chevron
       operation: chevron
       parameters:
-        amplitude_max: 0.285
-        amplitude_min: 0.245
-        amplitude_step: 0.0005
-        duration_max: 100
-        duration_min: 8
-        duration_step: 2
+        amplitude: [0.245, 0.285, 0.0005]
+        duration: [8, 100, 2]
         relaxation_time: 50000
 
 The expected output is the following:
@@ -80,10 +76,6 @@ The data are later normalized between 0 and 1. Here is a possible runcard.
     - id: chevron_signal
       operation: chevron_signal
       parameters:
-        amplitude_max: 0.48
-        amplitude_min: 0.45
-        amplitude_step: 0.0005
-        duration_max: 100
-        duration_min: 5
-        duration_step: 4
+        amplitude: [0.45, 0.48, 0.0005]
+        duration: [5, 100, 4]
         relaxation_time: 50000

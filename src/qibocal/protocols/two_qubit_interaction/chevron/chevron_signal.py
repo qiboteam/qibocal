@@ -58,14 +58,11 @@ def _aquisition(
         ChevronData: Acquisition data.
     """
 
+    amplitude, duration = params.amplitude_range(), params.duration_range()
     data = ChevronSignalData(
         native=params.native,
-        amplitude=np.arange(
-            params.amplitude_min, params.amplitude_max, params.amplitude_step
-        ).tolist(),
-        duration=np.arange(
-            params.duration_min, params.duration_max, params.duration_step
-        ).tolist(),
+        amplitude=amplitude,
+        duration=duration,
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
@@ -74,19 +71,19 @@ def _aquisition(
         sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
             platform=platform,
             ordered_pair=pair,
-            duration_max=params.duration_max,
+            duration_max=duration[1],
             parking=params.parking,
             dt=params.dt,
             native=params.native,
         )
         sweeper_amplitude = Sweeper(
             parameter=Parameter.amplitude,
-            range=(params.amplitude_min, params.amplitude_max, params.amplitude_step),
+            range=amplitude,
             pulses=[flux_pulse],
         )
         sweeper_duration = Sweeper(
             parameter=Parameter.duration,
-            range=(params.duration_min, params.duration_max, params.duration_step),
+            range=duration,
             pulses=[flux_pulse] + delays + parking_pulses,
         )
 

@@ -1,5 +1,3 @@
-from collections.abc import Sequence
-
 import numpy as np
 from numpy.typing import NDArray
 from qibolab import Delay, PulseSequence, VirtualZ
@@ -9,7 +7,7 @@ from scipy.signal import find_peaks
 
 from qibocal.auto.operation import QubitPairId
 from qibocal.calibration import CalibrationPlatform
-from qibocal.protocols.utils import minmax_scaling
+from qibocal.protocols.utils import Range, minmax_scaling
 from qibocal.update import replace
 
 COUPLER_PULSE_START = 0
@@ -188,14 +186,15 @@ def has_second_crossing(mask: NDArray[np.bool_], resonance_idx: int) -> bool:
 
 def fit_gate_parameters(
     data: NDArray[np.floating],
-    amplitude: Sequence[float] | NDArray[np.floating],
-    duration: Sequence[float] | NDArray[np.floating],
+    amplitude_range: Range,
+    duration_range: Range,
     native: str,
     nshots: int,
     signal: bool = False,
 ) -> tuple[float, float]:
     """Gate amplitude and duration from the first oscillation of the chevron.
 
+    ``amplitude_range`` and ``duration_range`` are the swept ``(start, stop, step)``.
     Probabilities use the binomial noise of ``nshots``. With ``signal``, ``data`` is
     readout magnitude, whose direction and noise are unknown, so both are taken from the
     data instead.
@@ -205,10 +204,9 @@ def fit_gate_parameters(
         For CZ this is the first return of the population, for iSWAP the first full
         exchange.
     """
-    amplitude, duration = np.asarray(amplitude, float), np.asarray(duration, float)
+    amplitude, duration = np.arange(*amplitude_range), np.arange(*duration_range)
+    step = duration_range[2]
     n_amplitude = len(amplitude)
-    step = duration[1] - duration[0]
-    assert np.allclose(np.diff(duration), step)
 
     # 1. combine the two chevrons
     # Oriented so the exchange is a minimum. For iSWAP the low qubit starts at 0 and is
