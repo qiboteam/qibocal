@@ -35,8 +35,8 @@ def test_drive_flux_timing_fit():
     np.testing.assert_allclose(_fit(_data(prob)).flux_delay[0][0], 6, atol=0.5)
 
 
-def test_drive_flux_timing_centre_outside_sweep():
-    # dip centred beyond the sweep: only its right edge is visible
+def test_drive_flux_timing_center_outside_sweep():
+    # dip centered beyond the sweep: only its right edge is visible
     assert 0 not in _fit(_data(drive_flux_timing_fit(SHIFT, 0.9, 0.7, -60, 40, 5)))
 
 

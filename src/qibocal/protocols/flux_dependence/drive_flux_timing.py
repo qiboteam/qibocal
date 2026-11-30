@@ -183,9 +183,9 @@ def _acquisition(
     return data
 
 
-def drive_flux_timing_fit(tau, offset, depth, centre, width, sigma):
+def drive_flux_timing_fit(tau, offset, depth, center, width, sigma):
     """Smoothed box dip in the excited state probability."""
-    x, half_width = (tau - centre) / sigma, width / (2 * sigma)
+    x, half_width = (tau - center) / sigma, width / (2 * sigma)
     return offset - depth / 2 * (erf(x + half_width) - erf(x - half_width))
 
 
@@ -226,7 +226,7 @@ def _fit(data: DriveFluxTimingData) -> DriveFluxTimingResults:
             continue
         if not x[0] < popt[2] < x[-1]:
             log.warning(
-                f"Drive-flux timing fitting skipped for qubit {qubit}: the dip centre "
+                f"Drive-flux timing fitting skipped for qubit {qubit}: the fitted alignment "
                 f"{popt[2]:.1f} ns is outside the sweep. Increase shift_max."
             )
             continue
@@ -270,7 +270,7 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
                 y=[np.min(data[target]), np.max(data[target])],
                 mode="lines",
                 line={"color": "black", "dash": "dash"},
-                name="Dip centre",
+                name="Best alignment",
             )
         )
         fitting_report = table_html(
