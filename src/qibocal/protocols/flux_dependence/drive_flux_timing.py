@@ -1,0 +1,294 @@
+"""Drive-flux timing experiment, measuring the arrival-time delay between flux and drive."""
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import numpy.typing as npt
+import plotly.graph_objects as go
+from qibolab import (
+    AcquisitionType,
+    AveragingMode,
+    Delay,
+    Parameter,
+    Platform,
+    Pulse,
+    PulseSequence,
+    Rectangular,
+    Sweeper,
+)
+from scipy.optimize import curve_fit
+from scipy.special import erf
+
+from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
+from qibocal.config import log
+from qibocal.protocols.utils import table_dict, table_html
+
+from .cryoscope import to_samples
+
+__all__ = ["drive_flux_timing"]
+
+INITIAL_DELAY = 4
+"""Delay [ns] at the start of the drive and flux lines.
+
+It does not affect the result. It keeps the swept flux delay away from zero, since some
+instruments cannot play delays shorter than a minimum duration.
+"""
+
+MIN_DIP_DEPTH = 0.1
+"""Minimum excited state probability contrast required to fit the dip.
+
+A calibrated RX pulse fully detuned by the flux pulse gives a contrast well above this.
+"""
+
+
+@dataclass
+class DriveFluxTimingParameters(Parameters):
+    """DriveFluxTiming runcard inputs."""
+
+    shift_max: float
+    """Maximum shift [ns] of the flux pulse start relative to the RX start. The sweep
+    goes from -shift_max to shift_max.
+
+    It should be at least the RX duration, so that the dip is fully inside the sweep.
+    """
+    shift_step: float
+    """Shift step [ns]."""
+    flux_pulse_amplitude: float
+    """Flux pulse amplitude.
+
+    The flux pulse should detune the qubit well beyond the bandwidth of the RX pulse
+    (about 25 MHz for a 40 ns pulse), but not so far that the qubit crosses other
+    transitions on the way. Larger amplitudes reduce the contrast and can bias the
+    result. A detuning of a few tens to a few hundred MHz is usually a good choice.
+    """
+
+
+@dataclass
+class DriveFluxTimingResults(Results):
+    """DriveFluxTiming outputs."""
+
+    flux_delay: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Flux delay [ns] with its error for every qubit.
+
+    Positive values mean that the flux pulse reaches the qubit later than the drive
+    pulse when both are scheduled at the same time.
+    """
+    fitted_parameters: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Fitted parameters for every qubit."""
+
+
+@dataclass
+class DriveFluxTimingData(Data):
+    """DriveFluxTiming acquisition outputs."""
+
+    nshots: int
+    """Number of shots per point."""
+    shift: list[float] = field(default_factory=list)
+    """Flux pulse shifts [ns]. Same for all qubits."""
+    drive_duration: dict[QubitId, float] = field(default_factory=dict)
+    """Duration of the RX pulse for every qubit [ns]."""
+    data: dict[QubitId, npt.NDArray] = field(default_factory=dict)
+    """Excited state probability for every shift."""
+
+    def error(self, qubit: QubitId) -> npt.NDArray:
+        """Return the binomial error of the probability for a specific qubit.
+
+        The probability is clipped to [0.01, 0.99], so that points measured at 0 or 1
+        still get a finite error.
+        """
+        prob = np.clip(self.data[qubit], 0.01, 0.99)
+        return np.sqrt(prob * (1 - prob) / self.nshots)
+
+
+def _acquisition(
+    params: DriveFluxTimingParameters,
+    platform: Platform,
+    targets: list[QubitId],
+) -> DriveFluxTimingData:
+    """Acquisition for the drive-flux timing experiment.
+
+    The following sequence is played for each qubit, sweeping tau.
+
+    drive    --- Delay(INITIAL_DELAY + shift_max) ------- RX -----------------
+    flux     --- Delay(INITIAL_DELAY + shift_max + tau) ---- Z (RX duration) --
+    readout  ------------------------------------------------------------ MZ --
+
+    The readout is placed after the flux pulse with the largest delay, so it is at the
+    same time for every tau.
+    """
+    sampling_rate = platform.sampling_rate
+    assert sampling_rate is not None
+    step_samples = to_samples(params.shift_step, sampling_rate)
+    n = to_samples(params.shift_max, sampling_rate) // step_samples
+    if n < 2:
+        raise ValueError(
+            f"shift_max ({params.shift_max} ns) must be at least twice shift_step "
+            f"({params.shift_step} ns), to sweep the 5 points needed by the fit."
+        )
+    shifts = np.arange(-n, n + 1) * step_samples / sampling_rate
+
+    data = DriveFluxTimingData(nshots=params.nshots, shift=shifts.tolist())
+    drive_delay = INITIAL_DELAY + params.shift_max
+    sequence = PulseSequence()
+    flux_delays = []
+    ro_ids = {}
+    for qubit in targets:
+        native = platform.natives.single_qubit[qubit]
+        drive_channel, rx = native.RX()[0]
+        ro_channel, ro_pulse = native.MZ()[0]
+        flux_channel = platform.qubits[qubit].flux
+        assert flux_channel is not None
+        data.drive_duration[qubit] = rx.duration
+
+        # built with the largest delay, so that the readout is aligned after it
+        flux_delay = Delay(duration=drive_delay + shifts[-1])
+        sequence.extend(
+            [
+                (drive_channel, Delay(duration=drive_delay)),
+                (drive_channel, rx),
+                (flux_channel, flux_delay),
+                (
+                    flux_channel,
+                    Pulse(
+                        duration=rx.duration,
+                        amplitude=params.flux_pulse_amplitude,
+                        envelope=Rectangular(),
+                    ),
+                ),
+            ]
+        )
+        sequence.align([drive_channel, flux_channel, ro_channel])
+        sequence.append((ro_channel, ro_pulse))
+        flux_delays.append(flux_delay)
+        ro_ids[qubit] = ro_pulse.id
+
+    sweeper = Sweeper(
+        parameter=Parameter.duration,
+        values=drive_delay + shifts,
+        pulses=flux_delays,
+    )
+
+    results = platform.execute(
+        [sequence],
+        [[sweeper]],
+        nshots=params.nshots,
+        relaxation_time=params.relaxation_time,
+        acquisition_type=AcquisitionType.DISCRIMINATION,
+        averaging_mode=AveragingMode.CYCLIC,
+    )
+
+    for qubit in targets:
+        data.data[qubit] = results[ro_ids[qubit]]
+
+    return data
+
+
+def drive_flux_timing_fit(tau, offset, depth, centre, width, sigma):
+    """Smoothed box dip in the excited state probability."""
+    x, half_width = (tau - centre) / sigma, width / (2 * sigma)
+    return offset - depth / 2 * (erf(x + half_width) - erf(x - half_width))
+
+
+def _fit(data: DriveFluxTimingData) -> DriveFluxTimingResults:
+    fitted_parameters = {}
+    flux_delay = {}
+    for qubit in data.qubits:
+        x = np.array(data.shift)
+        y = data[qubit]
+        error = data.error(qubit)
+        duration = data.drive_duration[qubit]
+        if np.ptp(y) < MIN_DIP_DEPTH:
+            log.warning(
+                f"Drive-flux timing fitting skipped for qubit {qubit}: the dip depth "
+                f"{np.ptp(y):.3f} is below {MIN_DIP_DEPTH}. Check that the RX pulse "
+                "excites the qubit and that the flux pulse detunes it."
+            )
+            continue
+        p0 = [
+            np.max(y),
+            np.ptp(y),
+            x[np.argmin(y)],
+            duration,
+            duration / 4,
+        ]
+        try:
+            popt, pcov = curve_fit(
+                drive_flux_timing_fit,
+                x,
+                y,
+                p0=p0,
+                sigma=error,
+            )
+        except RuntimeError as e:
+            log.warning(
+                f"Drive-flux timing fitting failed for qubit {qubit} due to {e}."
+            )
+            continue
+        if not x[0] < popt[2] < x[-1]:
+            log.warning(
+                f"Drive-flux timing fitting skipped for qubit {qubit}: the dip centre "
+                f"{popt[2]:.1f} ns is outside the sweep. Increase shift_max."
+            )
+            continue
+        fitted_parameters[qubit] = popt.tolist()
+        flux_delay[qubit] = [float(-popt[2]), float(np.sqrt(pcov[2, 2]))]
+
+    return DriveFluxTimingResults(
+        flux_delay=flux_delay, fitted_parameters=fitted_parameters
+    )
+
+
+def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitId):
+    """DriveFluxTiming plots."""
+
+    fig = go.Figure()
+    fitting_report = ""
+    shift = data.shift
+    fig.add_trace(
+        go.Scatter(
+            x=shift,
+            y=data[target],
+            error_y={"type": "data", "array": data.error(target)},
+            name="Data",
+            mode="markers",
+        )
+    )
+
+    if fit is not None and target in fit:
+        x = np.linspace(min(shift), max(shift), 100)
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=drive_flux_timing_fit(x, *fit.fitted_parameters[target]),
+                name="Fit",
+                mode="lines",
+            )
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=[fit.fitted_parameters[target][2]] * 2,
+                y=[np.min(data[target]), np.max(data[target])],
+                mode="lines",
+                line={"color": "black", "dash": "dash"},
+                name="Dip centre",
+            )
+        )
+        fitting_report = table_html(
+            table_dict(
+                target,
+                ["Flux delay [ns]"],
+                [fit.flux_delay[target]],
+                display_error=True,
+            )
+        )
+
+    fig.update_layout(
+        showlegend=True,
+        xaxis_title="Flux pulse start relative to RX [ns]",
+        yaxis_title="Excited state probability",
+    )
+
+    return [fig], fitting_report
+
+
+drive_flux_timing = Protocol(_acquisition, _fit, _plot)
