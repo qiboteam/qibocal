@@ -221,8 +221,10 @@ def fit_gate_parameters(
         # scan is off resonance, so the median is the background, which must be high.
         flip = np.median(scaled_data, axis=(1, 2)) < 0.5
         scaled_data[flip] = 1 - scaled_data[flip]
-        # x[i+1] - 2x[i] + x[i-1] cancels the locally linear signal. Its noise variance
-        # is (1^2 + (-2)^2 + 1^2) sigma^2 = 6 sigma^2.
+        # x[i+1] - 2 * x[i] + x[i-1] cancels the locally linear signal. What remains
+        # at each duration is zero-mean noise of variance
+        # (1**2 + (-2)**2 + 1**2) * sigma**2 = 6 * sigma**2, so the std over durations
+        # is sqrt(6) * sigma.
         second_diff = np.diff(scaled_data, n=2, axis=1)
         noise = np.median(np.std(second_diff, axis=1), axis=1) / np.sqrt(6)
     else:
