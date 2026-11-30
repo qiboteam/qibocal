@@ -100,6 +100,16 @@ class DriveFluxTimingData(Data):
         return np.sqrt(prob * (1 - prob) / self.nshots)
 
 
+def _is_symmetric(pulse: Pulse, sampling_rate: float) -> bool:
+    """Check that the envelope magnitude of a pulse is symmetric in time.
+
+    Only the drive strength over time sets the timing, not its phase, so the
+    magnitude is compared.
+    """
+    env = np.abs(pulse.i(sampling_rate) + 1j * pulse.q(sampling_rate))
+    return np.allclose(env, env[::-1], atol=1e-3 * np.max(env))
+
+
 def _acquisition(
     params: DriveFluxTimingParameters,
     platform: Platform,
@@ -135,6 +145,11 @@ def _acquisition(
     for qubit in targets:
         native = platform.natives.single_qubit[qubit]
         drive_channel, rx = native.RX()[0]
+        if not _is_symmetric(rx, sampling_rate):
+            log.warning(
+                f"The RX pulse of qubit {qubit} is not symmetric in time, so the "
+                "measured flux delay may be biased."
+            )
         ro_channel, ro_pulse = native.MZ()[0]
         flux_channel = platform.qubits[qubit].flux
         assert flux_channel is not None
