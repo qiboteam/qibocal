@@ -33,6 +33,14 @@ from ..utils import (
     to_range,
 )
 
+PUMP_OFF_POWER = -60.0
+"""Pump power [dB] of the TWPA-off reference.
+
+Low enough to leave the TWPA unpumped, while within the range of both standalone
+oscillators and controllers' ports, in the instruments it has been tuned on. It can
+be overridden through :attr:`TwpaFrequencyOffsetParameters.off_power`.
+"""
+
 
 @dataclass
 class TwpaFrequencyOffsetParameters(Parameters):
@@ -50,11 +58,11 @@ class TwpaFrequencyOffsetParameters(Parameters):
     """Probe wave duration."""
     probe_amplitude: float = 1.0
     """Probe wave amplitude."""
-    off_power: float | None = None
+    off_power: float = PUMP_OFF_POWER
     """Pump power [dB] of the TWPA-off reference.
 
-    It overrides :data:`PUMP_OFF_POWER`, for instruments supporting different power
-    ranges. It should be low enough to leave the TWPA unpumped, and to suppress the
+    To be adjusted for instruments supporting different power ranges than the ones
+    :data:`PUMP_OFF_POWER` has been tuned on. It should be low enough to leave the TWPA unpumped, and to suppress the
     LO leakage.
     """
 
@@ -108,15 +116,6 @@ class TwpaFrequencyOffsetData(Data):
                 "and nonzero."
             )
         return 20 * np.log10(np.mean(magnitude(self[qubit]), axis=2) / reference)
-
-
-PUMP_OFF_POWER = -60.0
-"""Pump power [dB] of the TWPA-off reference.
-
-Low enough to leave the TWPA unpumped, while within the range of both standalone
-oscillators and controllers' ports, in the instruments it has been tuned on. It can
-be overridden through :attr:`TwpaFrequencyOffsetParameters.off_power`.
-"""
 
 
 def _acquisition(
@@ -237,9 +236,9 @@ def _acquisition(
     # 1. Reference measurements with TWPA off
     # The pump is turned off by lowering its power, which also suppresses the LO
     # leakage, unlike a null offset.
-    off_power = PUMP_OFF_POWER if params.off_power is None else params.off_power
     off_updates = {
-        _power_config(platform, ch): {"power": off_power} for ch in unique_twpa_channels
+        _power_config(platform, ch): {"power": params.off_power}
+        for ch in unique_twpa_channels
     }
     for probe_updates in probe_updates_list:
         ref_results = platform.execute(
