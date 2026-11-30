@@ -83,6 +83,8 @@ class ChevronData(Data):
     """Amplitude values."""
     duration: list
     """Duration values."""
+    nshots: int
+    """Shots per point, which set the binomial noise of the probabilities."""
     _sorted_pairs: list = field(init=False, repr=False, metadata={"exclude": True})
     """Pairs to be calibrated sorted by frequency."""
     data: dict[QubitPairId, np.ndarray] = field(default_factory=dict)
@@ -145,6 +147,7 @@ def _aquisition(
         duration=np.arange(
             params.duration_min, params.duration_max, params.duration_step
         ).tolist(),
+        nshots=params.nshots,
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
@@ -198,7 +201,12 @@ def _fit(data: ChevronData) -> ChevronResults:
     for pair in data.sorted_pairs:
         try:
             amplitude[pair], duration[pair] = fit_gate_parameters(
-                data[pair], data.amplitude, data.duration, data.native, data.signal
+                data[pair],
+                data.amplitude,
+                data.duration,
+                data.native,
+                data.nshots,
+                data.signal,
             )
         except Exception as e:
             log.warning(f"Chevron fit failed for pair {pair} due to {e}")

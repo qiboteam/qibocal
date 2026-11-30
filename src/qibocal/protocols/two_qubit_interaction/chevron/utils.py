@@ -107,28 +107,18 @@ def cosine(
     return offset + amplitude * np.cos(omega * (t - t0))
 
 
-def readout_snr(data: NDArray[np.floating]) -> NDArray[np.floating]:
+def readout_snr(
+    data: NDArray[np.floating], noise: NDArray[np.floating]
+) -> NDArray[np.floating]:
     """Contrast-to-noise ratio of each qubit's readout.
 
-    ``data`` has shape ``(n_qubits, n_duration, n_amplitude)``.
+    ``data`` has shape ``(n_qubits, n_duration, n_amplitude)`` and ``noise`` holds the
+    per-point noise of each readout.
     """
-    snr = []
-    for qubit_data in data:
-        n_duration = len(qubit_data)
-        smoothed = (qubit_data[:-2] + qubit_data[1:-1] + qubit_data[2:]) / 3
-        contrast = (smoothed.max(axis=0) - smoothed.min(axis=0)).max()
-        # x[i+1] - 2x[i] + x[i-1] cancels the locally linear signal. Its noise variance
-        # is (1^2 + (-2)^2 + 1^2) sigma^2 = 6 sigma^2.
-        second_diff = np.diff(qubit_data, n=2, axis=0)
-        # Median is robust to outlier columns.
-        noise = np.median(np.std(second_diff, axis=0)) / np.sqrt(6)
-        # Normalised by the expected range of N Gaussian samples, 2 sigma sqrt(2 ln N).
-        snr.append(
-            contrast / (2 * noise * np.sqrt(2 * np.log(n_duration)))
-            if noise > 0
-            else 0.0
-        )
-    return np.array(snr)
+    contrast = np.ptp(data, axis=1).max(axis=1)
+    # Normalised by the expected range of N Gaussian samples, 2 sigma sqrt(2 ln N),
+    # with N the number of durations in a column.
+    return contrast / (2 * noise * np.sqrt(2 * np.log(data.shape[1])))
 
 
 def find_population_exchanges(
@@ -200,12 +190,14 @@ def fit_gate_parameters(
     amplitude: Sequence[float] | NDArray[np.floating],
     duration: Sequence[float] | NDArray[np.floating],
     native: str,
+    nshots: int,
     signal: bool = False,
 ) -> tuple[float, float]:
     """Gate amplitude and duration from the first oscillation of the chevron.
 
-    With ``signal``, ``data`` is readout magnitude, whose direction is unknown, and each
-    readout is oriented from the data instead.
+    Probabilities use the binomial noise of ``nshots``. With ``signal``, ``data`` is
+    readout magnitude, whose direction and noise are unknown, so both are taken from the
+    data instead.
 
     Returns:
         ``(amplitude0, duration0)``, the resonance amplitude and the gate duration [ns].
@@ -228,7 +220,16 @@ def fit_gate_parameters(
         # scan is off resonance, so the median is the background, which must be high.
         flip = np.median(scaled_data, axis=(1, 2)) < 0.5
         scaled_data[flip] = 1 - scaled_data[flip]
-    snr = readout_snr(scaled_data)
+        # x[i+1] - 2x[i] + x[i-1] cancels the locally linear signal. Its noise variance
+        # is (1^2 + (-2)^2 + 1^2) sigma^2 = 6 sigma^2.
+        second_diff = np.diff(scaled_data, n=2, axis=1)
+        noise = np.median(np.std(second_diff, axis=1), axis=1) / np.sqrt(6)
+    else:
+        # Binomial shot noise, in units of the scaled data.
+        p = np.clip(data, 0.01, 0.99)
+        shot_noise = np.median(np.sqrt(p * (1 - p) / nshots), axis=(1, 2))
+        noise = shot_noise / np.ptp(data, axis=(1, 2))
+    snr = readout_snr(scaled_data, noise)
     # Chevrons measurements with low SNR get zero weight in the combination.
     weights = np.where(snr >= SNR_THRESHOLD, snr, 0.0)
     if not weights.any():

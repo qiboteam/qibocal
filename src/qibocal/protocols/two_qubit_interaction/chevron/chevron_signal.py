@@ -66,6 +66,7 @@ def _aquisition(
         duration=np.arange(
             params.duration_min, params.duration_max, params.duration_step
         ).tolist(),
+        nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
 

@@ -48,6 +48,6 @@ def test_chevron_fit_synthetic(native, gate_time, signal):
         # Signal magnitudes have an arbitrary offset and scale, and the excited state
         # can read lower than the ground state.
         data = np.stack([2e-3 + 1e-3 * data[0], 4e-3 - 1.5e-3 * data[1]])
-    amp, dur = fit_gate_parameters(data, amplitude, duration, native, signal)
+    amp, dur = fit_gate_parameters(data, amplitude, duration, native, 250, signal)
     assert amp == pytest.approx(0.275, abs=0.001)
     assert dur == pytest.approx(gate_time, rel=0.03)
