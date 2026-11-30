@@ -103,7 +103,7 @@ FIT_FAILED = "no chevron found."
 def cosine(
     t: NDArray[np.floating], offset: float, amplitude: float, omega: float, t0: float
 ) -> NDArray[np.floating]:
-    """Population along the resonance column."""
+    """Population versus duration at the resonance amplitude."""
     return offset + amplitude * np.cos(omega * (t - t0))
 
 
@@ -117,18 +117,17 @@ def readout_snr(
     """
     contrast = np.ptp(data, axis=1).max(axis=1)
     # Normalised by the expected range of N Gaussian samples, 2 sigma sqrt(2 ln N),
-    # with N the number of durations in a column.
+    # with N the number of durations.
     return contrast / (2 * noise * np.sqrt(2 * np.log(data.shape[1])))
 
 
 def find_population_exchanges(
     data: NDArray[np.floating], duration: NDArray[np.floating]
 ) -> tuple[NDArray[np.intp], NDArray[np.intp]]:
-    """Locate the population exchanges of the first oscillation in each amplitude
-    column.
+    """Locate the population exchanges of the first oscillation at each amplitude.
 
     Gives rough, grid-level estimates used to find the resonance and seed the
-    cosine fit. Per column, it returns the duration index of the first full exchange
+    cosine fit. Per amplitude, it returns the duration index of the first full exchange
     and of the following return, or -1 where absent or outside the first oscillation.
     """
     n_amplitude = data.shape[1]
@@ -165,24 +164,26 @@ def find_population_exchanges(
     return exchange, revival
 
 
-def clusters(columns: NDArray[np.intp], max_gap: int) -> list[NDArray[np.intp]]:
-    """Split sorted column indices at gaps larger than ``max_gap``."""
-    return np.split(columns, np.flatnonzero(np.diff(columns) > max_gap) + 1)
+def clusters(indices: NDArray[np.intp], max_gap: int) -> list[NDArray[np.intp]]:
+    """Split sorted amplitude indices at gaps larger than ``max_gap``."""
+    return np.split(indices, np.flatnonzero(np.diff(indices) > max_gap) + 1)
 
 
 def has_second_crossing(mask: NDArray[np.bool_], resonance_idx: int) -> bool:
-    """Whether the exchanging columns in ``mask`` form a cluster away from the
-    resonance column."""
-    columns = np.flatnonzero(mask)
-    if len(columns) == 0:
+    """Whether the exchanging amplitudes in ``mask`` form a cluster away from the
+    resonance."""
+    exchanging = np.flatnonzero(mask)
+    if len(exchanging) == 0:
         return False
 
     def touches(cluster: NDArray[np.intp]) -> bool:
         return cluster[0] - 1 <= resonance_idx <= cluster[-1] + 1
 
     # Gaps narrower than the resonance cluster are noise.
-    width = max((np.ptp(c) + 1 for c in clusters(columns, 3) if touches(c)), default=0)
-    return any(not touches(c) for c in clusters(columns, max(3, width)))
+    width = max(
+        (np.ptp(c) + 1 for c in clusters(exchanging, 3) if touches(c)), default=0
+    )
+    return any(not touches(c) for c in clusters(exchanging, max(3, width)))
 
 
 def fit_gate_parameters(
@@ -247,8 +248,8 @@ def fit_gate_parameters(
         combined[np.maximum(exchange_idx_guess, 0), np.arange(n_amplitude)],
         np.inf,
     )
-    # The deepest column is noisy, so the resonance is the centre of the contiguous
-    # columns within 5 % of its depth, assuming a symmetric chevron.
+    # The deepest amplitude is noisy, so the resonance is the centre of the contiguous
+    # amplitudes within 5 % of its depth, assuming a symmetric chevron.
     deepest_idx = int(np.argmin(population_at_exchange))
     depth = np.median(combined) - combined.min()
     depth_limit = population_at_exchange[deepest_idx] + 0.05 * depth
@@ -264,7 +265,7 @@ def fit_gate_parameters(
     # so its centre is unreliable.
     if resonance_band[0] == 0 or resonance_band[-1] == n_amplitude - 1:
         raise ValueError(FIT_FAILED)
-    # A second crossing is another group of exchanging columns. Readouts are also
+    # A second crossing is another group of exchanging amplitudes. Readouts are also
     # checked individually, since the combination can dilute it.
     masks = [exchange_idx_guess >= 0] + [
         find_population_exchanges(s, duration)[0] >= 0
@@ -274,7 +275,7 @@ def fit_gate_parameters(
     if any(has_second_crossing(mask, resonance_amplitude_idx) for mask in masks):
         raise ValueError(FIT_FAILED)
 
-    # 4. fit a cosine on the resonance column
+    # 4. fit a cosine versus duration at the resonance amplitude
     # Over the first oscillation, seeded with the exchange at half a period.
     resonance_exchange_idx = int(exchange_idx_guess[resonance_amplitude_idx])
     resonance_revival_idx = int(revival_idx_guess[resonance_amplitude_idx])

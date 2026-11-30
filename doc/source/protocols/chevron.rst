@@ -19,9 +19,9 @@ where :math:`\Delta=\omega_1 - \omega_2`, :math:`g` is the coupling constant for
 The gate parameters are extracted from the first population oscillation. The chevrons of
 the two qubits are averaged, weighted by their signal-to-noise ratio (SNR). Among the
 amplitudes where the population returns, the resonance amplitude is the centre of the
-band with the deepest first exchange. A cosine fit along the resonance column yields the
-times of the first full exchange and of the first return. The gate duration is the first
-return for CZ and the first exchange for iSWAP.
+band with the deepest first exchange. A cosine fit versus duration at the resonance
+amplitude yields the times of the first full exchange and of the first return. The gate
+duration is the first return for CZ and the first exchange for iSWAP.
 
 .. note::
 
