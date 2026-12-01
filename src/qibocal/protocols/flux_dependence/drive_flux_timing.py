@@ -211,6 +211,10 @@ def _acquisition(
 
 def drive_flux_timing_fit(tau, offset, depth, center, width, sigma):
     """Smoothed box dip in the excited state probability."""
+    # To the best of our understanding, the erf edges are a heuristic interpolation of
+    # the dip, rather than the result of an explicit dynamical model. The reference,
+    # Neill et al., Science 360, 195 (2018), only says in the caption of Fig. S7 that
+    # each curve "is fit to a sum of two error-functions".
     x, half_width = (tau - center) / sigma, width / (2 * sigma)
     return offset - depth / 2 * (erf(x + half_width) - erf(x - half_width))
 
