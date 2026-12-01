@@ -80,6 +80,12 @@ def test_drive_flux_timing_timeline(platform, monkeypatch):
     assert starts(qubit.acquisition)[0][0] == rx_start + 8 + rx_duration
 
 
+def test_drive_flux_timing_default_shift_max(platform):
+    rx = platform.natives.single_qubit[0].RX()[0][1]
+    data = _acquisition(_params(None, 4), platform, [0])
+    assert data.shift[0] == -1.5 * rx.duration
+
+
 def test_drive_flux_timing_too_few_points(platform):
     with pytest.raises(ValueError, match="shift_max"):
         _acquisition(_params(4, 4), platform, [0])

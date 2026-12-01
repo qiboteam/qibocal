@@ -45,12 +45,6 @@ A calibrated RX pulse fully detuned by the flux pulse gives a contrast well abov
 class DriveFluxTimingParameters(Parameters):
     """DriveFluxTiming runcard inputs."""
 
-    shift_max: float
-    """Maximum shift [ns] of the flux pulse start relative to the RX start. The sweep
-    goes from -shift_max to shift_max.
-
-    It should be at least the RX duration, so that the dip is fully inside the sweep.
-    """
     shift_step: float
     """Shift step [ns]."""
     flux_pulse_amplitude: float
@@ -59,7 +53,15 @@ class DriveFluxTimingParameters(Parameters):
     The flux pulse should detune the qubit well beyond the bandwidth of the RX pulse
     (about 25 MHz for a 40 ns pulse), but not so far that the qubit crosses other
     transitions on the way. Larger amplitudes reduce the contrast and can bias the
-    result. A detuning of a few tens to a few hundred MHz is usually a good choice.
+    result.
+    """
+    shift_max: float | None = None
+    """Maximum shift [ns] of the flux pulse start relative to the RX start. The sweep
+    goes from -shift_max to shift_max.
+
+    Defaults to 1.5 times the longest RX duration among the targets, which keeps the
+    dip and both baselines inside the sweep for delays up to about half the RX
+    duration. Increase it for larger delays.
     """
 
 
@@ -130,17 +132,24 @@ def _acquisition(
     """
     sampling_rate = platform.sampling_rate
     assert sampling_rate is not None
+    shift_max = params.shift_max
+    if shift_max is None:
+        rx_duration = max(
+            platform.natives.single_qubit[qubit].RX()[0][1].duration
+            for qubit in targets
+        )
+        shift_max = round(1.5 * rx_duration * sampling_rate) / sampling_rate
     step_samples = to_samples(params.shift_step, sampling_rate)
-    n = to_samples(params.shift_max, sampling_rate) // step_samples
+    n = to_samples(shift_max, sampling_rate) // step_samples
     if n < 2:
         raise ValueError(
-            f"shift_max ({params.shift_max} ns) must be at least twice shift_step "
+            f"shift_max ({shift_max} ns) must be at least twice shift_step "
             f"({params.shift_step} ns), to sweep the 5 points needed by the fit."
         )
     shifts = np.arange(-n, n + 1) * step_samples / sampling_rate
 
     data = DriveFluxTimingData(nshots=params.nshots, shift=shifts.tolist())
-    drive_delay = INITIAL_DELAY + params.shift_max
+    drive_delay = INITIAL_DELAY + shift_max
     sequence = PulseSequence()
     flux_delays = []
     ro_ids = {}
