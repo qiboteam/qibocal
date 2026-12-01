@@ -70,6 +70,9 @@ with the TWPA pump off (its power lowered to ``PUMP_OFF_POWER``, or to the
 frequencies, pulse duration, amplitude, and acquisition settings as the subsequent
 pump sweep: one reference measurement per target at its calibrated readout frequency
 by default, or one per target for each frequency listed in ``probes``.
+Since its signal is unamplified, and any fluctuation would shift the whole gain map,
+the reference is acquired with ``reference_nshots`` shots (2000 by default), usually
+more than the ``nshots`` of the sweep, at a small cost, being a single point per probe.
 The gain of each probe :math:`p` is computed with respect to its own reference
 
 .. math::
@@ -158,6 +161,7 @@ Example
         frequency: ["center", 300000000, 50000000]
         amplitude: [0.1, 0.5, 0.05]
         nshots: 300
+        reference_nshots: 2000
       fit_parameters:
         objective: minimum
         neighbourhood: 1
