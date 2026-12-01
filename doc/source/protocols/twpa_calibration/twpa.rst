@@ -103,14 +103,13 @@ The probes' gains are then aggregated in a single map, as selected by the
 With a single probe, the two coincide. The operating point maximizes the selected
 map, over a neighbourhood of each point (cf. the ``neighbourhood`` fit parameter).
 The report shows the selected map, and with several probes also the other aggregated
-one, and the maps of each probe. The results table includes the gain of each probe
-at the selected point.
+one, and the maps of each probe.
 
 The probes aggregated are all the ones amplified by the same TWPA pump, i.e. those of
 all the targets sharing it. This is the case also when ``probes`` is omitted: the
 readout frequencies of the targets on a pump are aggregated together, and a single
 operating point is selected for the pump, and applied to all of them. The gain maps
-are reported for the first of those targets only.
+and the results are reported for the first of those targets only.
 
 By default, when the ``probes`` parameter is omitted, the protocol performs only a
 **single acquisition run** (a single execution for the reference scan, and a further

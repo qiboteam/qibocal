@@ -224,8 +224,9 @@ def test_acquisition_and_fit(platform, tmp_path):
         assert "Pump Amplitude" in report
         assert "Pump power [dB]" in report
         assert "Minimum TWPA Gain across probes [dB]" in report
-        for label in labels:
-            assert f"{label} Gain [dB]" in report
+        # a single table for the targets on the pump, without per-probe rows
+        assert report.count("<table") == 1 and "0, 1" in report
+        assert "Probe" not in report
 
     figs_no_fit, report_no_fit = _plot(data, None, targets[0])
     assert len(figs_no_fit) == 3
@@ -235,9 +236,7 @@ def test_acquisition_and_fit(platform, tmp_path):
     )
     assert figs_no_fit[0].layout.yaxis2.title.text == "Pump power [dB]"
     assert any(trace.yaxis == "y2" for trace in figs_no_fit[0].data)
-    # no fit results, but the aggregation across the shared pump is explained
-    assert "shared by qubits 0, 1" in report_no_fit
-    assert "<table" not in report_no_fit
+    assert report_no_fit == ""
 
     # Test serialization
     data.save(tmp_path)
@@ -668,8 +667,7 @@ def test_candidate_at_scan_edge(platform):
     assert fit.offset[0] == 0.5
     figures, report = _plot(data, fit, 0)
     assert "Fit failed" in report
-    assert "pump amplitude range" in report
-    assert "Pump Amplitude" not in report
+    assert "<table" not in report
     names = [trace.name for trace in figures[0].data]
     assert "Candidate Point (scan edge)" in names
     assert "Optimal Point" not in names
@@ -715,7 +713,7 @@ def test_probe_gain():
     gains, data = two_probes_data()
 
     np.testing.assert_allclose(data.probe_gain(0), gains)
-    np.testing.assert_allclose(data.minimum_gain(0), gains.min(axis=2))
+    np.testing.assert_allclose(data.gain(0, "minimum"), gains.min(axis=2))
     # the ratio of averaged magnitudes is not the average of the gains
     assert not np.allclose(data.averaged_gain(0), gains.mean(axis=2))
 
@@ -734,13 +732,14 @@ def test_fit_minimum_across_probes():
     assert minimum.objective == "minimum" and average.objective == "average"
     assert minimum.frequency[0] != average.frequency[0]
     assert point(minimum).min() > point(average).min()
-    np.testing.assert_allclose(minimum.probe_gain[0], point(minimum))
     assert minimum.gain[0] == pytest.approx(point(minimum).min())
 
     figures, report = _plot(data, minimum, 0)
     assert len(figures) == 3
-    assert "Probe 7.0000 GHz Gain [dB]" in report
-    assert "Probe 7.2000 GHz Gain [dB]" in report
+    assert [t.text for t in figures[2].layout.annotations] == [
+        "Probe 7.0000 GHz",
+        "Probe 7.2000 GHz",
+    ]
     figures, report = _plot(data, average, 0)
     assert figures[0].data[0].colorbar.title.text == "Average TWPA Gain [dB]"
     assert "Average TWPA Gain [dB]" in report
@@ -749,7 +748,7 @@ def test_fit_minimum_across_probes():
 def test_single_probe_objectives_coincide():
     data = landscape_data(OFFSETS, FREQUENCIES)
 
-    np.testing.assert_allclose(data.minimum_gain(0), data.averaged_gain(0))
+    np.testing.assert_allclose(data.gain(0, "minimum"), data.averaged_gain(0))
     fit = _fit(data)
     assert (
         fit.offset[0]
@@ -772,11 +771,10 @@ def test_objective_fit_parameter(tmp_path):
     fit.save(tmp_path)
     loaded = TwpaFrequencyOffsetResults.load(tmp_path)
     assert loaded.objective == "minimum"
-    assert loaded.probe_gain == fit.probe_gain
 
 
 def test_results_of_previous_versions():
-    """Results without per-probe gains were optimizing the average gain."""
+    """Results without objective were optimizing the average gain."""
     results = TwpaFrequencyOffsetResults(
         frequency={0: 6.1e9}, offset={0: 0.5}, gain={0: 20.0}, power={0: -12.0}
     )
@@ -826,7 +824,7 @@ def test_shared_pump_gain():
     assert data.group_probes(1) == [(0, 0), (1, 0)]
     for qubit in (0, 1):
         np.testing.assert_allclose(data.probe_gain(qubit), shared)
-        np.testing.assert_allclose(data.minimum_gain(qubit), shared.min(axis=2))
+        np.testing.assert_allclose(data.gain(qubit, "minimum"), shared.min(axis=2))
     np.testing.assert_allclose(data.probe_gain(2), gains[2])
 
 
@@ -837,18 +835,15 @@ def test_shared_pump_fit_and_plot():
 
     assert fit.frequency[0] == fit.frequency[1]
     assert fit.offset[0] == fit.offset[1]
-    assert fit.probe_gain[0] == fit.probe_gain[1]
-    assert len(fit.probe_gain[0]) == 2
-    assert fit.gain[0] == pytest.approx(min(fit.probe_gain[0]))
     # the worst resonator is better off than at the optimum of the other one alone
     i = list(OFFSETS).index(fit.offset[0])
     j = list(FREQUENCIES).index(fit.frequency[0])
+    assert fit.gain[0] == pytest.approx(min(gains[0][i, j, 0], gains[1][i, j, 0]))
     alone = _fit(shared_pump_data(pumps=("a", "b", "c"))[1])
     k = list(FREQUENCIES).index(alone.frequency[1])
     assert min(gains[0][i, j, 0], gains[1][i, j, 0]) > min(
         gains[0][i, k, 0], gains[1][i, k, 0]
     )
-    assert len(fit.probe_gain[2]) == 1
 
     figures, report = _plot(data, fit, 0)
     # minimum and average maps, and per-probe maps, across the targets on the pump
@@ -861,13 +856,9 @@ def test_shared_pump_fit_and_plot():
         "Qubit 0 readout",
         "Qubit 1 readout",
     ]
-    assert "shared by qubits 0, 1" in report
-    assert "Qubit 0 readout Gain [dB]" in report
-    assert "Qubit 1 readout Gain [dB]" in report
-
-    figures, report = _plot(data, fit, 1)
-    assert figures == []
-    assert "Gain maps are reported for qubit 0" in report
+    # a single table, for both the targets on the pump
+    assert "0, 1" in report and "readout" not in report
+    assert _plot(data, fit, 1) == ([], "")
 
     figures, report = _plot(data, fit, 2)
     assert len(figures) == 1
