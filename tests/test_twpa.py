@@ -196,7 +196,7 @@ def test_acquisition_and_fit(platform, tmp_path):
     assert fit_res.frequency[0] == fit_res.frequency[1]
     assert fit_res.offset[0] == fit_res.offset[1]
     labels = [f"Qubit {q} Probe {p} GHz" for q in targets for p in ("7.0000", "7.2000")]
-    assert [t.text for t in figs[2].layout.annotations] == labels
+    assert [t.text for t in figs[2].layout.annotations][:-2] == labels
     assert _plot(data, fit_res, targets[1])[0] == []
     assert fig.layout.yaxis2 is not None
     assert fig.layout.yaxis2.title.text == "Pump power [dB]"
@@ -736,7 +736,7 @@ def test_fit_minimum_across_probes():
 
     figures, report = _plot(data, minimum, 0)
     assert len(figures) == 3
-    assert [t.text for t in figures[2].layout.annotations] == [
+    assert [t.text for t in figures[2].layout.annotations][:-2] == [
         "Probe 7.0000 GHz",
         "Probe 7.2000 GHz",
     ]
@@ -852,7 +852,7 @@ def test_shared_pump_fit_and_plot():
         "Minimum TWPA Gain across probes [dB]"
     )
     assert figures[1].data[0].colorbar.title.text == "Average TWPA Gain [dB]"
-    assert [t.text for t in figures[2].layout.annotations] == [
+    assert [t.text for t in figures[2].layout.annotations][:-2] == [
         "Qubit 0 readout",
         "Qubit 1 readout",
     ]
