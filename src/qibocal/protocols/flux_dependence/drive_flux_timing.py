@@ -302,7 +302,7 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
 
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Flux pulse start relative to RX [ns]",
+        xaxis_title="Scheduled flux pulse start relative to RX [ns]",
         yaxis_title="Excited state probability",
     )
 
