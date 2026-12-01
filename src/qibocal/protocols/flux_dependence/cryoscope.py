@@ -498,7 +498,6 @@ def _fit_unit_sum_fir(
     return fir_coefficients
 
 
-# TODO: refactor into sub-functions with smaller scopes
 def _invert_arc(poly: np.poly1d, detuning: float, reference: float) -> float:
     """Flux amplitude producing a detuning from the drive frequency.
 
@@ -524,6 +523,7 @@ def _invert_arc(poly: np.poly1d, detuning: float, reference: float) -> float:
     return float(real[np.argmin(np.abs(real))]) if len(real) > 0 else 0.0
 
 
+# TODO: refactor into sub-functions with smaller scopes
 def _fit(data: CryoscopeData) -> CryoscopeResults:
     """Postprocessing for cryoscope experiment.
 
