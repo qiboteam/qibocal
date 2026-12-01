@@ -1,4 +1,4 @@
-"""Drive-flux timing experiment, measuring the arrival-time delay between flux and drive."""
+"""Drive-flux timing experiment, measuring the delay between flux and drive lines."""
 
 from dataclasses import dataclass, field
 
@@ -70,8 +70,8 @@ class DriveFluxTimingResults(Results):
     flux_delay: dict[QubitId, list[float]] = field(default_factory=dict)
     """Flux delay [ns] with its error for every qubit.
 
-    Positive values mean that the flux pulse reaches the qubit later than the drive
-    pulse when both are scheduled at the same time.
+    Positive values mean that pulses on the flux line reach the qubit later than pulses
+    on the drive line scheduled at the same time.
     """
     fitted_parameters: dict[QubitId, list[float]] = field(default_factory=dict)
     """Fitted parameters for every qubit."""
@@ -86,7 +86,7 @@ class DriveFluxTimingData(Data):
     shift: list[float] = field(default_factory=list)
     """Flux pulse shifts [ns]. Same for all qubits."""
     drive_duration: dict[QubitId, float] = field(default_factory=dict)
-    """Duration of the RX pulse for every qubit [ns]."""
+    """Duration [ns] of the RX pulse for every qubit."""
     data: dict[QubitId, npt.NDArray] = field(default_factory=dict)
     """Excited state probability for every shift."""
 
@@ -221,21 +221,9 @@ def _fit(data: DriveFluxTimingData) -> DriveFluxTimingResults:
                 "excites the qubit and that the flux pulse detunes it."
             )
             continue
-        p0 = [
-            np.max(y),
-            np.ptp(y),
-            x[np.argmin(y)],
-            duration,
-            duration / 4,
-        ]
+        p0 = [np.max(y), np.ptp(y), x[np.argmin(y)], duration, duration / 4]
         try:
-            popt, pcov = curve_fit(
-                drive_flux_timing_fit,
-                x,
-                y,
-                p0=p0,
-                sigma=error,
-            )
+            popt, pcov = curve_fit(drive_flux_timing_fit, x, y, p0=p0, sigma=error)
         except RuntimeError as e:
             log.warning(
                 f"Drive-flux timing fitting failed for qubit {qubit} due to {e}."
@@ -243,8 +231,8 @@ def _fit(data: DriveFluxTimingData) -> DriveFluxTimingResults:
             continue
         if not x[0] < popt[2] < x[-1]:
             log.warning(
-                f"Drive-flux timing fitting skipped for qubit {qubit}: the fitted alignment "
-                f"{popt[2]:.1f} ns is outside the sweep. Increase shift_max."
+                f"Drive-flux timing fitting skipped for qubit {qubit}: the fitted "
+                f"alignment {popt[2]:.1f} ns is outside the sweep. Increase shift_max."
             )
             continue
         fitted_parameters[qubit] = popt.tolist()
