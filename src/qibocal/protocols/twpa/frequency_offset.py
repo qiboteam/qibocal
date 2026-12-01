@@ -570,9 +570,6 @@ def _probe_labels(data: TwpaFrequencyOffsetData, target: QubitId) -> list[str]:
 POWER_AXIS_WIDTH = 70
 """Width [px] of the pump power axis, ticks and title, on the right of the heatmap."""
 
-MARGIN = {"t": 30}
-"""Figure margins [px], with no title on top."""
-
 
 def _colorbar(title: str, xpad: int = 10) -> dict:
     """Colorbar of a gain map, as narrow as possible.
@@ -688,8 +685,9 @@ def _gain_figure(
         fig.update_yaxes(range=[np.min(offsets) - doff, np.max(offsets) + doff])
     fig.update_layout(
         showlegend=True,
-        legend={"orientation": "h", "y": -0.25},
-        margin=MARGIN,
+        # above the plot, not to add a further band below the axis title
+        legend={"orientation": "h", "x": 0, "y": 1, "yanchor": "bottom"},
+        margin={"t": 40, "b": 50},
         yaxis2={
             "title_text": "Pump power [dB]",
             "overlaying": "y",
@@ -707,6 +705,12 @@ def _gain_figure(
 PROBE_COLUMNS = 3
 """Maximum number of columns of the per-probe gain maps."""
 
+PROBE_ROW_HEIGHT = 260
+"""Height [px] of each row of the per-probe gain maps, subplot title included."""
+
+PROBE_TITLE_HEIGHT = 25
+"""Height [px] reserved to the title of each per-probe gain map."""
+
 
 def _probes_figure(
     data: TwpaFrequencyOffsetData,
@@ -718,15 +722,20 @@ def _probes_figure(
     nprobes = gain.shape[2]
     cols = min(nprobes, PROBE_COLUMNS)
     rows = -(-nprobes // cols)
+    margin = {"t": PROBE_TITLE_HEIGHT, "b": 50, "l": 60}
+    height = PROBE_ROW_HEIGHT * rows + margin["t"] + margin["b"]
     fig = make_subplots(
         rows=rows,
         cols=cols,
         shared_xaxes=True,
         shared_yaxes=True,
         subplot_titles=_probe_labels(data, target),
+        x_title="Pump Frequency [GHz]",
+        y_title="Pump Amplitude",
+        horizontal_spacing=0.015,
+        vertical_spacing=PROBE_TITLE_HEIGHT / height,
     )
     frequencies = np.array(data.frequency[target]) * nano
-    zmin, zmax = float(np.min(gain)), float(np.max(gain))
     for p in range(nprobes):
         row, col = p // cols + 1, p % cols + 1
         fig.add_trace(
@@ -734,8 +743,6 @@ def _probes_figure(
                 x=frequencies,
                 y=data.offset[target],
                 z=gain[:, :, p],
-                zmin=zmin,
-                zmax=zmax,
                 coloraxis="coloraxis",
             ),
             row=row,
@@ -749,19 +756,19 @@ def _probes_figure(
                     mode="markers",
                     marker={"size": 8, "color": "black", "symbol": "cross"},
                     name="Selected Point",
-                    showlegend=p == 0,
+                    showlegend=False,
                 ),
                 row=row,
                 col=col,
             )
     fig.update_layout(
         coloraxis={"colorscale": "inferno", "colorbar": _colorbar("TWPA Gain [dB]")},
-        legend={"orientation": "h", "y": -0.15},
-        margin=MARGIN,
-        height=300 * rows + 100,
+        margin=margin,
+        height=height,
     )
-    fig.update_xaxes(title_text="Pump Frequency [GHz]", row=rows)
-    fig.update_yaxes(title_text="Pump Amplitude", col=1)
+    # subplot titles, preceding the axes titles among the annotations
+    for title in fig.layout.annotations[:nprobes]:
+        title.font.size = 13
     return fig
 
 
