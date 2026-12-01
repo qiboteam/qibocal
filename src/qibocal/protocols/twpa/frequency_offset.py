@@ -67,6 +67,13 @@ class TwpaFrequencyOffsetParameters(Parameters):
     :data:`PUMP_OFF_POWER` has been tuned on. It should be low enough to leave the TWPA unpumped, and to suppress the
     LO leakage.
     """
+    reference_nshots: int = 2000
+    """Number of shots of the TWPA-off reference.
+
+    The reference is a single point per probe, thus its shots have little impact on
+    the runtime, while its unamplified signal is weak. Its fluctuations would shift
+    the whole gain landscape, hence it is acquired with more shots than the scan.
+    """
 
 
 GainObjective = Literal["minimum", "average"]
@@ -392,7 +399,7 @@ def _acquisition(
     for probe_updates in probe_updates_list:
         ref_results = platform.execute(
             [sequence],
-            nshots=params.nshots,
+            nshots=params.reference_nshots,
             relaxation_time=params.relaxation_time,
             acquisition_type=AcquisitionType.INTEGRATION,
             averaging_mode=AveragingMode.CYCLIC,

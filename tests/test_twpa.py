@@ -496,6 +496,9 @@ def test_reference_pump_off(platform, mocker, override):
     assert all("offset" not in up for up in probe_updates.values())
     expected = PUMP_OFF_POWER if override is None else override
     assert off_updates == {pump: {"power": expected}}
+    # the reference is acquired with its own, larger, number of shots
+    assert reference_call.kwargs["nshots"] == params.reference_nshots == 2000
+    assert spy.call_args_list[1].kwargs["nshots"] == params.nshots
 
 
 def _pump_platform(channels: dict, configs: dict) -> SimpleNamespace:
