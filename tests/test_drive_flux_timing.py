@@ -6,8 +6,10 @@ from qibocal.protocols.flux_dependence.drive_flux_timing import (
     INITIAL_DELAY,
     DriveFluxTimingData,
     DriveFluxTimingParameters,
+    DriveFluxTimingResults,
     _acquisition,
     _fit,
+    _update,
     drive_flux_timing_fit,
 )
 
@@ -17,7 +19,11 @@ SHIFT = np.arange(-40.0, 41.0)
 def _data(prob, nshots=1000):
     prob = np.random.default_rng(42).binomial(nshots, prob) / nshots
     return DriveFluxTimingData(
-        nshots=nshots, shift=SHIFT.tolist(), drive_duration={0: 40}, data={0: prob}
+        nshots=nshots,
+        sampling_rate=1.0,
+        shift=SHIFT.tolist(),
+        drive_duration={0: 40},
+        data={0: prob},
     )
 
 
@@ -89,3 +95,17 @@ def test_drive_flux_timing_default_shift_max(platform):
 def test_drive_flux_timing_too_few_points(platform):
     with pytest.raises(ValueError, match="shift_max"):
         _acquisition(_params(4, 4), platform, [0])
+
+
+def test_drive_flux_timing_update(platform):
+    flux = platform.qubits[0].flux
+
+    def update(flux_delay):
+        results = DriveFluxTimingResults(flux_delay={0: [flux_delay, 0.1]})
+        _update(results, platform, 0)
+        return platform.config(flux).latency
+
+    # a flux line arriving early is postponed, rounded to whole samples
+    assert update(-2.2) == 2
+    # a following measurement corrects the latency that is applied
+    assert update(0.6) == 1
