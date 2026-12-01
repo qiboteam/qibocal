@@ -61,7 +61,7 @@ class DriveFluxTimingParameters(Parameters):
 
     Defaults to 1.5 times the longest RX duration among the targets, which keeps the
     dip and both baselines inside the sweep for delays up to about half the RX
-    duration. Increase it for larger delays.
+    duration.
     """
 
 
@@ -86,7 +86,7 @@ class DriveFluxTimingData(Data):
     nshots: int
     """Number of shots per point."""
     shift: list[float] = field(default_factory=list)
-    """Flux pulse shifts [ns]. Same for all qubits."""
+    """Flux pulse shifts (tau) [ns]. Same for all qubits."""
     drive_duration: dict[QubitId, float] = field(default_factory=dict)
     """Duration [ns] of the RX pulse for every qubit."""
     data: dict[QubitId, npt.NDArray] = field(default_factory=dict)
@@ -109,7 +109,7 @@ def _is_symmetric(pulse: Pulse, sampling_rate: float) -> bool:
     magnitude is compared.
     """
     env = np.abs(pulse.i(sampling_rate) + 1j * pulse.q(sampling_rate))
-    return np.allclose(env, env[::-1], atol=1e-3 * np.max(env))
+    return np.allclose(env, env[::-1])
 
 
 def _acquisition(
