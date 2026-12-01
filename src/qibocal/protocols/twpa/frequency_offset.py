@@ -94,8 +94,13 @@ class TwpaFrequencyOffsetResults(Results):
     candidate: dict[QubitId, bool] = field(default_factory=dict)
     """Whether the point is only a candidate, rather than the result.
 
-    It is a candidate when it lies at the edge of the scanned ranges, thus the optimum
-    may lie outside of them. Candidates are reported, but not applied.
+    It is a candidate when its neighbourhood reaches the edge of the scanned ranges,
+    thus the optimum may lie outside of them. Candidates are reported, but not applied.
+    """
+    neighbourhood: int = 0
+    """Neighbourhood of the selection.
+
+    As in :class:`TwpaFrequencyOffsetFitParameters`.
     """
 
     def __contains__(self, key: QubitId) -> bool:
@@ -343,8 +348,8 @@ def _pump_lo(platform: CalibrationPlatform, pump: ChannelId) -> str:
     return lo
 
 
-def _edges(gain: npt.NDArray, i: int, j: int) -> list[str]:
-    """Swept ranges whose edge contains the grid point `(i, j)`.
+def _edges(gain: npt.NDArray, i: int, j: int, neighbourhood: int = 0) -> list[str]:
+    """Swept ranges whose edge is reached by the neighbourhood of `(i, j)`.
 
     Ranges with a single value are not swept, thus they have no edge.
     """
@@ -353,7 +358,9 @@ def _edges(gain: npt.NDArray, i: int, j: int) -> list[str]:
         ("amplitude", i, gain.shape[0]),
         ("frequency", j, gain.shape[1]),
     ):
-        if size > 1 and index in (0, size - 1):
+        if size > 1 and (
+            index - neighbourhood <= 0 or index + neighbourhood >= size - 1
+        ):
             edges.append(name)
     return edges
 
@@ -361,15 +368,33 @@ def _edges(gain: npt.NDArray, i: int, j: int) -> list[str]:
 def _select(gain: npt.NDArray, neighbourhood: int) -> tuple[int, int, bool]:
     """Select the operating point on the gain grid.
 
-    The point maximizes the minimum gain over its neighbourhood. If the maximum lies at
-    the edge of the scanned ranges, it is returned as a candidate.
+    The point maximizes the minimum gain over its neighbourhood. Since a single grid
+    point may be the minimum of several overlapping neighbourhoods, ties are broken by
+    the gain of the point itself.
+
+    Only neighbourhoods fully contained in the scanned ranges are considered: those
+    crossing the edge would be scored on fewer points, whose minimum is biased upwards
+    by the noise, thus they would be favoured on a flat plateau. If the neighbourhood of
+    the selected point reaches the edge of the scanned ranges, the optimum may lie
+    outside of them, and the point is returned as a candidate.
+
+    Ranges with a single value are not swept, thus the neighbourhood does not extend
+    along them. Swept ranges too short to contain a full neighbourhood are instead
+    padded with their edge values, and their points are always candidates.
 
     Returns:
         The amplitude and frequency indices, and whether the point is a candidate.
     """
-    smoothed = minimum_filter(gain, size=2 * neighbourhood + 1, mode="nearest")
-    i, j = (int(index) for index in np.unravel_index(np.argmax(smoothed), gain.shape))
-    return i, j, bool(_edges(gain, i, j))
+    window = 2 * neighbourhood + 1
+    smoothed = minimum_filter(
+        gain,
+        size=[window if size > 1 else 1 for size in gain.shape],
+        mode=["constant" if size >= window else "nearest" for size in gain.shape],
+        cval=-np.inf,
+    )
+    best = np.where(smoothed == smoothed.max(), gain, -np.inf)
+    i, j = (int(index) for index in np.unravel_index(np.argmax(best), gain.shape))
+    return i, j, bool(_edges(gain, i, j, neighbourhood))
 
 
 def _fit(
@@ -403,6 +428,7 @@ def _fit(
         gain=gain,
         power=power,
         candidate=candidate,
+        neighbourhood=fitpars.neighbourhood,
     )
 
 
@@ -526,10 +552,13 @@ def _plot(
     if fit is not None and target in fit and fit.is_candidate(target):
         i = data.offset[target].index(fit.offset[target])
         j = data.frequency[target].index(fit.frequency[target])
-        edges = " and ".join(f"pump {edge}" for edge in _edges(averaged_gain, i, j))
+        edges = " and ".join(
+            f"pump {edge}" for edge in _edges(averaged_gain, i, j, fit.neighbourhood)
+        )
         fitting_report = (
             f"<p><b>Fit failed</b>: the operating point lies at the edge of the scanned "
-            f"{edges} range, thus the optimum may lie outside of it. Extend the scan "
+            f"{edges} range, or within its neighbourhood, thus the optimum may lie "
+            f"outside of it. Extend the scan "
             f"(e.g. changing the base pump power) and repeat it. The candidate point "
             f"is marked in the plot, and it is not applied.</p>"
         )

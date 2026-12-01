@@ -581,6 +581,40 @@ def test_select_away_from_overpumping():
     assert not plain[2] and not robust[2]
 
 
+def test_select_tie_break():
+    """Ties of the neighbourhood minimum are broken by the gain of the point."""
+    # the neighbourhood minimum is 2 at indices 2 to 5, the gain is highest at 3
+    gain = np.array([[1.0, 2.0, 3.0, 9.0, 2.0, 5.0, 5.0]])
+    assert _select(gain, 1) == (0, 3, False)
+
+
+def test_select_flat_plateau_unbiased():
+    """On a flat noisy plateau, the edge is not favoured.
+
+    The neighbourhood of 50 out of the 176 points with a full neighbourhood reaches
+    the edge, thus about 28% of the selected points are candidates. Padding the edge
+    with its own values would instead select them in about 75% of the cases.
+    """
+    rng = np.random.default_rng(0)
+    shape = (18, 13)
+    candidates = [_select(20 + rng.normal(0, 0.3, shape), 1)[2] for _ in range(400)]
+    assert np.mean(candidates) < 0.4
+
+
+def test_select_unswept_range():
+    """The neighbourhood does not extend along ranges with a single value."""
+    gain = np.array([[1.0, 2.0, 5.0, 6.0, 5.0, 4.0, 3.0]])
+    assert _select(gain, 1) == (0, 3, False)
+    assert _select(gain.T, 1) == (3, 0, False)
+
+
+def test_select_short_range():
+    """Ranges too short for a full neighbourhood only yield candidates."""
+    gain = np.array([[1.0, 2.0, 5.0, 4.0, 3.0], [1.0, 2.0, 6.0, 4.0, 3.0]])
+    assert _select(gain, 1) == (0, 3, True)
+    assert _select(gain, 0) == (1, 2, True)
+
+
 def test_neighbourhood_fit_parameter():
     """The neighbourhood is a fit parameter, not an acquisition one."""
     data = landscape_data(OFFSETS, FREQUENCIES)
@@ -605,13 +639,14 @@ def test_neighbourhood_fit_parameter():
 def test_candidate_at_scan_edge(platform):
     pump = platform.channels[platform.qubits[0].acquisition].twpa_pump
     before = platform.config(pump)
-    # the scan stops before the cliff: the optimum is at the largest amplitude
+    # the scan stops before the cliff: the optimum is beyond the largest amplitude,
+    # and the selected point is the furthest one whose neighbourhood is fully scanned
     data = landscape_data(OFFSETS[OFFSETS < 0.6], FREQUENCIES)
     fit = _fit(data)
 
     assert 0 in fit
     assert fit.is_candidate(0)
-    assert fit.offset[0] == 0.55
+    assert fit.offset[0] == 0.5
     figures, report = _plot(data, fit, 0)
     assert "Fit failed" in report
     assert "pump amplitude range" in report
