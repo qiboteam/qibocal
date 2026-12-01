@@ -222,7 +222,9 @@ def fit_gate_parameters(
         # x[i+1] - 2 * x[i] + x[i-1] cancels the locally linear signal. What remains
         # at each duration is zero-mean noise of variance
         # (1**2 + (-2)**2 + 1**2) * sigma**2 = 6 * sigma**2, so the std over durations
-        # is sqrt(6) * sigma.
+        # is sqrt(6) * sigma. This holds only if the oscillation period spans many
+        # duration steps. With coarser sampling the oscillation leaks into the
+        # estimate, which overestimates the noise.
         second_diff = np.diff(scaled_data, n=2, axis=1)
         noise = np.median(np.std(second_diff, axis=1), axis=1) / np.sqrt(6)
     else:
