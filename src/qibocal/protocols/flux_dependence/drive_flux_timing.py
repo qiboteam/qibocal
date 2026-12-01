@@ -19,6 +19,7 @@ from qibolab import (
 from scipy.optimize import curve_fit
 from scipy.special import erf
 
+from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
 from qibocal.protocols.utils import table_dict, table_html
@@ -77,6 +78,8 @@ class DriveFluxTimingResults(Results):
     """
     fitted_parameters: dict[QubitId, list[float]] = field(default_factory=dict)
     """Fitted parameters for every qubit."""
+    sampling_rate: float = 1.0
+    """Sampling rate [GSps] of the instrument, used to round the updated latency."""
 
 
 @dataclass
@@ -85,6 +88,8 @@ class DriveFluxTimingData(Data):
 
     nshots: int
     """Number of shots per point."""
+    sampling_rate: float
+    """Sampling rate [GSps] of the instrument."""
     shift: list[float] = field(default_factory=list)
     """Flux pulse shifts (tau) [ns]. Same for all qubits."""
     drive_duration: dict[QubitId, float] = field(default_factory=dict)
@@ -148,7 +153,9 @@ def _acquisition(
         )
     shifts = np.arange(-n, n + 1) * step_samples / sampling_rate
 
-    data = DriveFluxTimingData(nshots=params.nshots, shift=shifts.tolist())
+    data = DriveFluxTimingData(
+        nshots=params.nshots, sampling_rate=sampling_rate, shift=shifts.tolist()
+    )
     drive_delay = INITIAL_DELAY + shift_max
     sequence = PulseSequence()
     flux_delays = []
@@ -252,7 +259,9 @@ def _fit(data: DriveFluxTimingData) -> DriveFluxTimingResults:
         flux_delay[qubit] = [float(-popt[2]), float(np.sqrt(pcov[2, 2]))]
 
     return DriveFluxTimingResults(
-        flux_delay=flux_delay, fitted_parameters=fitted_parameters
+        flux_delay=flux_delay,
+        fitted_parameters=fitted_parameters,
+        sampling_rate=data.sampling_rate,
     )
 
 
@@ -309,4 +318,17 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
     return [fig], fitting_report
 
 
-drive_flux_timing = Protocol(_acquisition, _fit, _plot)
+def _update(results: DriveFluxTimingResults, platform: Platform, target: QubitId):
+    """Compensate the flux delay with the latency of the flux line.
+
+    The flux delay is measured with the current latency applied, so it is subtracted
+    from it. The new latency is rounded to whole samples, the resolution it is played
+    with, so that a following update starts from the latency actually applied.
+    """
+    flux = platform.qubits[target].flux
+    latency = platform.config(flux).latency - results.flux_delay[target][0]
+    samples = round(latency * results.sampling_rate)
+    update.flux_latency(samples / results.sampling_rate, platform, target)
+
+
+drive_flux_timing = Protocol(_acquisition, _fit, _plot, _update)
