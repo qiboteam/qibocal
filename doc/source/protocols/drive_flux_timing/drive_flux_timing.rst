@@ -34,7 +34,13 @@ box
 
 and the flux delay is reported as :math:`-\tau_c`. A positive flux delay means that
 pulses on the flux line reach the qubit later than pulses on the drive line scheduled at
-the same time. The platform is not updated.
+the same time.
+
+.. note::
+
+    The platform is not updated, since qibolab does not yet have a setting for the
+    delay of a flux or drive line. To compensate the measured delay, shift the flux
+    pulses of the affected operations by hand.
 
 Parameters
 ^^^^^^^^^^
