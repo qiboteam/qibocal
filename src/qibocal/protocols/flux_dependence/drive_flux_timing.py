@@ -119,12 +119,14 @@ def _acquisition(
 
     The following sequence is played for each qubit, sweeping tau.
 
-    drive    --- Delay(INITIAL_DELAY + shift_max) ------- RX -----------------
-    flux     --- Delay(INITIAL_DELAY + shift_max + tau) ---- Z (RX duration) --
-    readout  ------------------------------------------------------------ MZ --
+    drive:   [ Delay(INITIAL_DELAY + shift_max) ][ RX ]
+    flux:    [ Delay(INITIAL_DELAY + shift_max + tau) ][ flux (RX duration) ]
+    readout: [ Delay(INITIAL_DELAY + 2 * shift_max + RX duration) ][ MZ ]
 
-    The readout is placed after the flux pulse with the largest delay, so it is at the
-    same time for every tau.
+    The readout always starts after the flux pulse with the largest tau, so the time
+    between the RX pulse and the readout is the same for every tau. This way the qubit
+    decays by the same amount before every measurement, and the decay does not distort
+    the shape of the dip.
     """
     sampling_rate = platform.sampling_rate
     assert sampling_rate is not None

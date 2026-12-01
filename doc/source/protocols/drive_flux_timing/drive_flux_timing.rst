@@ -15,11 +15,12 @@ is played on the flux line, shifted by :math:`\tau` with respect to the drive pu
 
     drive:   [ Delay(shift_max) ][ RX ]
     flux:    [ Delay(shift_max + tau) ][ flux (RX duration) ]
-    readout:                                                  [ MZ ]
+    readout: [ Delay(2 shift_max + RX duration) ][ MZ ]
 
-The flux delay is swept in real time, and the readout is played at the same time for
-every :math:`\tau`, after the latest flux pulse. The resolution of :math:`\tau` is the
-delay resolution of the instrument.
+The readout always starts after the flux pulse with the largest :math:`\tau`, so the
+time between the RX pulse and the readout is the same for every :math:`\tau`. This way
+the qubit decays by the same amount before every measurement, and the decay does not
+distort the shape of the dip.
 
 When the two pulses overlap at the qubit, the flux pulse detunes the qubit, the
 :math:`\pi` pulse misses and the excited state probability dips. The dip is fitted with
@@ -33,8 +34,6 @@ a smoothed box
 and the flux delay is reported as :math:`-\tau_c`. A positive flux delay means that the
 flux pulse reaches the qubit later than the drive pulse when both are scheduled at the
 same time. The platform is not updated.
-
-It is recommended to run this experiment before :ref:`cryoscope`.
 
 Parameters
 ^^^^^^^^^^
