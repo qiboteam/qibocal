@@ -41,6 +41,8 @@ class CalibrateStateDiscriminationData(Data):
 
     lowpass_cutoff: float | None
     """Low-pass cutoff (Hz) for the traces."""
+    sampling_rate: float | None = None
+    """Sampling rate (GSps) of the traces, if the platform provides it."""
     intermediate_frequency: dict[QubitId, float] = field(default_factory=dict)
     """Intermediate RO frequency for each qubit."""
     data: dict[tuple[QubitId, int], npt.NDArray[np.float64]] = field(
@@ -100,6 +102,7 @@ def _acquisition(
     }
     data = CalibrateStateDiscriminationData(
         lowpass_cutoff=params.lowpass_cutoff,
+        sampling_rate=platform.sampling_rate,
         intermediate_frequency=intermediate_frequency,
     )
     for state, ro_pulses in zip([0, 1], all_ro_pulses):
@@ -140,7 +143,12 @@ def _fit(data: CalibrateStateDiscriminationData) -> CalibrateStateDiscrimination
 
         for state in range(2):
             trace = data[qubit, state] @ [1, 1j]
-            traces.append(trace if cutoff is None else lowpass_filter(trace, cutoff))
+            if cutoff is None:
+                traces.append(trace)
+            elif data.sampling_rate is None:
+                traces.append(lowpass_filter(trace, cutoff))
+            else:
+                traces.append(lowpass_filter(trace, cutoff, data.sampling_rate * 1e9))
 
         # Calculate the optimal kernel
         kernel = np.conj(traces[0] - traces[1])
