@@ -34,7 +34,9 @@ box
 
 and the flux delay is reported as :math:`-\tau_c`. A positive flux delay means that
 pulses on the flux line reach the qubit later than pulses on the drive line scheduled at
-the same time. The update compensates the flux delay with the latency of the flux line.
+the same time. The update compensates the flux delay with the latencies of the flux and
+drive lines. Since latencies cannot be negative, a flux line arriving early is postponed
+with the flux latency, and one arriving late by postponing the drive line instead.
 
 Parameters
 ^^^^^^^^^^
