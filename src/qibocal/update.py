@@ -307,6 +307,11 @@ def flux_latency(latency: float, platform: Platform, qubit: QubitId):
     platform.update({f"configs.{platform.qubits[qubit].flux}.latency": latency})
 
 
+def drive_latency(latency: float, platform: Platform, qubit: QubitId):
+    """Update the latency of the drive line in platform for specific qubit."""
+    platform.update({f"configs.{platform.qubits[qubit].drive}.latency": latency})
+
+
 def frequency_12_transition(frequency: float, platform: Platform, qubit: QubitId):
     channel = platform.qubits[qubit].drive_extra[1, 2]
     platform.update({f"configs.{channel}.frequency": frequency})

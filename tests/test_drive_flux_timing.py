@@ -98,14 +98,20 @@ def test_drive_flux_timing_too_few_points(platform):
 
 
 def test_drive_flux_timing_update(platform):
-    flux = platform.qubits[0].flux
+    qubit = platform.qubits[0]
 
     def update(flux_delay):
         results = DriveFluxTimingResults(flux_delay={0: [flux_delay, 0.1]})
         _update(results, platform, 0)
-        return platform.config(flux).latency
+        return (
+            platform.config(qubit.flux).latency,
+            platform.config(qubit.drive).latency,
+        )
 
     # a flux line arriving early is postponed, rounded to whole samples
-    assert update(-2.2) == 2
+    assert update(-2.2) == (2, 0)
     # a following measurement corrects the latency that is applied
-    assert update(0.6) == 1
+    assert update(0.6) == (1, 0)
+    # a flux line arriving late postpones the drive line instead
+    assert update(3.4) == (0, 2)
+    assert update(-5.0) == (3, 0)

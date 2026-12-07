@@ -319,16 +319,23 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
 
 
 def _update(results: DriveFluxTimingResults, platform: Platform, target: QubitId):
-    """Compensate the flux delay with the latency of the flux line.
+    """Compensate the flux delay with the latencies of the flux and drive lines.
 
-    The flux delay is measured with the current latency applied, so it is subtracted
-    from it. The new latency is rounded to whole samples, the resolution it is played
-    with, so that a following update starts from the latency actually applied.
+    The flux delay is measured with the current latencies applied, so it is subtracted
+    from the latency of the flux line relative to the drive line. Latencies cannot be
+    negative, so a flux line arriving late is compensated by postponing the drive line
+    instead. The relative latency is rounded to whole samples, the resolution it is
+    played with, so that a following update starts from the latency actually applied.
     """
-    flux = platform.qubits[target].flux
-    latency = platform.config(flux).latency - results.flux_delay[target][0]
-    samples = round(latency * results.sampling_rate)
-    update.flux_latency(samples / results.sampling_rate, platform, target)
+    qubit = platform.qubits[target]
+    relative = (
+        platform.config(qubit.flux).latency
+        - platform.config(qubit.drive).latency
+        - results.flux_delay[target][0]
+    )
+    relative = round(relative * results.sampling_rate) / results.sampling_rate
+    update.flux_latency(max(relative, 0.0), platform, target)
+    update.drive_latency(max(-relative, 0.0), platform, target)
 
 
 drive_flux_timing = Protocol(_acquisition, _fit, _plot, _update)
