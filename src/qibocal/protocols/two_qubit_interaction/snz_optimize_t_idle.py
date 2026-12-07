@@ -64,6 +64,9 @@ class SNZIdlingParameters(Parameters):
 @dataclass
 class SNZIdlingResults(SNZFinetuningResults):
     best_t_idle: dict = field(default_factory=dict)
+    """Best idling time, in ns."""
+    b_amplitude: float | None = None
+    """SNZ B amplitude used in the acquisition."""
 
 
 @dataclass
@@ -79,6 +82,10 @@ class SNZIdlingData(Data):
     t_idles: list = field(default_factory=list)
     """Durations swept."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
+    tp: float | None = None
+    """Gate time."""
+    b_amplitude: float | None = None
+    """SNZ B amplitude."""
 
     @property
     def sorted_pairs(self) -> list:
@@ -117,6 +124,8 @@ def _aquisition(
         thetas=params.theta_range.tolist(),
         amplitudes=params.amplitude_range.tolist(),
         t_idles=list(params.t_idle_range / platform.sampling_rate),
+        tp=params.tp,
+        b_amplitude=params.b_amplitude,
     )
     for ordered_pair in data.sorted_pairs:
         target_vz = ordered_pair[0]
@@ -241,20 +250,22 @@ def _fit(
                         new_fitted_parameter[_pair, setup]
                     )
 
-    angles_ = np.array(angles[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
-    leakages_ = (
-        np.array(leakages[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
-    )
+        angles_ = (
+            np.array(angles[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
+        )
+        leakages_ = (
+            np.array(leakages[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
+        )
 
-    x, y = np.meshgrid(data.amplitudes, data.t_idles)
-    best = best_snz_point(angles_, leakages_, x, y)
-    if best is not None:
-        (
-            best_amplitude[_pair],
-            best_t_idle[_pair],
-            best_angle[_pair],
-            best_leakage[_pair],
-        ) = best
+        x, y = np.meshgrid(data.amplitudes, data.t_idles)
+        best = best_snz_point(angles_, leakages_, x, y)
+        if best is not None:
+            (
+                best_amplitude[_pair],
+                best_t_idle[_pair],
+                best_angle[_pair],
+                best_leakage[_pair],
+            ) = best
     return SNZIdlingResults(
         virtual_phases=virtual_phases,
         fitted_parameters=fitted_parameters,
@@ -264,6 +275,8 @@ def _fit(
         best_t_idle=best_t_idle,
         best_leakage=best_leakage,
         best_angle=best_angle,
+        tp=data.tp,
+        b_amplitude=data.b_amplitude,
     )
 
 
@@ -401,12 +414,18 @@ def _update(
     path = update.cz_flux_path(platform, target)
     if target not in results.best_amplitude:
         target = (target[1], target[0])
+    if target not in results.best_amplitude:
+        return  # no point close enough to a CZ was found
+    t_idle = results.best_t_idle[target]  # ns
+    # write the whole pulse as acquired, not to inherit fields of the previous envelope
     platform.update(
         {
-            f"{path}.envelope.kind": "snz",
             f"{path}.amplitude": results.best_amplitude[target],
-            f"{path}.envelope.t_idling": results.best_t_idle[target]
-            / platform.sampling_rate,
+            f"{path}.duration": results.tp + t_idle,
+            f"{path}.envelope": Snz(
+                t_idling=round(t_idle * platform.sampling_rate),
+                b_amplitude=results.b_amplitude,
+            ).model_dump(),
         }
     )
 

@@ -86,6 +86,11 @@ class SNZFinetuningResults(Results):
 
     best_rel_amplitude: dict = field(default_factory=dict)
 
+    tp: float | None = None
+    """Gate time used in the acquisition."""
+    t_idling: float | None = None
+    """SNZ idling time used in the acquisition, in number of samples."""
+
     def __contains__(self, key: QubitPairId):
         """Check if key is in class.
 
@@ -103,6 +108,10 @@ class SNZFinetuningData(Data):
     amplitudes: list = field(default_factory=list)
     """"Amplitudes swept."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
+    tp: float | None = None
+    """Gate time."""
+    t_idling: float | None = None
+    """SNZ idling time, in number of samples."""
 
     @property
     def sorted_pairs(self):
@@ -140,6 +149,8 @@ def _aquisition(
         thetas=params.theta_range.tolist(),
         amplitudes=params.amplitude_range.tolist(),
         rel_amplitudes=params.amplitude_ratio_range.tolist(),
+        tp=params.tp,
+        t_idling=params.t_idling,
     )
 
     for ordered_pair in data.sorted_pairs:
@@ -294,6 +305,8 @@ def _fit(
         best_rel_amplitude=best_rel_amplitude,
         best_leakage=best_leakage,
         best_angle=best_angle,
+        tp=data.tp,
+        t_idling=data.t_idling,
     )
 
 
@@ -434,11 +447,17 @@ def _update(
     path = update.cz_flux_path(platform, target)
     if target not in results.best_amplitude:
         target = (target[1], target[0])
+    if target not in results.best_amplitude:
+        return  # no point close enough to a CZ was found
+    # write the whole pulse as acquired, not to inherit fields of the previous envelope
     platform.update(
         {
-            f"{path}.envelope.kind": "snz",
             f"{path}.amplitude": results.best_amplitude[target],
-            f"{path}.envelope.b_amplitude": results.best_rel_amplitude[target],
+            f"{path}.duration": results.tp + results.t_idling / platform.sampling_rate,
+            f"{path}.envelope": Snz(
+                t_idling=results.t_idling,
+                b_amplitude=results.best_rel_amplitude[target],
+            ).model_dump(),
         }
     )
 
