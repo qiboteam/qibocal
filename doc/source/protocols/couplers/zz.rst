@@ -57,11 +57,13 @@ The nulling point is selected as the offset minimizing the loss
 
 .. math::
 
-    L = w \, \tilde{\gamma} + \frac{1 - w}{2}\left(A + \left|c - \frac{1}{2}\right|\right),
+    L = w \, \tilde{\omega} + \frac{1 - w}{2}\left(A + \left|c - \frac{1}{2}\right|\right),
 
-where :math:`\tilde{\gamma}` is the min-max normalized decay rate across offsets
-and :math:`w` is set by ``fit_weight``. The loss favors slow and flat signals
-centered at :math:`P = 1/2`, as expected when no ZZ phase is accumulated.
+where :math:`\tilde{\omega}` is the oscillation frequency :math:`\omega`
+min-max normalized across offsets (set to zero if it is constant), :math:`A` and
+:math:`c` are the fitted amplitude and offset, and :math:`w` is set by
+``fit_weight``. The loss favors slowly oscillating, flat signals centered at
+:math:`P = 1/2`, as expected when no ZZ phase is accumulated.
 
 The report shows the target and control population heatmaps versus coupler
 offset and delay, with the nulling point marked by a red dashed line, together
