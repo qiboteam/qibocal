@@ -3,7 +3,7 @@
 A single echoed Ramsey sequence on the target qubit, with a simultaneous
 :math:`\\pi` pulse on both qubits at the echo::
 
-    target:  RX90 -- w -- RX  -- w -- R90(phi) -- MZ
+    target:  RX90 -- w -- RX  -- w -- RY90 -- MZ
     control:      -- w -- RX  --
     coupler:      -- flux --     -- flux --
 
@@ -11,17 +11,9 @@ The control qubit spends the first half-wait in :math:`|0\\rangle` and the secon
 in :math:`|1\\rangle`, while the target is flipped. Any unconditional target
 detuning (drive miscalibration, coupler-induced shifts) is echoed away, whereas
 the conditional ZZ phases of the two halves add up: the target accumulates
-:math:`2\\pi\\zeta w` per half-wait :math:`w`. No second control preparation is
-needed, unlike conditional Ramsey (:mod:`.zz`).
-
-A software phase ramp :math:`\\phi = 2\\pi\\delta w` on the final rotation
-displaces the fringe to :math:`f = |\\delta + \\zeta|`, so the sign of
-:math:`\\zeta = \\mathrm{sign}(\\delta) f - \\delta` is resolved provided
-:math:`|\\zeta| < |\\delta|`.
-
-Reference:
-    - Ku et al., "Suppression of Unwanted ZZ Interactions in a Hybrid
-      Two-Qubit System", PRL 125, 200504 (2020).
+:math:`2\\pi\\zeta w` per half-wait :math:`w`.
+FFnally, a PY(\\pi/2) rotation is applied and :math:`\\zeta` is extracted from the
+fringe frequency of the target population.
 """
 
 from dataclasses import dataclass, field
@@ -67,16 +59,14 @@ __all__ = ["coupler_jazz"]
 class CouplerJAZZParameters(ZZInteractionParameters):
     """Coupler JAZZ inputs.
 
-    ``delay_range`` specifies each echo half-wait in ns, not their sum.
-    ``detuning`` is a readout phase-ramp rate in Hz per half-wait; it does
-    not change the drive frequency. Keep |ZZ| below |detuning| to resolve sign.
+    ``delays`` specifies each echo half-wait in ns, not their sum.
     """
 
     coupler_offset_range: RangeLike
     """Offset of the coupler flux pulse."""
     fast_evaluation: bool = True
     """Whether to estimate ZZ with only the Quinn-Fernandes frequency estimator
-    (:func:`~your_package.fitting.quinn_fernandes`), skipping the curve fit.
+    (:func:`~qibocal.protocols.utils.quinn_fernandes_algorithm`), skipping the curve fit.
 
     If ``False``, a full fit with :func:`scipy.optimize.curve_fit` is performed instead.
 
@@ -103,7 +93,6 @@ CouplerZZType = np.dtype(
 class CouplerJAZZData(ZZInteractionData):
     """JAZZ target probabilities and acquisition DC offsets."""
 
-    """Phase-ramp rate of the final target rotation [Hz per half-wait]."""
     data: dict[QubitPairId, npt.NDArray[CouplerZZType]] = field(default_factory=dict)
     """Raw data acquired."""
     fast_evaluation: bool = True

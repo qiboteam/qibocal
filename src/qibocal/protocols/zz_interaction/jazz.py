@@ -66,10 +66,12 @@ def jazz_sequence(
     spectator: QubitId,
     delay: Delay,
 ) -> PulseSequence:
-    """Create delay and refocusing sequences for a target-spectator pair.
+    """Create the JAZZ echo sequence for a target-spectator pair.
 
-    Returns the requested delay on both qubits and simultaneous X(π)
-    refocusing pulses, in that order. Target rotations are handled separately.
+    Returns the full echo sequence: a π/2 rotation on the target, the
+    requested delay on both qubits, simultaneous X(π) refocusing pulses,
+    the delay again, and a final π/2 rotation with phase π/2 on the target.
+    Readout pulses are not included.
     """
 
     # target qubit channels and native pulses
