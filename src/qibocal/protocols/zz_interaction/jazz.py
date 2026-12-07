@@ -84,7 +84,7 @@ def jazz_sequence(
     spectator_ro_ch, _ = spectator_natives.MZ()[0]
     spectator_drive_ch, spectator_pi_pulse = spectator_natives.RX()[0]
 
-    # first delay dequence
+    # first delay sequence
     delay_sequence = PulseSequence(
         [
             (target_drive_ch, delay),
