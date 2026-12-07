@@ -405,15 +405,35 @@ def _plot(
 def _update(
     results: CouplerJAZZResults, platform: CalibrationPlatform, target: QubitPairId
 ) -> None:
-    """Apply an absolute bias; repeated updates never accumulate the DC offset."""
+    """Set the coupler flux offset and idle bias to the nulling point.
+
+    The bias is absolute, so repeated updates never accumulate the DC offset.
+    The residual ZZ at the nulling point is stored as the pair coupling.
+    Pairs without a nulling point, e.g. because all fits failed, are skipped.
+    """
     assert platform.calibration is not None
+
+    # skip pairs whose fits all failed
+    if target not in results.nulling_point:
+        log.warning(f"No nulling point found for pair {target}: skipping update.")
+        return
+
+    # coupler of the pair
     coupler_id = platform.calibration.two_qubits[target].coupler
     if coupler_id is None:
         raise ValueError("Coupler ID should not be None.")
+    # coupler flux channel
+    coupler_channel = platform.couplers[coupler_id].flux
+    assert coupler_channel is not None, "Coupler channel should not be None"
+
     nulling_bias, nulling_coupling = results.nulling_point[target]
-    update.flux_offset(nulling_bias, platform, coupler_id, coupler=True)
-    update.pair_coupling([nulling_coupling, 0.0], platform, target)
+
+    # bias the coupler at the nulling point
+    platform.update({f"configs.{coupler_channel}.offset": nulling_bias})
     platform.calibration.couplers[coupler_id].idle_bias = nulling_bias
+
+    # store the residual ZZ as the pair coupling
+    update.pair_coupling([nulling_coupling, 0.0], platform, target)
 
 
 coupler_jazz = Protocol(_acquisition, _fit, _plot, _update, two_qubit_gates=True)

@@ -1,5 +1,7 @@
 """Tests for the coupler JAZZ protocol."""
 
+import logging
+
 import numpy as np
 import pytest
 
@@ -7,6 +9,7 @@ from qibocal.calibration.calibration import CouplerCalibration
 from qibocal.protocols import PROTOCOLS
 from qibocal.protocols.couplers.jazz import (
     CouplerJAZZParameters,
+    CouplerJAZZResults,
     _acquisition,
     _fit,
     _plot,
@@ -65,6 +68,20 @@ def test_coupler_jazz_without_coupler(platform):
     params = CouplerJAZZParameters.load(PARAMETERS)
     with pytest.raises(ValueError, match="Coupler ID"):
         _acquisition(params, platform, [PAIR])
+
+
+def test_coupler_jazz_update_without_nulling_point(coupler_platform, caplog):
+    """A pair whose fits all failed is skipped, leaving the platform unchanged."""
+    coupler_flux = coupler_platform.couplers[COUPLER].flux
+    offset = coupler_platform.config(coupler_flux).offset
+    calibration = coupler_platform.calibration.model_copy(deep=True)
+
+    with caplog.at_level(logging.WARNING, logger="qibocal.config"):
+        _update(CouplerJAZZResults(), coupler_platform, PAIR)
+
+    assert "No nulling point" in caplog.text
+    assert coupler_platform.config(coupler_flux).offset == offset
+    assert coupler_platform.calibration == calibration
 
 
 def test_find_nulling_point():
