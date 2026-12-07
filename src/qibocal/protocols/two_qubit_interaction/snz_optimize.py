@@ -40,6 +40,8 @@ class SNZFinetuningParamteters(Parameters):
     """SNZ idling time, in number of steps."""
     tp: float
     """Gate time."""
+    padding_duration: int = 0
+    """Number of zero samples added before and after the SNZ pulse."""
     flux_time_delay: float = 0
     """Wait time after flux pulse."""
 
@@ -90,6 +92,8 @@ class SNZFinetuningResults(Results):
     """Gate time used in the acquisition."""
     t_idling: float | None = None
     """SNZ idling time used in the acquisition, in number of samples."""
+    padding_duration: int = 0
+    """SNZ padding used in the acquisition, in number of samples."""
 
     def __contains__(self, key: QubitPairId):
         """Check if key is in class.
@@ -112,6 +116,8 @@ class SNZFinetuningData(Data):
     """Gate time."""
     t_idling: float | None = None
     """SNZ idling time, in number of samples."""
+    padding_duration: int = 0
+    """SNZ padding, in number of samples."""
 
     @property
     def sorted_pairs(self):
@@ -151,6 +157,7 @@ def _aquisition(
         rel_amplitudes=params.amplitude_ratio_range.tolist(),
         tp=params.tp,
         t_idling=params.t_idling,
+        padding_duration=params.padding_duration,
     )
 
     for ordered_pair in data.sorted_pairs:
@@ -176,10 +183,13 @@ def _aquisition(
             for setup in ("I", "X"):
                 flux_pulse = Pulse(
                     amplitude=cz_flux_pulse.amplitude,
-                    duration=params.tp + params.t_idling / platform.sampling_rate,
+                    duration=params.tp
+                    + (params.t_idling + 2 * params.padding_duration)
+                    / platform.sampling_rate,
                     envelope=Snz(
                         t_idling=params.t_idling,
                         b_amplitude=ratio,
+                        padding_duration=params.padding_duration,
                     ),
                 )
                 (
@@ -307,6 +317,7 @@ def _fit(
         best_angle=best_angle,
         tp=data.tp,
         t_idling=data.t_idling,
+        padding_duration=data.padding_duration,
     )
 
 
@@ -453,10 +464,13 @@ def _update(
     platform.update(
         {
             f"{path}.amplitude": results.best_amplitude[target],
-            f"{path}.duration": results.tp + results.t_idling / platform.sampling_rate,
+            f"{path}.duration": results.tp
+            + (results.t_idling + 2 * results.padding_duration)
+            / platform.sampling_rate,
             f"{path}.envelope": Snz(
                 t_idling=results.t_idling,
                 b_amplitude=results.best_rel_amplitude[target],
+                padding_duration=results.padding_duration,
             ).model_dump(),
         }
     )

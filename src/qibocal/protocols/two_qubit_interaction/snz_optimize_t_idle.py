@@ -43,6 +43,8 @@ class SNZIdlingParameters(Parameters):
     """Virtual phase stop angle."""
     b_amplitude: float
     """SNZ B amplitude."""
+    padding_duration: int = 0
+    """Number of zero samples added before and after the SNZ pulse."""
 
     @property
     def theta_range(self) -> np.ndarray:
@@ -86,6 +88,8 @@ class SNZIdlingData(Data):
     """Gate time."""
     b_amplitude: float | None = None
     """SNZ B amplitude."""
+    padding_duration: int = 0
+    """SNZ padding, in number of samples."""
 
     @property
     def sorted_pairs(self) -> list:
@@ -126,6 +130,7 @@ def _aquisition(
         t_idles=list(params.t_idle_range / platform.sampling_rate),
         tp=params.tp,
         b_amplitude=params.b_amplitude,
+        padding_duration=params.padding_duration,
     )
     for ordered_pair in data.sorted_pairs:
         target_vz = ordered_pair[0]
@@ -149,10 +154,12 @@ def _aquisition(
             for setup in ("I", "X"):
                 flux_pulse = Pulse(
                     amplitude=cz_flux_pulse.amplitude,
-                    duration=params.tp + t_idle / data.sampling_rate,
+                    duration=params.tp
+                    + (t_idle + 2 * params.padding_duration) / data.sampling_rate,
                     envelope=Snz(
                         t_idling=t_idle,
                         b_amplitude=params.b_amplitude,
+                        padding_duration=params.padding_duration,
                     ),
                 )
                 (
@@ -277,6 +284,7 @@ def _fit(
         best_angle=best_angle,
         tp=data.tp,
         b_amplitude=data.b_amplitude,
+        padding_duration=data.padding_duration,
     )
 
 
@@ -421,10 +429,13 @@ def _update(
     platform.update(
         {
             f"{path}.amplitude": results.best_amplitude[target],
-            f"{path}.duration": results.tp + t_idle,
+            f"{path}.duration": results.tp
+            + t_idle
+            + 2 * results.padding_duration / platform.sampling_rate,
             f"{path}.envelope": Snz(
                 t_idling=round(t_idle * platform.sampling_rate),
                 b_amplitude=results.b_amplitude,
+                padding_duration=results.padding_duration,
             ).model_dump(),
         }
     )

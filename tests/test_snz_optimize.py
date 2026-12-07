@@ -26,13 +26,14 @@ def test_snz_optimize_update(platform):
         best_rel_amplitude={PAIR: 0.7},
         tp=40,
         t_idling=4,
+        padding_duration=3,
     )
     snz_update(results, platform, PAIR)
 
     pulse = _cz_flux_pulse(platform)
     assert pulse.amplitude == 0.3
-    assert pulse.duration == 40 + 4 / platform.sampling_rate
-    assert pulse.envelope == Snz(t_idling=4, b_amplitude=0.7)
+    assert pulse.duration == 40 + (4 + 2 * 3) / platform.sampling_rate
+    assert pulse.envelope == Snz(t_idling=4, b_amplitude=0.7, padding_duration=3)
 
 
 def test_snz_update_without_best_point(platform):
@@ -48,12 +49,13 @@ def test_snz_optimize_t_idle_update(platform):
         best_t_idle={PAIR: 6.0},
         tp=40,
         b_amplitude=0.5,
+        padding_duration=3,
     )
     snz_t_idle_update(results, platform, PAIR)
 
     pulse = _cz_flux_pulse(platform)
     assert pulse.amplitude == 0.3
-    assert pulse.duration == 46
+    assert pulse.duration == 40 + 6 + 2 * 3 / platform.sampling_rate
     assert pulse.envelope == Snz(
-        t_idling=round(6 * platform.sampling_rate), b_amplitude=0.5
+        t_idling=round(6 * platform.sampling_rate), b_amplitude=0.5, padding_duration=3
     )
