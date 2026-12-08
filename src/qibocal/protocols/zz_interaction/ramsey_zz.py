@@ -36,10 +36,6 @@ from .utils import (
 __all__ = ["ramsey_zz"]
 
 
-EPS = 1  # Hz
-"""we add 1Hz when computing Delta frequency between the two qubit frequencies in order to avoid numerical error."""
-
-
 @dataclass
 class RamseyZZParameters(ZZInteractionParameters):
     """RamseyZZ acquisition outputs."""

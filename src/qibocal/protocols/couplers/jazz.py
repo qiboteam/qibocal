@@ -51,6 +51,7 @@ from qibocal.protocols.zz_interaction.jazz import (
 from qibocal.protocols.zz_interaction.utils import (
     ZZInteractionData,
     ZZInteractionParameters,
+    coupling_strength,
 )
 
 __all__ = ["coupler_jazz"]
@@ -122,12 +123,16 @@ class CouplerJAZZData(ZZInteractionData):
 
 @dataclass
 class CouplerJAZZResults(Results):
-    """ZZ estimates, fitted parameters and the absolute nulling-point bias."""
+    """ZZ estimates, fitted parameters and the nulling point."""
 
     zz: dict[QubitPairId, list[list[float]]] = field(default_factory=dict)
-    """ZZ estimates for each qubit pair [Hz]."""
+    """ZZ estimates ``[offset, zz, zz_error]`` for each qubit pair [Hz]."""
     nulling_point: dict[QubitPairId, list[float]] = field(default_factory=dict)
-    """Absolute minimum-loss (nulling) bias; omitted when all fits for the pair failed."""
+    """Absolute minimum-loss (nulling) bias with its residual ZZ,
+    ``[bias, zz, zz_error]`` [Hz].
+
+    Omitted when all fits for the pair failed.
+    """
     fitting_params: dict[QubitPairId, dict[float, list[float]]] = field(
         default_factory=dict
     )
@@ -250,71 +255,97 @@ def find_nulling_point(
 ) -> np.intp:
     """Return the index of the offset with the lowest nulling loss.
 
-    The fitted parameter vector for each offset is taken from ``popts_dict``.
-    The loss combines the min-max-normalized third parameter with a term that
-    favors a second parameter near zero and a first parameter near 0.5:
+    The fitted parameter vector ``[offset, amplitude, frequency, ...]`` for each
+    coupler offset is taken from ``popts_dict``. Each loss term is min-max scaled
+    across the coupler offsets, so that the terms are comparable:
 
-    ``weight * normalized_third + (1 - weight) * 0.5 * (second + abs(first - 0.5))``
+    - the absolute oscillation frequency (the fitted one may be negative), which
+      measures the residual ZZ;
+    - the amplitude, favoring flat signals;
+    - the distance of the signal offset from ``0.5``, favoring signals centered
+      at ``P = 1/2``.
 
-    If the third parameter is constant across the offsets, its normalized
-    values are treated as zero. The returned index corresponds to the order
-    of ``offsets`` and can be used to select the chosen offset.
+    ``weight * freq + (1 - weight) * 0.5 * (amplitude + abs(offset - 0.5))``
+
+    A term that is constant across the coupler offsets is treated as zero. The
+    returned index corresponds to the order of ``offsets`` and can be used to
+    select the chosen offset.
 
     Args:
         popts_dict: Mapping from each offset to its fitted parameter vector.
             Vectors must contain at least three values.
         offsets: Offset values to evaluate, in the desired selection order;
             each must be present in ``popts_dict``.
-        weight: Relative contribution of the normalized third-parameter term
-            to the loss.
+        weight: Relative contribution of the frequency term to the loss.
 
     Returns:
         The integer index of the offset with the minimum loss.
     """
     popts = np.asarray([popts_dict[off] for off in offsets], dtype=float)
-    third_param = popts[:, 2]
-    third_param_range = np.ptp(third_param)
-    scaled_third_param = (
-        (third_param - np.min(third_param)) / third_param_range
-        if third_param_range
-        else np.zeros_like(third_param)
-    )
-    loss_func = weight * scaled_third_param + (1 - weight) * 0.5 * (
-        popts[:, 1] + np.abs(popts[:, 0] - 0.5)
-    )
+
+    def _min_max_scale(values: npt.NDArray) -> npt.NDArray:
+        """Min-max scale ``values`` to ``[0, 1]``, mapping constant values to zero."""
+        span = np.ptp(values)
+        return (values - np.min(values)) / span if span else np.zeros_like(values)
+
+    # the frequency sign is irrelevant: only its magnitude measures the residual ZZ
+    frequency = _min_max_scale(np.abs(popts[:, 2]))
+    amplitude = _min_max_scale(popts[:, 1])
+    # scale the distance from 1/2, not the offset: the target stays P = 1/2
+    centering = _min_max_scale(np.abs(popts[:, 0] - 0.5))
+
+    loss_func = weight * frequency + (1 - weight) * 0.5 * (amplitude + centering)
     return np.argmin(loss_func)
 
 
 def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
-    """Convert the echoed fringe frequency to ZZ and bracket its minimum."""
+    """Convert the echoed fringe frequency to ZZ, and find the nulling point.
+
+    For each coupler offset the ZZ is estimated by :func:`jazz_fitting_process`;
+    offsets whose fit fails are skipped, and the nulling point is selected among the
+    remaining ones.
+    """
 
     zz_strengths: dict[QubitPairId, list[list[float]]] = {}
     fitting_params: dict[QubitPairId, dict[float, list[float]]] = {}
     nulling_point: dict[QubitPairId, list[float]] = {}
     for pair in data.pairs:
-        pair_offsets = data.pair_offsets(pair)
-        for off in pair_offsets:
+        for off in data.pair_offsets(pair):
             offset_data = data.return_data_per_offset(pair, off)
+            # NOTE: each trace is min-max scaled on its own inside
+            # `jazz_fitting_process`, only to estimate and fit it; the parameters are
+            # returned in physical units, so they stay comparable across offsets.
+            # A possible alternative is a single min-max scaling over the whole
+            # dataset of the qubit pair (all offsets x delays).
+            # Amplitudes and offsets would then be comparable across
+            # offsets already in scaled units.
+            # On the other hand, a single outlier offset would
+            # stretch the shared range (robust quantiles would mitigate this), and
+            # small traces near the nulling point would sit in a narrow band.
             try:
                 popt, zz_estimated = jazz_fitting_process(
                     probs=offset_data["prob"],
-                    delays=data.delays,
+                    delays=offset_data["delay"],
                     err=offset_data["error"],
                     fast_evaluation=data.fast_evaluation,
                 )
-
             except (RuntimeError, ValueError) as e:
                 log.warning(f"JAZZ fit for pair {pair} at offset {off}: {e}.")
                 continue
 
-            zz_strengths.setdefault(pair, []).append([float(off), zz_estimated[0]])
-            fitting_params.setdefault(pair, {})[float(off)] = popt
+            off = float(off)
+            zz_strengths.setdefault(pair, []).append([off, *zz_estimated])
+            fitting_params.setdefault(pair, {})[off] = popt
 
-        if pair in zz_strengths:
-            loss_min_idx = find_nulling_point(
-                fitting_params[pair], pair_offsets, weight=data.loss_weight
-            )
-            nulling_point[pair] = zz_strengths[pair][loss_min_idx]
+        if pair not in fitting_params:
+            continue
+
+        # select among the successfully fitted offsets only, keeping the order
+        fitted_offsets = np.array(list(fitting_params[pair]))
+        loss_min_idx = find_nulling_point(
+            fitting_params[pair], fitted_offsets, weight=data.loss_weight
+        )
+        nulling_point[pair] = zz_strengths[pair][loss_min_idx]
 
     return CouplerJAZZResults(
         zz=zz_strengths,
@@ -330,8 +361,6 @@ def _plot(
 ):
     """Report target/control fringes above the estimated ZZ coupling."""
     pair_data = data[target]
-    offsets = data.pair_offsets(target)
-    delays = data.delays
     fig = make_subplots(
         rows=2,
         cols=2,
@@ -339,12 +368,14 @@ def _plot(
         subplot_titles=("Target qubit", "Control qubit", "Estimated ZZ"),
     )
     for col, probability_field in enumerate(("prob", "prob_spectator"), start=1):
-        probabilities = pair_data[probability_field].reshape(len(offsets), len(delays))
+        pair_offs = pair_data["offset"]
+        pair_delays = pair_data["delay"]
+        probabilities = pair_data[probability_field]
         fig.add_trace(
             go.Heatmap(
-                x=offsets,
-                y=delays,
-                z=probabilities.T,
+                x=pair_offs,
+                y=pair_delays,
+                z=probabilities,
                 coloraxis="coloraxis",
             ),
             row=1,
@@ -356,7 +387,7 @@ def _plot(
 
     if fit is not None:
         if target in fit.nulling_point:
-            null_bias, null_interaction = fit.nulling_point[target]
+            null_bias, null_zz, null_zz_error = fit.nulling_point[target]
             fig.add_vline(
                 x=null_bias,
                 line={"color": "red", "dash": "dash", "width": 2},
@@ -369,9 +400,13 @@ def _plot(
                     str(target),
                     [
                         "Coupler nulling point [a.u.]",
-                        "Coupler minimum Interaction [kHz]",
+                        "Residual ZZ [kHz]",
                     ],
-                    [null_bias, null_interaction * const.milli],
+                    [
+                        (null_bias, 0.0),
+                        (null_zz * const.milli, null_zz_error * const.milli),
+                    ],
+                    display_error=True,
                 )
             )
 
@@ -389,8 +424,8 @@ def _plot(
                 col=1,
             )
 
-    fig.update_xaxes(title_text="Coupler pulse offset [a.u.]", row=2, col=1)
-    fig.update_yaxes(title_text="ZZ coupling [kHz]", row=2, col=1)
+    fig.update_xaxes(title_text="Coupler offset [a.u.]", row=2, col=1)
+    fig.update_yaxes(title_text="ZZ interaction [kHz]", row=2, col=1)
     fig.update_layout(
         height=800,
         coloraxis={
@@ -416,8 +451,11 @@ def _update(
     """Set the coupler flux offset and idle bias to the nulling point.
 
     The bias is absolute, so repeated updates never accumulate the DC offset.
-    The residual ZZ at the nulling point is stored as the pair coupling.
-    Pairs without a nulling point, e.g. because all fits failed, are skipped.
+    The residual ZZ at the nulling point is converted into the coupling strength,
+    from the qubit frequencies and anharmonicities in the platform, and stored with
+    its error as the pair coupling, as in the ``jazz`` and ``ramsey_zz`` protocols.
+    If this fails, e.g. for uncalibrated anharmonicities, the coupling is not
+    updated. Pairs without a nulling point, because all fits failed, are skipped.
     """
     assert platform.calibration is not None
 
@@ -434,7 +472,7 @@ def _update(
     coupler_channel = platform.couplers[coupler_id].flux
     assert coupler_channel is not None, "Coupler channel should not be None"
 
-    nulling_bias, nulling_coupling = results.nulling_point[target]
+    nulling_bias, *nulling_zz = results.nulling_point[target]
 
     # bias the coupler at the nulling point
     platform.update({f"configs.{coupler_channel}.offset": nulling_bias})
@@ -442,8 +480,22 @@ def _update(
         coupler_id, CouplerCalibration()
     ).idle_bias = nulling_bias
 
-    # store the residual ZZ as the pair coupling
-    update.pair_coupling([nulling_coupling, 0.0], platform, target)
+    # coupling strength at the nulling point, stored with its error
+    target_qubit, spectator = target
+    try:
+        target_cal = platform.calibration.single_qubits[target_qubit].qubit
+        spectator_cal = platform.calibration.single_qubits[spectator].qubit
+
+        coupling = coupling_strength(
+            omega1=platform.config(platform.qubits[target_qubit].drive).frequency,
+            omega2=platform.config(platform.qubits[spectator].drive).frequency,
+            anharmonicity1=target_cal.anharmonicity,
+            anharmonicity2=spectator_cal.anharmonicity,
+            zz=nulling_zz,
+        )
+        update.pair_coupling(coupling, platform, target)
+    except (KeyError, ValueError) as e:
+        log.warning(f"Coupling strength for pair {target} not updated: {e}")
 
 
 coupler_jazz = Protocol(_acquisition, _fit, _plot, _update, two_qubit_gates=True)

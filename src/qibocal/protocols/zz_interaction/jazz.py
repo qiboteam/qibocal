@@ -224,11 +224,17 @@ def jazz_fitting_process(
 
     .. math::
 
-        f(t) = c + A e^{-t/\\tau} \\sin(\\omega t + \\phi).
+        f(t) = c + A e^{-\\gamma t} \\sin(\\omega t).
 
-    The fitted parameters are converted back to the original probability
-    and delay scales. With ``fast_evaluation=True``, fitting is skipped and
-    the initial parameters in normalized units are returned.
+    In both cases the parameters ``[c, A, omega, gamma]`` are converted back to
+    the original scales and returned in physical units: offset and amplitude as
+    probabilities, angular frequency and decay rate per unit delay. With
+    ``fast_evaluation=True`` they are the initial guesses.
+
+    A flat signal (constant probabilities) has no oscillation to estimate: the
+    estimation and the fit are skipped, the offset is the median of the
+    probabilities, the amplitude, frequency and ZZ coupling are set to zero, and the
+    decay rate to one.
 
     Args:
         probs: Measured target probabilities.
@@ -237,16 +243,22 @@ def jazz_fitting_process(
         fast_evaluation: If true, skip curve fitting and use initial guesses.
 
     Returns:
-        A pair containing the fit parameters and the estimated ZZ coupling
-        frequency with its uncertainty, both represented as lists.
+        A pair containing the fit parameters ``[c, A, omega, gamma]``, in
+        physical units, and the estimated ZZ coupling frequency with its
+        uncertainty [Hz], both represented as lists.
     """
 
-    # performing a min-max scaling on x and y arrays
     probs_max = np.max(probs)
     probs_min = np.min(probs)
+    delta_probs = probs_max - probs_min
+
+    # flat signal: nothing to fit, and the scaling below would divide by zero
+    if np.isclose(delta_probs, 0.0):
+        return [float(np.median(probs)), 0.0, 0.0, 1], [0.0, 0.0]
+
+    # performing a min-max scaling on x and y arrays
     d_max = np.max(delays)
     d_min = np.min(delays)
-    delta_probs = probs_max - probs_min
     delta_delay = d_max - d_min
     min_max_probs = (probs - probs_min) / delta_probs
     min_max_delays = (delays - d_min) / delta_delay
@@ -280,22 +292,20 @@ def jazz_fitting_process(
             ),
             sigma=err,
         )
-        # inverting the scaling
-        popt = [
-            delta_probs * popt[0] + probs_min,
-            delta_probs * popt[1] * np.exp(d_min * popt[3] / delta_delay),
-            popt[2] / delta_delay,
-            popt[3] / delta_delay,
-        ]
         perr = np.sqrt(np.diag(perr))
-        zeta = popt[2] * GHZ_TO_HZ / (2 * np.pi)
     else:
         popt = p0
-        zeta = p0[2] / delta_delay * GHZ_TO_HZ / (2 * np.pi)
         perr = np.zeros_like(p0)
 
+    # inverting the scaling
+    popt = [
+        delta_probs * popt[0] + probs_min,
+        delta_probs * popt[1] * np.exp(d_min * popt[3] / delta_delay),
+        popt[2] / delta_delay,
+        popt[3] / delta_delay,
+    ]
     zz_zeta = [
-        zeta,
+        popt[2] * GHZ_TO_HZ / (2 * np.pi),
         # error propagating the error for delta and then converyting into frequency
         perr[2] / delta_delay * GHZ_TO_HZ / (2 * np.pi),
     ]

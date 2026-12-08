@@ -51,18 +51,24 @@ Quinn-Fernandes estimator. When ``fast_evaluation`` is enabled (default) the fit
 skipped and only this estimate is used: this is recommended for coarse scans,
 since ZZ can vary strongly with the coupler bias and the oscillations may be
 undersampled, making a full fit unreliable. Offsets for which the estimation fails
-are logged and skipped.
+are logged and skipped. A flat target signal (constant population) has no
+oscillation to estimate: its offset is the median population, its amplitude,
+frequency and ZZ coupling are set to zero, and its decay rate to one.
 
 The nulling point is selected as the offset minimizing the loss
 
 .. math::
 
-    L = w \, \tilde{\omega} + \frac{1 - w}{2}\left(A + \left|c - \frac{1}{2}\right|\right),
+    L = w \, \tilde{\omega} + \frac{1 - w}{2}\left(\tilde{A} + \tilde{\delta}\right),
+    \qquad \delta = \left|c - \frac{1}{2}\right|,
 
-where :math:`\tilde{\omega}` is the oscillation frequency :math:`\omega`
-min-max normalized across offsets (set to zero if it is constant), :math:`A` and
-:math:`c` are the fitted amplitude and offset, and :math:`w` is set by
-``loss_weight``. The loss favors slowly oscillating, flat signals centered at
+where :math:`c` and :math:`A` are the fitted offset and amplitude, in probability
+units, and :math:`w` is set by ``loss_weight``. Tildes denote min-max normalization
+across the coupler offsets (a constant term is set to zero), so that the three terms
+are comparable: :math:`\tilde{\omega}` is the normalized absolute oscillation
+frequency :math:`|\omega|` (the fitted :math:`\omega` may be negative),
+:math:`\tilde{A}` the normalized amplitude and :math:`\tilde{\delta}` the
+normalized distance of the offset from :math:`1/2`. The loss favors slowly oscillating, flat signals centered at
 :math:`P = 1/2`, as expected when no ZZ phase is accumulated.
 
 The report shows the target and control population heatmaps versus coupler
@@ -70,8 +76,11 @@ offset and delay, with the nulling point marked by a red dashed line, together
 with the estimated ZZ coupling as a function of the coupler offset.
 
 If updates are enabled, the nulling point bias is set as the coupler flux offset
-and stored as the coupler ``idle_bias``, and the residual ZZ at that point is
-stored as the pair coupling.
+and stored as the coupler ``idle_bias``. The residual ZZ at that point is converted
+into the coupling strength :math:`g`, from the qubit detuning and anharmonicities
+in the platform, as in the ``jazz`` and ``ramsey_zz`` protocols, and stored with its
+error as the pair coupling. This requires calibrated anharmonicities: otherwise the
+pair coupling is not updated.
 
 Parameters
 ----------

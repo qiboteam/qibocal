@@ -16,9 +16,6 @@ from qibocal.auto.operation import (
 )
 from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to_range
 
-EPS = 1  # Hz
-"""we add 1Hz when computing Delta frequency between the two qubit frequencies in order to avoid numerical error."""
-
 
 @dataclass
 class ZZInteractionParameters(Parameters):
@@ -81,28 +78,61 @@ def coupling_strength(
     anharmonicity2: float,
     zz: list[float],
 ) -> list[float]:
-    """Compute the ZZ coupling from the difference in frequency and anharmonicity.
+    """Compute the coupling strength from the ZZ, the detuning and the anharmonicities.
 
-    coupling computing by inverting the following formula
-    delta_q = omega1 - omega2
-    xi = 2 g**2 (1 / (delta_q - alpha_2) - 1 / (delta_q + alpha_1))
-    where delta_q is the difference in frequency and alpha_i is the anharmonicity
+    The coupling ``g`` is computed by inverting
+
+    .. math::
+
+        \\zeta = 2 g^2 \\left(\\frac{1}{\\Delta - \\alpha_2}
+        - \\frac{1}{\\Delta + \\alpha_1}\\right), \\qquad \\Delta = \\omega_1 - \\omega_2,
+
+    where :math:`\\alpha_i` are the anharmonicities, and its error is propagated
+    from the ZZ error.
+
+    Args:
+        omega1: Frequency of the first qubit [Hz].
+        omega2: Frequency of the second qubit [Hz].
+        anharmonicity1: Anharmonicity of the first qubit [Hz].
+        anharmonicity2: Anharmonicity of the second qubit [Hz].
+        zz: ZZ coupling and its error ``[zz, zz_error]`` [Hz].
+
+    Returns:
+        The coupling strength and its error ``[g, g_error]`` [Hz], both finite.
+        The error is zero when it cannot be propagated, i.e. for a vanishing ZZ.
+
+    Raises:
+        ValueError: If the anharmonicities are not calibrated, an input is not
+            finite, or the coupling is undefined (detuning at a resonance, where
+            the formula diverges or vanishes).
     """
-
     if anharmonicity1 == 0 or anharmonicity2 == 0:
         raise ValueError(
-            "Anhamronicities are not estimated: cannot compute coupling strength."
+            "Anharmonicities are not estimated: cannot compute coupling strength."
         )
 
-    # adding an eps to avoid numerical issues
-    detuning = omega1 - omega2 + EPS
-    denominator = 1 / (detuning - anharmonicity2) - 1 / (detuning + anharmonicity1)
+    values = np.array(
+        [omega1, omega2, anharmonicity1, anharmonicity2, *zz[:2]], dtype=float
+    )
+    if not np.all(np.isfinite(values)):
+        raise ValueError("Non-finite input.")
+    omega1, omega2, anharmonicity1, anharmonicity2, zz_value, zz_error = values
 
-    # here we compute coupling as a frequency and do error propagation
-    return [
-        float(np.sqrt(np.abs(zz[0] / 2 / denominator))),
-        float(zz[1] / 2 / np.sqrt(2 * abs(denominator * zz[0]))),
-    ]
+    # numpy floats: divisions by zero give inf/nan, checked below, instead of raising
+    with np.errstate(divide="ignore", invalid="ignore"):
+        detuning = omega1 - omega2
+        denominator = 1 / (detuning - anharmonicity2) - 1 / (detuning + anharmonicity1)
+        if not np.isfinite(denominator) or denominator == 0:
+            raise ValueError("Detuning at a resonance with the anharmonicities")
+
+        # here we compute coupling as a frequency and do error propagation
+        coupling = np.sqrt(np.abs(zz_value / (2 * denominator)))
+        error = np.abs(zz_error) / (2 * np.sqrt(2 * np.abs(denominator * zz_value)))
+
+    if not np.isfinite(coupling):
+        raise ValueError("Coupling strength is not finite.")
+    # the error of sqrt(|zz|) diverges at zz = 0, where it cannot be propagated
+    return [float(coupling), float(error) if np.isfinite(error) else 0.0]
 
 
 def signal_plot(
