@@ -280,7 +280,7 @@ def find_nulling_point(
 def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
     """Convert the echoed fringe frequency to ZZ and bracket its minimum."""
 
-    zz_strenghts: dict[QubitPairId, list[list[float]]] = {}
+    zz_strengths: dict[QubitPairId, list[list[float]]] = {}
     fitting_params: dict[QubitPairId, dict[float, list[float]]] = {}
     nulling_point: dict[QubitPairId, list[float]] = {}
     for pair in data.pairs:
@@ -299,17 +299,17 @@ def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
                 log.warning(f"JAZZ fit for pair {pair} at offset {off}: {e}.")
                 continue
 
-            zz_strenghts.setdefault(pair, []).append([float(off), zz_estimated[0]])
+            zz_strengths.setdefault(pair, []).append([float(off), zz_estimated[0]])
             fitting_params.setdefault(pair, {})[float(off)] = popt
 
-        if pair in zz_strenghts:
+        if pair in zz_strengths:
             loss_min_idx = find_nulling_point(
                 fitting_params[pair], pair_offsets, weight=data.weight
             )
-            nulling_point[pair] = zz_strenghts[pair][loss_min_idx]
+            nulling_point[pair] = zz_strengths[pair][loss_min_idx]
 
     return CouplerJAZZResults(
-        zz=zz_strenghts,
+        zz=zz_strengths,
         nulling_point=nulling_point,
         fitting_params=fitting_params,
     )
