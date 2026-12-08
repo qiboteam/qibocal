@@ -24,12 +24,14 @@ EPS = 1  # Hz
 class ZZInteractionParameters(Parameters):
     """Parameters for ZZ-interaction experiments."""
 
-    delays: RangeLike
-    """delay time range (start, stop, step) in the sequence. Applied twice."""
+    delay: RangeLike
+    """Delay time range in the sequence, as a
+    :data:`~qibocal.protocols.utils.RangeLike`. Applied twice."""
 
     @property
     def delay_range(self) -> Range:
-        return to_range(self.delays)
+        """Delay range resolved to ``(start, stop, step)``."""
+        return to_range(self.delay)
 
 
 ZZIntType = np.dtype(

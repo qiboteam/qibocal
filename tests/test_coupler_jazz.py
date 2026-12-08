@@ -23,8 +23,8 @@ PAIR = (0, 1)
 COUPLER = 1
 
 PARAMETERS = {
-    "delays": [0, 400, 20],
-    "coupler_offset_range": [-0.1, 0.1, 0.05],
+    "delay": [0, 400, 20],
+    "coupler_offset": [-0.1, 0.1, 0.05],
     "nshots": 100,
 }
 
@@ -45,7 +45,7 @@ def test_coupler_jazz(coupler_platform):
     params = CouplerJAZZParameters.load(PARAMETERS)
     data = _acquisition(params, coupler_platform, [PAIR])
 
-    offsets = np.arange(*to_range(PARAMETERS["coupler_offset_range"]))
+    offsets = np.arange(*to_range(PARAMETERS["coupler_offset"]))
     np.testing.assert_allclose(data.pair_offsets(PAIR), offsets)
     assert len(data[PAIR]) == len(offsets) * len(data.delays)
 

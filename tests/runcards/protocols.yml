@@ -446,7 +446,7 @@ actions:
     operation: ramsey_zz
     targets: [[0, 1]]
     parameters:
-      delays:
+      delay:
       - 0
       - 20
       - 1
@@ -457,7 +457,7 @@ actions:
     operation: jazz
     targets: [[0, 1]]
     parameters:
-      delays:
+      delay:
       - 0
       - 20
       - 1

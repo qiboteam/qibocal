@@ -59,11 +59,14 @@ __all__ = ["coupler_jazz"]
 class CouplerJAZZParameters(ZZInteractionParameters):
     """Coupler JAZZ inputs.
 
-    ``delays`` specifies each echo half-wait in ns, not their sum.
+    ``delay`` specifies each echo half-wait in ns, not their sum.
     """
 
-    coupler_offset_range: RangeLike
-    """Offset of the coupler flux pulse."""
+    coupler_offset: RangeLike
+    """Coupler flux DC offset sweep, as a :data:`~qibocal.protocols.utils.RangeLike`.
+
+    Relative variants (e.g. ``center``) are centered on the current coupler offset.
+    """
     fast_evaluation: bool = True
     """Whether to estimate ZZ with only the Quinn-Fernandes frequency estimator
     (:func:`~qibocal.protocols.utils.quinn_fernandes_algorithm`), skipping the curve fit.
@@ -73,8 +76,11 @@ class CouplerJAZZParameters(ZZInteractionParameters):
     Use ``True`` for first (coarse) scans. ZZ can vary strongly with the coupler frequency,
     so the oscillations may be undersampled, and a full fit then becomes unreliable.
     """
-    fit_weight: float = 0.5
-    """Weight used in the nulling point loss function."""
+    loss_weight: float = 0.5
+    """Weight of the normalized oscillation frequency in the nulling point loss.
+
+    See :func:`find_nulling_point`.
+    """
 
 
 CouplerZZType = np.dtype(
@@ -99,9 +105,9 @@ class CouplerJAZZData(ZZInteractionData):
     """Whether fast evaluation was used, as configured by
     :attr:`CouplerJAZZParameters.fast_evaluation`.
     """
-    weight: float = 0.5
-    """Weight used in the nulling point loss function, as configured by
-    :attr:`CouplerJAZZParameters.fit_weight`.
+    loss_weight: float = 0.5
+    """Weight of the normalized oscillation frequency in the nulling point loss, as
+    configured by :attr:`CouplerJAZZParameters.loss_weight`.
     """
 
     def pair_offsets(self, pair: QubitPairId) -> npt.NDArray:
@@ -136,7 +142,7 @@ def _acquisition(
 
     complete_sequence = PulseSequence()
 
-    delay = Delay(duration=params.delay_range[0])
+    delay_pulse = Delay(duration=params.delay_range[0])
 
     updates: dict = {}
     target_ro_pulses: dict[QubitPairId, PulseLike] = {}
@@ -166,7 +172,7 @@ def _acquisition(
             calibration_platform=platform,
             target=target,
             spectator=spectator,
-            delay=delay,
+            delay_pulse=delay_pulse,
         )
 
         coupler_id = platform.calibration.two_qubits[pair].coupler
@@ -175,7 +181,7 @@ def _acquisition(
 
         coupler_channel = platform.couplers[coupler_id].flux
         assert coupler_channel is not None, "Coupler channel should not be None"
-        coupler_offset = platform.config(coupler_channel).offset
+        current_offset = platform.config(coupler_channel).offset
 
         # resetting the coupler offset to 0 before the sweep
         updates |= {coupler_channel: {"offset": 0.0}}
@@ -184,18 +190,19 @@ def _acquisition(
 
         offset_parsweepers[pair] = Sweeper(
             parameter=Parameter.offset,
-            range=to_range(params.coupler_offset_range, center=coupler_offset),
+            range=to_range(params.coupler_offset, center=current_offset),
             channels=[coupler_channel],
         )
 
     data = CouplerJAZZData(
-        fast_evaluation=params.fast_evaluation, weight=params.fit_weight
+        fast_evaluation=params.fast_evaluation,
+        loss_weight=params.loss_weight,
     )
 
     duration_sweeper = Sweeper(
         parameter=Parameter.duration,
         range=params.delay_range,
-        pulses=[delay],
+        pulses=[delay_pulse],
     )
     acquired = platform.execute(
         [complete_sequence],
@@ -304,7 +311,7 @@ def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
 
         if pair in zz_strengths:
             loss_min_idx = find_nulling_point(
-                fitting_params[pair], pair_offsets, weight=data.weight
+                fitting_params[pair], pair_offsets, weight=data.loss_weight
             )
             nulling_point[pair] = zz_strengths[pair][loss_min_idx]
 

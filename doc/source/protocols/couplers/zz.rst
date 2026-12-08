@@ -30,7 +30,7 @@ The simultaneous :math:`\pi` pulse on both qubits refocuses any unconditional
 frequency shift of the target, including the one induced by the coupler bias,
 while the conditional ZZ phase keeps accumulating over the whole echo.
 The half-wait ``tau`` is swept through ``delay``, whereas the coupler
-offset is swept through ``coupler_offset_range``. Both are
+offset is swept through ``coupler_offset``. Both are
 :data:`~qibocal.protocols.utils.RangeLike` specifications; for the coupler offset,
 the implicit center of the relative variants (e.g. ``center``) is the coupler offset
 currently stored in the platform.
@@ -62,7 +62,7 @@ The nulling point is selected as the offset minimizing the loss
 where :math:`\tilde{\omega}` is the oscillation frequency :math:`\omega`
 min-max normalized across offsets (set to zero if it is constant), :math:`A` and
 :math:`c` are the fitted amplitude and offset, and :math:`w` is set by
-``fit_weight``. The loss favors slowly oscillating, flat signals centered at
+``loss_weight``. The loss favors slowly oscillating, flat signals centered at
 :math:`P = 1/2`, as expected when no ZZ phase is accumulated.
 
 The report shows the target and control population heatmaps versus coupler
@@ -90,9 +90,9 @@ Example
       update: false
       parameters:
         delay: [16, 20000, 400]
-        coupler_offset_range: [-0.05, 0.15, 0.005]
+        coupler_offset: [-0.05, 0.15, 0.005]
         fast_evaluation: true
-        fit_weight: 0.5
+        loss_weight: 0.5
         nshots: 1024
         relaxation_time: 50000
 

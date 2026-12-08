@@ -64,12 +64,12 @@ def jazz_sequence(
     calibration_platform: CalibrationPlatform,
     target: QubitId,
     spectator: QubitId,
-    delay: Delay,
+    delay_pulse: Delay,
 ) -> PulseSequence:
     """Create the JAZZ echo sequence for a target-spectator pair.
 
     Returns the full echo sequence: a π/2 rotation on the target, the
-    requested delay on both qubits, simultaneous X(π) refocusing pulses,
+    requested delay pulse on both qubits, simultaneous X(π) refocusing pulses,
     the delay again, and a final π/2 rotation with phase π/2 on the target.
     Readout pulses are not included.
     """
@@ -87,10 +87,10 @@ def jazz_sequence(
     # first delay sequence
     delay_sequence = PulseSequence(
         [
-            (target_drive_ch, delay),
-            (spectator_drive_ch, delay),
-            (target_ro_ch, delay),
-            (spectator_ro_ch, delay),
+            (target_drive_ch, delay_pulse),
+            (spectator_drive_ch, delay_pulse),
+            (target_ro_ch, delay_pulse),
+            (spectator_ro_ch, delay_pulse),
         ]
     )
 
@@ -142,7 +142,7 @@ def _acquisition(
     )
 
     complete_sequence = PulseSequence()
-    delay = Delay(duration=0)
+    delay_pulse = Delay(duration=0)
     targets_ro_pulses: dict[QubitId, PulseLike] = {}
     spectator_ro_pulses: dict[QubitId, PulseLike] = {}
     for pair in targets:
@@ -169,7 +169,7 @@ def _acquisition(
             calibration_platform=platform,
             target=target,
             spectator=spectator,
-            delay=delay,
+            delay_pulse=delay_pulse,
         )
 
         complete_sequence += jazz_seq | acquisition_seq
@@ -177,7 +177,7 @@ def _acquisition(
     sweeper = Sweeper(
         parameter=Parameter.duration,
         range=params.delay_range,
-        pulses=[delay],
+        pulses=[delay_pulse],
     )
 
     results = platform.execute(
