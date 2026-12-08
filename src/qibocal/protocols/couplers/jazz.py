@@ -437,7 +437,9 @@ def _update(
 
     # bias the coupler at the nulling point
     platform.update({f"configs.{coupler_channel}.offset": nulling_bias})
-    platform.calibration.couplers[coupler_id].idle_bias = nulling_bias
+    platform.calibration.couplers.setdefault(
+        coupler_id, CouplerCalibration()
+    ).idle_bias = nulling_bias
 
     # store the residual ZZ as the pair coupling
     update.pair_coupling([nulling_coupling, 0.0], platform, target)
