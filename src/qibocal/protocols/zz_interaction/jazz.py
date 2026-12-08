@@ -79,7 +79,7 @@ def jazz_sequence(
     target_ro_ch, _ = target_natives.MZ()[0]
     target_drive_ch, target_pi_pulse = target_natives.RX()[0]
 
-    # spectator qubit channnels and native pulses
+    # spectator qubit channels and native pulses
     spectator_natives = calibration_platform.natives.single_qubit[spectator]
     spectator_ro_ch, _ = spectator_natives.MZ()[0]
     spectator_drive_ch, spectator_pi_pulse = spectator_natives.RX()[0]
