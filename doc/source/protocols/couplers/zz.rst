@@ -29,11 +29,11 @@ For each coupler offset the following sequence is executed:
 The simultaneous :math:`\pi` pulse on both qubits refocuses any unconditional
 frequency shift of the target, including the one induced by the coupler bias,
 while the conditional ZZ phase keeps accumulating over the whole echo.
-The half-wait ``tau`` is swept through ``delays``, whereas the coupler
-offset is swept through ``coupler_offset_range``. A ``[start, stop, step]``
-specification sweeps absolute offsets, while the ``center``, ``lincenter``,
-``asym`` and ``linasym`` specifications are relative to the coupler offset currently
-stored in the platform.
+The half-wait ``tau`` is swept through ``delay``, whereas the coupler
+offset is swept through ``coupler_offset_range``. Both are
+:data:`~qibocal.protocols.utils.RangeLike` specifications; for the coupler offset,
+the implicit center of the relative variants (e.g. ``center``) is the coupler offset
+currently stored in the platform.
 Both target and control populations are acquired.
 
 Analysis
@@ -89,7 +89,7 @@ Example
       targets: [[0, 1]]
       update: false
       parameters:
-        delays: [16, 20000, 400]
+        delay: [16, 20000, 400]
         coupler_offset_range: [-0.05, 0.15, 0.005]
         fast_evaluation: true
         fit_weight: 0.5
