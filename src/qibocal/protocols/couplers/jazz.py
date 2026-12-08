@@ -1,18 +1,18 @@
-"""JAZZ (Joint Amplification of ZZ) versus coupler flux-pulse offset.
+"""JAZZ (Joint Amplification of ZZ) versus coupler DC flux offset.
 
 A single echoed Ramsey sequence on the target qubit, with a simultaneous
 :math:`\\pi` pulse on both qubits at the echo::
 
     target:  RX90 -- w -- RX  -- w -- RY90 -- MZ
     control:      -- w -- RX  --
-    coupler:      -- flux --     -- flux --
+    coupler: DC offset held for the whole sequence
 
 The control qubit spends the first half-wait in :math:`|0\\rangle` and the second
 in :math:`|1\\rangle`, while the target is flipped. Any unconditional target
 detuning (drive miscalibration, coupler-induced shifts) is echoed away, whereas
 the conditional ZZ phases of the two halves add up: the target accumulates
 :math:`2\\pi\\zeta w` per half-wait :math:`w`.
-FFnally, a PY(\\pi/2) rotation is applied and :math:`\\zeta` is extracted from the
+Finally, an :math:`R_Y(\\pi/2)` rotation is applied and :math:`\\zeta` is extracted from the
 fringe frequency of the target population.
 """
 
@@ -79,7 +79,7 @@ class CouplerJAZZParameters(ZZInteractionParameters):
     loss_weight: float = 0.5
     """Weight of the normalized oscillation frequency in the nulling point loss.
 
-    See :func:`find_nulling_point`.
+    See ``find_nulling_point``.
     """
 
 
@@ -121,7 +121,7 @@ class CouplerJAZZData(ZZInteractionData):
 
 @dataclass
 class CouplerJAZZResults(Results):
-    """ZZ estimates, the minimum pulse amplitude and an absolute nulling bias."""
+    """ZZ estimates, fitted parameters and the absolute nulling-point bias."""
 
     zz: dict[QubitPairId, list[list[float]]] = field(default_factory=dict)
     """ZZ estimates for each qubit pair [Hz]."""
@@ -138,7 +138,7 @@ def _acquisition(
     platform: CalibrationPlatform,
     targets: list[QubitPairId],
 ) -> CouplerJAZZData:
-    """Echo both qubits and pulse the coupler in both free-evolution windows."""
+    """Run the JAZZ echo while sweeping the coupler DC offset and the delay."""
 
     complete_sequence = PulseSequence()
 

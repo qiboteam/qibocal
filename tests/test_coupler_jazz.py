@@ -85,14 +85,14 @@ def test_coupler_jazz_update_without_nulling_point(coupler_platform, caplog):
 
 
 def test_find_nulling_point():
-    # [offset, amplitude, decay] per coupler offset
+    # [offset, amplitude, frequency] per coupler offset
     popts = {
         -0.1: [0.9, 0.4, 3.0],
         0.0: [0.5, 0.0, 2.0],
         0.1: [0.9, 0.4, 0.0],
     }
     offsets = np.array(list(popts))
-    # only the decay term: the slowest signal is selected
+    # only the frequency term: the slowest oscillation is selected
     assert find_nulling_point(popts, offsets, weight=1.0) == 2
     # only the signal term: the flat signal centered at 1/2 is selected
     assert find_nulling_point(popts, offsets, weight=0.0) == 1
