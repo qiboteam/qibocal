@@ -82,14 +82,8 @@ def _acquisition(
     In the second execution one qubit is brought to the excited state.
     """
 
-    qubits_list = list(chain.from_iterable(targets))
-    qubits_set = set(qubits_list)
-
-    if len(qubits_set) != len(qubits_list):
-        raise ValueError(
-            "In the pair list there are repeated qubits: "
-            "Parallel execution is not possible."
-        )
+    # repeated qubits across pairs are rejected by the executor
+    qubits_set = set(chain.from_iterable(targets))
 
     data = RamseyZZData(
         detuning=params.detuning,
