@@ -127,7 +127,7 @@ class CouplerJAZZResults(Results):
     zz: dict[QubitPairId, list[list[float]]] = field(default_factory=dict)
     """ZZ estimates for each qubit pair [Hz]."""
     nulling_point: dict[QubitPairId, list[float]] = field(default_factory=dict)
-    """Absolute minimum-|ZZ| bias, omitted for unbracketed or unresolved minima."""
+    """Absolute minimum-loss (nulling) bias; omitted when all fits for the pair failed."""
     fitting_params: dict[QubitPairId, dict[float, list[float]]] = field(
         default_factory=dict
     )
