@@ -367,8 +367,29 @@ def test_positional_only_context(platform):
     assert completed.reports == {1: 4}
 
 
+REPEATED_TARGETS = {
+    "repeated qubit": [1, 1],
+    "repeated pair": [[0, 1], [0, 1]],
+    "pairs sharing a qubit": [[0, 1], [1, 2]],
+    "pair with the same qubit twice": [[0, 1], [2, 2]],
+}
+
+
+@pytest.mark.parametrize(
+    "targets", REPEATED_TARGETS.values(), ids=REPEATED_TARGETS.keys()
+)
+def test_default_targets_validation(platform, targets):
+    """Repeated qubits in the executor's default targets are rejected."""
+    with pytest.raises(ValueError, match="target qubits were repeated"):
+        Executor(platform, targets=targets)
+
+
+@pytest.mark.parametrize(
+    "targets", REPEATED_TARGETS.values(), ids=REPEATED_TARGETS.keys()
+)
 @pytest.mark.parametrize("phase", ["acquire", "fit", "report", "update"])
-def test_override_targets_validation(platform, phase):
+def test_override_targets_validation(platform, phase, targets):
+    """Every phase rejects targets that repeat a qubit, singly or across pairs."""
     bound = Protocol(
         lambda pars: pars,
         lambda data: data,
@@ -382,7 +403,7 @@ def test_override_targets_validation(platform, phase):
         "update": (Completed(bound=bound, _data=3, _results=3, _targets=[]),),
     }
     with pytest.raises(ValueError, match="target qubits were repeated"):
-        getattr(Executor(platform), phase)(*args[phase], targets=[1, 1])
+        getattr(Executor(platform), phase)(*args[phase], targets=targets)
 
 
 def test_callback_type_error_is_not_retried():

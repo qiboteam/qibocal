@@ -1,22 +1,11 @@
 import json
 
 import numpy as np
-import pytest
 from conftest import TEST_FILE_DIR
 
-from qibocal import Executor
-from qibocal.protocols import jazz, ramsey_zz
 from qibocal.protocols.ramsey.processing import fitting as ramsey_fitting
 from qibocal.protocols.utils import GHZ_TO_HZ
 from qibocal.protocols.zz_interaction.jazz import _jazz_fitting_process
-
-
-@pytest.mark.parametrize("protocol", [jazz, ramsey_zz], ids=["jazz", "ramsey_zz"])
-def test_overlapping_pairs_rejected(platform, protocol):
-    """Pairs sharing a qubit cannot be acquired in parallel."""
-    bound = protocol(delay_range=[0, 20, 1], nshots=10)
-    with pytest.raises(ValueError, match="target qubits were repeated"):
-        Executor(platform).acquire(bound, targets=[[0, 1], [1, 2]])
 
 
 def test_zz_coupling_fit():
