@@ -36,6 +36,7 @@ from qibolab import (
 from qibocal import update
 from qibocal.auto.operation import Protocol, QubitPairId, Results
 from qibocal.calibration import CalibrationPlatform
+from qibocal.calibration.calibration import CouplerCalibration
 from qibocal.config import log
 from qibocal.protocols.utils import (
     RangeLike,
