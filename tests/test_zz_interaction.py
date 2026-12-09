@@ -3,9 +3,9 @@ import json
 import numpy as np
 import pytest
 from conftest import TEST_FILE_DIR
+from scipy import constants
 
 from qibocal.protocols.ramsey.processing import fitting as ramsey_fitting
-from qibocal.protocols.utils import GHZ_TO_HZ
 from qibocal.protocols.zz_interaction.jazz import jazz_fitting_process
 from qibocal.protocols.zz_interaction.utils import coupling_strength
 
@@ -61,8 +61,8 @@ def test_zz_coupling_fit():
 
                 popt, perr = ramsey_fitting(times, signal, error)
                 delta_fit = [
-                    -popt[2] / (2 * np.pi) * GHZ_TO_HZ,
-                    perr[2] * GHZ_TO_HZ / (2 * np.pi),
+                    -popt[2] / (2 * np.pi) * constants.giga,
+                    perr[2] * constants.giga / (2 * np.pi),
                 ]
 
                 signals_freqs[targ_q, ctrl_q, control_status] = delta_fit[0]
