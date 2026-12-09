@@ -875,6 +875,13 @@ actions:
       raw_target: 0
       raw_traces: 2
 
+  - id: twpa_spectrum
+    operation: twpa_spectrum
+    parameters:
+      frequency: ["center", 10_000_000, 1_000_000]
+      pump_power: -20
+      nshots: 100
+
   - id: CR tomography amplitude
     operation: cr_amplitude
     targets: [[0, 1]]

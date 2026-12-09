@@ -300,3 +300,46 @@ Example
         probe_amplitude: [null, 0.02, 0]
         nshots: 5000
         raw_target: 0
+
+
+TWPA Spectrum
+-------------
+
+The ``twpa_spectrum`` protocol characterizes the TWPA over a dense probe frequency
+sweep, performed on the controller, around the readout frequency of each target. It
+acquires the single shots of four states, the probe on and off, each with the pump off
+and on, and reduces them to their average and power for each frequency. The pump is
+played as a continuous tone, at the configured point, or at ``pump_power`` and
+``pump_frequency``.
+
+The report shows, over the probe frequency:
+
+- the **noise rise**, i.e. the ratio of the noise power with and without pump, with the
+  probe off: also known as noise visibility ratio, it maps the band amplified by the
+  pump, without requiring a phase coherent readout, nor a reference;
+- the **power gain** of the probe, net of the noise;
+- the **coherent gain**, i.e. the ratio of the averaged shots, as measured by a vector
+  network analyzer;
+- the **SNR improvement** of the single shots;
+- the **coherent fraction** of the probe, with and without pump.
+
+The table reports them at the readout frequency. Where the TWPA amplifies, the noise
+rise, the power gain and the coherent gain agree; a coherent gain without the others
+reveals a pump changing the coherence of the readout, rather than amplifying it.
+
+Parameters
+^^^^^^^^^^
+
+.. autoclass:: qibocal.protocols.twpa.spectrum.TwpaSpectrumParameters
+  :noindex:
+
+Example
+^^^^^^^
+
+.. code-block:: yaml
+
+    - id: twpa_spectrum
+      operation: twpa_spectrum
+      parameters:
+        frequency: ["center", 200000000, 1000000]
+        nshots: 1000
