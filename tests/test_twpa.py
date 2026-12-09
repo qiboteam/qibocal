@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from qibolab import (
     Acquisition,
+    AveragingMode,
     IqChannel,
     IqConfig,
     OscillatorConfig,
@@ -236,7 +237,9 @@ def test_acquisition_and_fit(platform, tmp_path):
     )
     assert figs_no_fit[0].layout.yaxis2.title.text == "Pump power [dB]"
     assert any(trace.yaxis == "y2" for trace in figs_no_fit[0].data)
-    assert report_no_fit == ""
+    # the mock readout is noise, of random phase across the shots
+    assert "Incoherent pump-off readout" in report_no_fit
+    assert "<table" not in report_no_fit
 
     # Test serialization
     data.save(tmp_path)
@@ -498,6 +501,74 @@ def test_reference_pump_off(platform, mocker, override):
     # the reference is acquired with its own, larger, number of shots
     assert reference_call.kwargs["nshots"] == params.reference_nshots == 2000
     assert spy.call_args_list[1].kwargs["nshots"] == params.nshots
+    # single shots, for their power as well as their average
+    assert reference_call.kwargs["averaging_mode"] is AveragingMode.SINGLESHOT
+    assert spy.call_args_list[1].kwargs["averaging_mode"] is AveragingMode.CYCLIC
+
+
+@pytest.mark.parametrize("amplitude", [None, 0.3])
+def test_probe_amplitude(platform, mocker, amplitude):
+    """The probe defaults to the calibrated readout amplitude of each target."""
+    params = TwpaFrequencyOffsetParameters.load(
+        {
+            "amplitude": [0.1, 0.3, 0.1],
+            "frequency": ["center", 10_000_000, 5_000_000],
+            "nshots": 10,
+            **({} if amplitude is None else {"probe_amplitude": amplitude}),
+        }
+    )
+    spy = mocker.spy(platform, "execute")
+    _acquisition(params, platform, [0, 1])
+    sequence = spy.call_args_list[1].args[0][0]
+    probes = {ch: pulse.probe.amplitude for ch, pulse in sequence}
+    for q in (0, 1):
+        expected = (
+            platform.natives.single_qubit[q].MZ()[0][1].probe.amplitude
+            if amplitude is None
+            else amplitude
+        )
+        assert probes[platform.qubits[q].acquisition] == expected
+
+
+def test_power_reference():
+    """The gain is normalized by the power of the pump-off shots, if available.
+
+    Pump-off shots of random phase average to a small magnitude, which would inflate
+    the gain, while their power is the one of the signal.
+    """
+    data = landscape_data(OFFSETS, FREQUENCIES)
+    gain = data.probe_gain(0)
+    # average reduced by a factor 10 by the incoherence, power unchanged
+    data.reference_value = {0: [[0.1, 0.0]]}
+    data.reference_power = {0: [1.0]}
+    np.testing.assert_allclose(data.probe_gain(0), gain)
+    np.testing.assert_allclose(data.reference_coherence(0), [0.1])
+    report = _plot(data, _fit(data), 0)[1]
+    assert "Incoherent pump-off readout</b> (coherent fraction 0.10)" in report
+    # a coherent reference is not reported
+    data.reference_value = {0: [[1.0, 0.0]]}
+    assert "Incoherent" not in _plot(data, _fit(data), 0)[1]
+    # data of previous versions are normalized by the averaged reference
+    legacy = landscape_data(OFFSETS, FREQUENCIES)
+    assert legacy.reference_coherence(0) is None
+    assert "Incoherent" not in _plot(legacy, _fit(legacy), 0)[1]
+
+
+def test_null_offset_not_selected(platform):
+    """A null offset leaves the pump off: it is neither selected nor applied."""
+    offsets = np.array([0.0, 0.5])
+    data = landscape_data(offsets, FREQUENCIES)
+    # a large spurious gain at the null offset
+    data.data[0][0] *= 100
+    fit = _fit(data, TwpaFrequencyOffsetFitParameters(neighbourhood=0))
+    assert fit.offset[0] == 0.5
+    only_null = landscape_data(np.array([0.0]), FREQUENCIES)
+    fit = _fit(only_null, TwpaFrequencyOffsetFitParameters(neighbourhood=0))
+    assert fit.offset[0] == 0.0 and fit.is_candidate(0)
+    pump = platform.channels[platform.qubits[0].acquisition].twpa_pump
+    before = platform.config(pump)
+    _update(fit, platform, 0)
+    assert platform.config(pump) == before
 
 
 def _pump_platform(channels: dict, configs: dict) -> SimpleNamespace:
