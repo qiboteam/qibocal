@@ -83,15 +83,16 @@ def _acquisition(
     """
 
     # already deduplicated: the executor rejects repeated qubits across pairs
-    qubits = list(chain.from_iterable(targets))
+    qubits_list = list(chain.from_iterable(targets))
 
     data = RamseyZZData(
         detuning=params.detuning,
         qubit_freqs={
-            q: platform.config(platform.qubits[q].drive).frequency for q in qubits
+            q: platform.config(platform.qubits[q].drive).frequency for q in qubits_list
         },
         anharmonicity={
-            q: platform.calibration.single_qubits[q].qubit.anharmonicity for q in qubits
+            q: platform.calibration.single_qubits[q].qubit.anharmonicity
+            for q in qubits_list
         },
     )
 
