@@ -35,7 +35,10 @@
       "resonator": {
         "bare_frequency": 0.0,
         "dressed_frequency": 4900000000.0,
-        "depletion_time": 0
+        "depletion_time": 0,
+        "qudits_frequency": {
+          "1": 6100000000.0
+        }
       },
       "qubit": {
         "frequency_01": 4200000000.0,
@@ -58,10 +61,7 @@
         "excited_state": [
           0.0,
           0.25
-        ],
-        "qudits_frequency": {
-          "1": 6100000000.0
-        }
+        ]
       },
       "rb_fidelity": null
     }

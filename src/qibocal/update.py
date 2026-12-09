@@ -53,16 +53,19 @@ def bare_resonator_frequency(freq: float, platform: Platform, qubit: QubitId):
     platform.calibration.single_qubits[qubit].resonator.bare_frequency = freq
 
 
-def dressed_resonator_frequency(freq: float, platform: Platform, qubit: QubitId):
-    """Update dressed resonator frequency (qubit in ground state) for specific qubit."""
-    platform.calibration.single_qubits[qubit].resonator.dressed_frequency = freq
-
-
-def excited_dressed_resonator_frequency(
-    freq: float, platform: Platform, qubit: QubitId
+def dressed_resonator_frequency(
+    freq: float, platform: Platform, qubit: QubitId, state: int = 0
 ):
-    """Update dressed resonator frequency (qubit in excited state) for specific qubit."""
-    platform.calibration.single_qubits[qubit].resonator.excited_dressed_frequency = freq
+    """Update dressed resonator frequency, with the qubit in ``state``.
+
+    The ground state frequency is stored in ``resonator.dressed_frequency``, the others
+    in ``resonator.qudits_frequency``.
+    """
+    resonator = platform.calibration.single_qubits[qubit].resonator
+    if state == 0:
+        resonator.dressed_frequency = freq
+    else:
+        resonator.qudits_frequency[state] = freq
 
 
 def resonator_linewidth(kappa: float, platform: Platform, qubit: QubitId):

@@ -32,3 +32,32 @@ def test_resonator_flux_fit(results_folder):
             == fitted.sweetspot[qubit]
         )
         assert fitted.successful_fit[qubit]
+
+
+@pytest.mark.parametrize("results_folder", [p for p in RESULT_FOLDERS])
+def test_resonator_flux_bare_frequency(results_folder):
+    """The bare frequency is fixed only when calibrated and consistent with the data."""
+    data = ResonatorFluxData.load(results_folder)
+    qubits = list(data.qubits)
+
+    data.bare_resonator_frequency = {q: None for q in qubits}
+    free = resonator_flux_fit(data)
+    for q in qubits:
+        assert free.successful_fit[q] and not free.bare_frequency_fixed[q]
+
+    # a value consistent with the data is fixed, and preserves the dressed frequency
+    data.bare_resonator_frequency = {
+        q: free.fitted_parameters[q]["resonator_freq"] for q in qubits
+    }
+    fixed = resonator_flux_fit(data)
+    for q in qubits:
+        assert fixed.bare_frequency_fixed[q]
+        assert pytest.approx(free.frequency[q], abs=100e3) == fixed.frequency[q]
+
+    # a value far from the data is discarded
+    data.bare_resonator_frequency = {
+        q: free.fitted_parameters[q]["resonator_freq"] + 100e6 for q in qubits
+    }
+    inconsistent = resonator_flux_fit(data)
+    for q in qubits:
+        assert not inconsistent.bare_frequency_fixed[q]

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from functools import partial
 
 import numpy as np
 import numpy.typing as npt
@@ -53,7 +54,17 @@ class ResonatorFluxResults(Results):
     frequency: dict[QubitId, float] = field(default_factory=dict)
     """Readout frequency."""
     coupling: dict[QubitId, float] = field(default_factory=dict)
-    """Qubit-resonator coupling."""
+    """Qubit-resonator coupling.
+
+    It is only constrained by the fit if :attr:`bare_frequency_fixed`.
+    """
+    bare_frequency_fixed: dict[QubitId, bool] = field(default_factory=dict)
+    r"""Whether the bare resonator frequency was fixed to its calibrated value.
+
+    Otherwise, it is a free parameter of the fit, which only constrains the dressed
+    frequency, i.e. the combination :math:`f_r - g^2 / \Delta`, while bare frequency and
+    coupling are degenerate, unless the qubit is tuned close to the resonator.
+    """
     asymmetry: dict[QubitId, float] = field(default_factory=dict)
     """Asymmetry between junctions."""
     sweetspot: dict[QubitId, float] = field(default_factory=dict)
@@ -91,8 +102,12 @@ class ResonatorFluxData(Data):
     """Resonator type."""
     qubit_frequency: dict[QubitId, float] = field(default_factory=dict)
     """Qubit frequencies."""
-    bare_resonator_frequency: dict[QubitId, int] = field(default_factory=dict)
-    """Qubit bare resonator frequency power provided by the user."""
+    bare_resonator_frequency: dict[QubitId, float | None] = field(default_factory=dict)
+    """Calibrated bare resonator frequency, if available.
+
+    When available, it is not fitted, constraining the coupling (cf.
+    :attr:`ResonatorFluxResults.bare_frequency_fixed`).
+    """
     charging_energy: dict[QubitId, float] = field(default_factory=dict)
     """Qubit charging energy in Hz."""
     data: dict[QubitId, npt.NDArray[ResFluxType]] = field(default_factory=dict)
@@ -239,18 +254,32 @@ def _extract_peak_coordinates(
     return bias_pts, freq_pts
 
 
-def _fit_function(data: ResonatorFluxData, qubit: QubitId):
+BARE_FREQUENCY_CONSISTENCY = 0.9
+"""Minimal fraction of inliers retained by fixing the bare resonator frequency.
 
-    def func(
-        bias: float,
-        g: float,
-        d: float,
-        offset: float,
-        normalization: float,
-        resonator_freq: float,
-        charging_energy: float,
-    ):
-        """Fit function for resonator flux dependence."""
+The fit with the calibrated bare frequency is compared with the one fitting it: if the
+former explains fewer peaks than this fraction of the latter, the calibrated value is
+considered inconsistent with the data, and discarded.
+"""
+BARE_FREQUENCY_MAX_TRIALS = 500
+"""Maximum RANSAC trials of the fit with the calibrated bare resonator frequency.
+
+A consistent value retains most inliers, and the fit stops early. An inconsistent one
+would exhaust the default trials, only to be discarded.
+"""
+
+
+def _fit_function(
+    data: ResonatorFluxData, qubit: QubitId, bare_frequency: float | None = None
+):
+    """Fit function for resonator flux dependence.
+
+    Its parameters are ``(g, d, offset, normalization, resonator_freq,
+    charging_energy)``, but the bare resonator frequency ``resonator_freq`` is not a
+    parameter, if ``bare_frequency`` is given.
+    """
+
+    def model(bias, g, d, offset, normalization, resonator_freq, charging_energy):
         return utils.transmon_readout_frequency(
             xi=bias,
             w_max=data.qubit_frequency[qubit],
@@ -264,21 +293,73 @@ def _fit_function(data: ResonatorFluxData, qubit: QubitId):
             g=g,
         )
 
-    return func
+    if bare_frequency is None:
+        return model
+
+    def fixed_bare(bias, g, d, offset, normalization, charging_energy):
+        return model(bias, g, d, offset, normalization, bare_frequency, charging_energy)
+
+    return fixed_bare
+
+
+def _fit_peaks(
+    data: ResonatorFluxData,
+    qubit: QubitId,
+    peak_biases: npt.NDArray,
+    peak_frequencies: npt.NDArray,
+    freq: npt.NDArray,
+    bare_frequency: float | None,
+    **ransac,
+) -> tuple[dict[str, float], npt.NDArray[np.bool_]]:
+    """Fit the resonator peaks, possibly fixing the bare resonator frequency.
+
+    Returns the fit parameters, including the bare frequency, and the inliers mask.
+    """
+    fit_function = _fit_function(data, qubit, bare_frequency)
+    lower = {"g": 0, "d": 0, "offset": -1, "normalization": 0}
+    upper = {"g": 0.5e9, "d": 1, "offset": 1, "normalization": np.inf}
+    if bare_frequency is None:
+        center = float(np.median(peak_frequencies))
+        lower["resonator_freq"] = center - 0.5e9
+        upper["resonator_freq"] = center + 0.5e9
+    lower["charging_energy"] = 0
+    upper["charging_energy"] = data.charging_energy[qubit] + 0.3e9
+
+    popt, inliers = utils.ransac_fit(
+        peak_biases,
+        peak_frequencies,
+        fit_function=fit_function,
+        residual_threshold=utils.adaptive_residual_threshold(
+            APPROXIMATE_RESONATOR_PEAK_WIDTH, freq
+        ),
+        bounds=(list(lower.values()), list(upper.values())),
+        **ransac,
+    )
+    fitted = dict(zip(lower, popt))
+    if bare_frequency is not None:
+        fitted["resonator_freq"] = bare_frequency
+    return fitted, inliers
 
 
 def _fit(data: ResonatorFluxData) -> ResonatorFluxResults:
     """PostProcessing for resonator_flux protocol.
 
-    The fitting procedure requires the knowledge of the bare resonator frequency, the
-    charging energy Ec and the maximum qubit frequency which is assumed to be the
-    frequency at which the qubit is placed.
+    The maximum qubit frequency is assumed to be the frequency at which the qubit is
+    placed, while the charging energy is fitted, bounded by its calibrated value.
 
     The protocol aims at extracting the sweetspot, the flux coefficient, the coupling,
     the asymmetry and the dressed resonator frequency.
+
+    The data only constrain the dressed frequency :math:`f_r - g^2 / \\Delta`, so that
+    the bare resonator frequency :math:`f_r` and the coupling :math:`g` are degenerate,
+    unless the qubit is tuned close to the resonator. Thus, the bare frequency is fixed
+    to its calibrated value, if available and consistent with the data (cf.
+    :data:`BARE_FREQUENCY_CONSISTENCY`). Otherwise, it is fitted, and the coupling is
+    reported but not updated (cf. :attr:`ResonatorFluxResults.bare_frequency_fixed`).
     """
 
     coupling = {}
+    bare_frequency_fixed = {}
     resonator_freq = {}
     asymmetry = {}
     fitted_parameters = {}
@@ -302,51 +383,63 @@ def _fit(data: ResonatorFluxData) -> ResonatorFluxResults:
             signal=signal,
         )
 
-        fit_function = _fit_function(data, qubit)
+        fit = partial(_fit_peaks, data, qubit, peak_biases, peak_frequencies, freq)
 
-        # bounds for (g, d, offset, normalization, freq, charging_energy)
-        bounds = (
-            [0, 0, -1, 0, data.bare_resonator_frequency[qubit] - 0.5e9, 0],
-            [
-                0.5e9,
-                1,
-                1,
-                np.inf,
-                data.bare_resonator_frequency[qubit] + 0.5e9,
-                data.charging_energy[qubit] + 0.3e9,
-            ],
-        )
         try:
-            popt, inliers_mask = utils.ransac_fit(
-                peak_biases,
-                peak_frequencies,
-                fit_function=fit_function,
-                residual_threshold=utils.adaptive_residual_threshold(
-                    APPROXIMATE_RESONATOR_PEAK_WIDTH, freq
-                ),
-                bounds=bounds,
-            )
+            fitted, inliers_mask = fit(None)
+            bare = data.bare_resonator_frequency.get(qubit)
+            fixed = False
+            if bare is None:
+                log.warning(
+                    f"Bare resonator frequency of qubit {qubit} not calibrated: it is "
+                    "fitted, thus the coupling is not constrained, and not updated."
+                )
+            else:
+                try:
+                    fixed_fit, fixed_inliers = fit(
+                        bare, max_trials=BARE_FREQUENCY_MAX_TRIALS
+                    )
+                    consistent = (
+                        fixed_inliers.sum()
+                        >= BARE_FREQUENCY_CONSISTENCY * inliers_mask.sum()
+                    )
+                except (ValueError, RuntimeError):
+                    consistent = False
+                if consistent:
+                    fitted, inliers_mask, fixed = fixed_fit, fixed_inliers, True
+                else:
+                    log.warning(
+                        f"Calibrated bare resonator frequency of qubit {qubit} "
+                        f"({bare:.0f} Hz) inconsistent with the data: it is fitted, "
+                        "thus the coupling is not constrained, and not updated."
+                    )
+
             fitted_parameters[qubit] = {
                 "w_max": data.qubit_frequency[qubit],
                 "xj": 0,
-                "d": popt[1],
-                "normalization": popt[3],
-                "offset": popt[2],
+                "d": fitted["d"],
+                "normalization": fitted["normalization"],
+                "offset": fitted["offset"],
                 "crosstalk_element": 1,
-                "charging_energy": popt[5],
-                "resonator_freq": popt[4],
-                "g": popt[0],
+                "charging_energy": fitted["charging_energy"],
+                "resonator_freq": fitted["resonator_freq"],
+                "g": fitted["g"],
             }
-            matrix_element[qubit] = popt[3]
+            matrix_element[qubit] = fitted["normalization"]
             sweetspot[qubit] = utils.select_sweetspot(
-                popt[2],
-                popt[3],
+                fitted["offset"],
+                fitted["normalization"],
                 (np.min(data[qubit].bias), np.max(data[qubit].bias)),
                 max_distance=0.3,
             )
-            resonator_freq[qubit] = fit_function(sweetspot[qubit], *popt)
-            coupling[qubit] = popt[0]
-            asymmetry[qubit] = popt[1]
+            resonator_freq[qubit] = float(
+                utils.transmon_readout_frequency(
+                    sweetspot[qubit], **fitted_parameters[qubit]
+                )
+            )
+            coupling[qubit] = fitted["g"]
+            bare_frequency_fixed[qubit] = fixed
+            asymmetry[qubit] = fitted["d"]
             successful_fit[qubit] = True
 
             # Store peak coordinates and inliers/outliers for plotting
@@ -361,6 +454,7 @@ def _fit(data: ResonatorFluxData) -> ResonatorFluxResults:
     return ResonatorFluxResults(
         frequency=resonator_freq,
         coupling=coupling,
+        bare_frequency_fixed=bare_frequency_fixed,
         matrix_element=matrix_element,
         sweetspot=sweetspot,
         asymmetry=asymmetry,
@@ -397,27 +491,30 @@ def _plot(data: ResonatorFluxData, fit: ResonatorFluxResults, target: QubitId):
     )
 
     if fit is not None and fit.successful_fit[target]:
+        fixed = fit.bare_frequency_fixed.get(target, False)
+        bare = fit.fitted_parameters[target]["resonator_freq"]
         fitting_report = table_html(
             table_dict(
                 target,
                 [
                     "Coupling g [Hz]",
+                    "Bare resonator freq [Hz]",
                     "Dressed resonator freq [Hz]",
+                    "Dressed shift [Hz]",
                     "Asymmetry",
                     "Sweetspot [V]",
                     "Flux dependence [V]^-1",
-                    "Chi [Hz]",
                 ],
                 [
-                    np.round(fit.coupling[target], 2),
+                    np.round(fit.coupling[target], 2)
+                    if fixed
+                    else f"{fit.coupling[target]:.2f} (not constrained)",
+                    f"{bare:.0f} ({'calibrated' if fixed else 'fitted'})",
                     np.round(fit.frequency[target], 6),
+                    np.round(fit.frequency[target] - bare, 2),
                     np.round(fit.asymmetry[target], 3),
                     np.round(fit.sweetspot[target], 4),
                     np.round(fit.matrix_element[target], 4),
-                    np.round(
-                        (data.bare_resonator_frequency[target] - fit.frequency[target]),
-                        2,
-                    ),
                 ],
             )
         )
@@ -431,7 +528,9 @@ def _update(
     if results.successful_fit[qubit]:
         update.dressed_resonator_frequency(results.frequency[qubit], platform, qubit)
         update.readout_frequency(results.frequency[qubit], platform, qubit)
-        update.readout_coupling(results.coupling[qubit], platform, qubit)
+        # the coupling is degenerate with the bare frequency, unless the latter is fixed
+        if results.bare_frequency_fixed.get(qubit, False):
+            update.readout_coupling(results.coupling[qubit], platform, qubit)
         update.flux_offset(results.sweetspot[qubit], platform, qubit)
         update.sweetspot(results.sweetspot[qubit], platform, qubit)
 

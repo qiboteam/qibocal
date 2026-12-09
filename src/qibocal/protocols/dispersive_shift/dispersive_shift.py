@@ -367,8 +367,7 @@ def _update(
 
     ground, excited = results.frequencies[target]
     update.dressed_resonator_frequency(ground, platform, target)
-    update.excited_dressed_resonator_frequency(excited, platform, target)
-    platform.calibration.single_qubits[target].readout.qudits_frequency[1] = excited
+    update.dressed_resonator_frequency(excited, platform, target, state=1)
 
     # the coupling is inferred from the dispersive shift, through the transmon model,
     # if the qubit frequency is known
