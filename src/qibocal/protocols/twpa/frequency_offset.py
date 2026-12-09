@@ -1,5 +1,6 @@
 """Protocol to sweep TWPA signal control parameters (frequency and offset) using sweepers."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from typing import Literal, cast, get_args
 
@@ -16,6 +17,7 @@ from qibolab import (
     OscillatorConfig,
     Parameter,
     Pulse,
+    PulseId,
     PulseSequence,
     Readout,
     Rectangular,
@@ -295,11 +297,55 @@ class TwpaFrequencyOffsetData(Data):
         return self.averaged_gain(qubit)
 
 
+Sweep = Callable[
+    [CalibrationPlatform, PulseSequence, list[list[Sweeper]], dict],
+    dict[PulseId, npt.NDArray],
+]
+"""Execution of the pump sweep, for a given probe configuration.
+
+It receives the platform, the sequence, the offset and frequency sweepers, and the
+probe updates. It returns, for each acquisition, an array of shape
+``(noffsets, nfrequencies, ncomponents)``, whose first two components are the averaged
+I/Q, as :func:`_averaged_sweep`.
+"""
+
+
+def _averaged_sweep(params: TwpaFrequencyOffsetParameters) -> Sweep:
+    """Pump sweep averaged on the controller."""
+
+    def sweep(platform, sequence, sweepers, probe_updates):
+        return platform.execute(
+            [sequence],
+            sweepers,
+            nshots=params.nshots,
+            relaxation_time=params.relaxation_time,
+            acquisition_type=AcquisitionType.INTEGRATION,
+            averaging_mode=AveragingMode.CYCLIC,
+            updates=[probe_updates],
+        )
+
+    return sweep
+
+
 def _acquisition(
     params: TwpaFrequencyOffsetParameters,
     platform: CalibrationPlatform,
     targets: list[QubitId],
 ) -> TwpaFrequencyOffsetData:
+    """Acquire reference scan and 2D gain landscape, for each probe.
+
+    Cf. :func:`_acquire`.
+    """
+    data, _ = _acquire(params, platform, targets, _averaged_sweep(params))
+    return data
+
+
+def _acquire(
+    params: TwpaFrequencyOffsetParameters,
+    platform: CalibrationPlatform,
+    targets: list[QubitId],
+    sweep: Sweep,
+) -> tuple[TwpaFrequencyOffsetData, dict[QubitId, npt.NDArray]]:
     """Acquire reference scan and 2D gain landscape, for each probe.
 
     First perform a scan over the readout probe with the TWPA off, then sweep the
@@ -439,18 +485,9 @@ def _acquisition(
 
     # 2. 2D TWPA sweeps (amplitude and frequency)
     for probe_updates in probe_updates_list:
-        updates = [probe_updates]
-        results = platform.execute(
-            [sequence],
-            [offset_sweeps, freq_sweeps],
-            nshots=params.nshots,
-            relaxation_time=params.relaxation_time,
-            acquisition_type=AcquisitionType.INTEGRATION,
-            averaging_mode=AveragingMode.CYCLIC,
-            updates=updates,
-        )
+        results = sweep(platform, sequence, [offset_sweeps, freq_sweeps], probe_updates)
         for qubit in targets:
-            raw_data[qubit].append(results[acquisition_handles[qubit]])
+            raw_data[qubit].append(np.asarray(results[acquisition_handles[qubit]]))
 
     data = TwpaFrequencyOffsetData(
         offset={q: offset_values.tolist() for q in targets},
@@ -461,10 +498,13 @@ def _acquisition(
         power=twpa_powers,
         pump=twpa_channels,
     )
+    extra = {}
     for qubit in targets:
-        data.data[qubit] = np.stack(raw_data[qubit], axis=2)
+        stacked = np.stack(raw_data[qubit], axis=2)
+        data.data[qubit] = stacked[..., :2]
+        extra[qubit] = stacked[..., 2:]
 
-    return data
+    return data, extra
 
 
 def _power_config(platform: CalibrationPlatform, pump: ChannelId) -> str:
@@ -542,6 +582,39 @@ def _select(gain: npt.NDArray, neighbourhood: int) -> tuple[int, int, bool]:
     return i, j, bool(_edges(gain, i, j, neighbourhood))
 
 
+def _select_points(
+    data: TwpaFrequencyOffsetData,
+    objective: Callable[[QubitId], npt.NDArray],
+    neighbourhood: int,
+) -> dict[str, dict]:
+    """Select the operating point of each pump, maximizing its `objective` map.
+
+    The point is selected as in :func:`_select`, once for all the targets sharing a
+    pump. A null offset leaves the pump off, thus it is no operating point.
+
+    Returns:
+        The ``frequency``, ``offset``, ``gain`` (the objective at the point), ``power``
+        and ``candidate`` of each target.
+    """
+    points = {k: {} for k in ("frequency", "offset", "gain", "power", "candidate")}
+    for qubit in data.qubits:
+        if qubit in points["frequency"]:
+            # already selected, together with a target sharing its pump
+            continue
+        values = objective(qubit)
+        unpumped = np.array(data.offset[qubit])[:, None] == 0
+        i, j, is_candidate = _select(np.where(unpumped, -np.inf, values), neighbourhood)
+        for q in data.group(qubit):
+            points["candidate"][q] = is_candidate or bool(unpumped[i, 0])
+            points["frequency"][q] = data.frequency[q][j]
+            points["offset"][q] = data.offset[q][i]
+            points["gain"][q] = values[i, j]
+            points["power"][q] = data.power.get(q, 0.0) + 20 * np.log10(
+                abs(points["offset"][q])
+            )
+    return points
+
+
 def _fit(
     data: TwpaFrequencyOffsetData,
     fitpars: TwpaFrequencyOffsetFitParameters | None = None,
@@ -559,34 +632,11 @@ def _fit(
     aggregated over all their probes, and the same point is selected for all of them.
     """
     fitpars = TwpaFrequencyOffsetFitParameters() if fitpars is None else fitpars
-    frequency = {}
-    offset = {}
-    gain = {}
-    power = {}
-    candidate = {}
-    for qubit in data.qubits:
-        if qubit in frequency:
-            # already selected, together with a target sharing its pump
-            continue
-        gain_map = data.gain(qubit, fitpars.objective)
-        # a null offset leaves the pump off, thus it is no operating point
-        unpumped = np.array(data.offset[qubit])[:, None] == 0
-        i, j, is_candidate = _select(
-            np.where(unpumped, -np.inf, gain_map), fitpars.neighbourhood
-        )
-        is_candidate = is_candidate or bool(unpumped[i, 0])
-        for q in data.group(qubit):
-            candidate[q] = is_candidate
-            frequency[q] = data.frequency[q][j]
-            offset[q] = data.offset[q][i]
-            gain[q] = gain_map[i, j]
-            power[q] = data.power.get(q, 0.0) + 20 * np.log10(abs(offset[q]))
+    points = _select_points(
+        data, lambda q: data.gain(q, fitpars.objective), fitpars.neighbourhood
+    )
     return TwpaFrequencyOffsetResults(
-        frequency=frequency,
-        offset=offset,
-        gain=gain,
-        power=power,
-        candidate=candidate,
+        **points,
         neighbourhood=fitpars.neighbourhood,
         objective=fitpars.objective,
     )
@@ -773,9 +823,14 @@ def _probes_figure(
     data: TwpaFrequencyOffsetData,
     fit: TwpaFrequencyOffsetResults | None,
     target: QubitId,
+    maps: npt.NDArray | None = None,
+    title: str = "TWPA Gain [dB]",
 ) -> go.Figure:
-    """Gain maps of each probe, on a common color scale, with the point of the fit."""
-    gain = data.probe_gain(target)
+    """Maps of each probe, on a common color scale, with the point of the fit.
+
+    By default, the gain maps, cf. :meth:`TwpaFrequencyOffsetData.probe_gain`.
+    """
+    gain = data.probe_gain(target) if maps is None else maps
     nprobes = gain.shape[2]
     cols = min(nprobes, PROBE_COLUMNS)
     rows = -(-nprobes // cols)
@@ -819,13 +874,13 @@ def _probes_figure(
                 col=col,
             )
     fig.update_layout(
-        coloraxis={"colorscale": "inferno", "colorbar": _colorbar("TWPA Gain [dB]")},
+        coloraxis={"colorscale": "inferno", "colorbar": _colorbar(title)},
         margin=margin,
         height=height,
     )
     # subplot titles, preceding the axes titles among the annotations
-    for title in fig.layout.annotations[:nprobes]:
-        title.font.size = 13
+    for subtitle in fig.layout.annotations[:nprobes]:
+        subtitle.font.size = 13
     return fig
 
 
