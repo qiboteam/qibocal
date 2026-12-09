@@ -13,6 +13,7 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
+import scipy.constants
 from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import (
