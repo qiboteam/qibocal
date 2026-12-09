@@ -862,7 +862,7 @@ def quinn_fernandes_algorithm(
     fs = 1 / abs(x[0] - x[1])
 
     omegas = 2 * np.pi * fallback_frequency(guess_frequency(x, signal, axis=-1))
-    alpha = 2 * np.cos(omegas)
+    alpha = 2 * np.cos(omegas / fs)
 
     null_mean_signal = signal - np.mean(signal, axis=-1, keepdims=True)
 
