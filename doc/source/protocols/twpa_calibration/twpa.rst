@@ -238,3 +238,65 @@ Example
       fit_parameters:
         objective: snr
 
+
+TWPA Noise Diagnostic
+---------------------
+
+The gain measured by ``twpa_frequency_offset`` is the amplification only if:
+
+- the readout is phase coherent across the shots, with and without pump;
+- the pump does not compress the amplifiers following the TWPA, which would suppress
+  the amplification of both signal and noise;
+- the probe does not saturate the chain.
+
+The ``twpa_noise`` protocol checks them from single shots. For each amplitude in
+``probe_amplitude``, it acquires the shots with the pump off, and with the pump at each
+of the ``pump_power`` values, at the configured pump frequency or at ``pump_frequency``.
+The default amplitudes are the calibrated readout and ``0``, i.e. the probe off,
+measuring the noise alone. The whole sequence is repeated ``repetitions`` times.
+
+For each state, the report shows the single shots of the first target, and a table of the
+average across the targets of:
+
+- the **power gain**, i.e. the power of the probe net of the noise, with respect to the
+  pump off: it is the amplification;
+- the **coherent gain**, i.e. the ratio of the averaged shots, with respect to the pump
+  off: it is the gain measured by the scans with an averaged reference;
+- the **coherent fraction**, i.e. the magnitude of the averaged shots over their root
+  mean square: ``1`` for a stable signal, ``0`` for a signal of random phase;
+- the **SNR** of the single shots;
+- the **noise rise** with the probe off, with respect to the pump off: an amplifier
+  with gain :math:`G` raises it by a significant fraction of :math:`G`.
+
+Typical diagnoses:
+
+- coherent gain without power gain: the pump restores the coherence of the readout,
+  rather than amplifying it, and the scans' gain is not the amplification;
+- power gain without noise rise, or a probe loss with noise rise: the chain following
+  the TWPA is compressed by the pump, or the TWPA is dissipative at that power. Moving the
+  pump outside the TWPA band, at the same power (e.g. overriding the frequency of the
+  pump and of its LO), tells the two apart;
+- power gain decreasing with the probe amplitude: the probe saturates the chain.
+
+With ``raw_target``, the raw traces of the input of the controller of that target are
+also acquired, with the probe and the pump off and on: their spectra show every tone
+reaching the input, and their peak how close it gets to its full scale.
+
+Parameters
+^^^^^^^^^^
+
+.. autoclass:: qibocal.protocols.twpa.noise.TwpaNoiseParameters
+  :noindex:
+
+Example
+^^^^^^^
+
+.. code-block:: yaml
+
+    - id: twpa_noise
+      operation: twpa_noise
+      parameters:
+        pump_power: [-26, -23, -21, -19]
+        probe_amplitude: [null, 0.02, 0]
+        nshots: 5000
+        raw_target: 0
