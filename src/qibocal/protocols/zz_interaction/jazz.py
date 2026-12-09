@@ -12,7 +12,7 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
-from scipy import constants
+import scipy
 from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import (
@@ -321,8 +321,9 @@ def jazz_fitting_process(
         popt[3] / delta_delay,
     ]
     zz_zeta = [
-        popt[2] * constants.giga / (2 * np.pi),
-        perr[2] / delta_delay * constants.giga / (2 * np.pi),
+        popt[2] * scipy.constants.giga / (2 * np.pi),
+        # error propagating the error for delta and then converyting into frequency
+        perr[2] / delta_delay * scipy.constants.giga / (2 * np.pi),
     ]
 
     return popt, zz_zeta
