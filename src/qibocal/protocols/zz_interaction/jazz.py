@@ -67,16 +67,15 @@ def _acquisition(
 ) -> JAZZData:
     """Data acquisition for JAZZ"""
 
-    # repeated qubits across pairs are rejected by the executor
-    qubits_set = set(chain.from_iterable(targets))
+    # already deduplicated: the executor rejects repeated qubits across pairs
+    qubits = list(chain.from_iterable(targets))
 
     data = JAZZData(
         qubit_freqs={
-            q: platform.config(platform.qubits[q].drive).frequency for q in qubits_set
+            q: platform.config(platform.qubits[q].drive).frequency for q in qubits
         },
         anharmonicity={
-            q: platform.calibration.single_qubits[q].qubit.anharmonicity
-            for q in qubits_set
+            q: platform.calibration.single_qubits[q].qubit.anharmonicity for q in qubits
         },
     )
 
