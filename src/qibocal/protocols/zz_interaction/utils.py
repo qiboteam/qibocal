@@ -96,12 +96,13 @@ def coupling_strength(
 
     Returns:
         The coupling strength and its error ``[g, g_error]`` [Hz], both finite.
+        The error is zero when it cannot be propagated, i.e. for a vanishing ZZ.
 
     Raises:
-        ValueError: If the anharmonicities are not calibrated, the detuning is at a
-            resonance with them, or the coupling or its error is not finite.
+        ValueError: If the anharmonicities are not calibrated, an input is not
+            finite, or the coupling is undefined (detuning at a resonance, where
+            the formula diverges or vanishes).
     """
-    # 0 means not calibrated: with only one of them, g would be finite but wrong
     if anharmonicity1 == 0 or anharmonicity2 == 0:
         raise ValueError(
             "Anharmonicities are not estimated: cannot compute coupling strength."
