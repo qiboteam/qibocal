@@ -14,21 +14,21 @@ from qibocal.auto.operation import (
     QubitPairId,
     Results,
 )
-from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to_range
+from qibocal.protocols.utils import Range, table_dict, table_html
 
 
 @dataclass
 class ZZInteractionParameters(Parameters):
     """Parameters for ZZ-interaction experiments."""
 
-    delay: RangeLike
+    delay: Range
     """Delay time range in the sequence, as a
-    :data:`~qibocal.protocols.utils.RangeLike`. Applied twice."""
+    :data:`~qibocal.protocols.utils.Range`. Applied twice."""
 
     @property
     def delay_range(self) -> Range:
-        """Delay range resolved to ``(start, stop, step)``."""
-        return to_range(self.delay)
+        """Alias of :attr:`delay`, as ``(start, stop, step)``."""
+        return self.delay
 
 
 ZZIntType = np.dtype(
@@ -99,12 +99,13 @@ def coupling_strength(
 
     Returns:
         The coupling strength and its error ``[g, g_error]`` [Hz], both finite.
-        The error is zero when it cannot be propagated, i.e. for a vanishing ZZ.
 
     Raises:
         ValueError: If the anharmonicities are not calibrated, an input is not
-            finite, or the coupling is undefined (detuning at a resonance, where
-            the formula diverges or vanishes).
+            finite, the coupling is undefined (detuning at a resonance, where
+            the formula diverges or vanishes), or the coupling or its error is
+            not finite (e.g. for a vanishing ZZ, where the error cannot be
+            propagated).
     """
     if anharmonicity1 == 0 or anharmonicity2 == 0:
         raise ValueError(
@@ -121,18 +122,21 @@ def coupling_strength(
     # numpy floats: divisions by zero give inf/nan, checked below, instead of raising
     with np.errstate(divide="ignore", invalid="ignore"):
         detuning = omega1 - omega2
-        denominator = 1 / (detuning - anharmonicity2) - 1 / (detuning + anharmonicity1)
-        if not np.isfinite(denominator) or denominator == 0:
+        term1 = 1 / (detuning - anharmonicity2)
+        term2 = 1 / (detuning + anharmonicity1)
+        denominator = term1 - term2
+        if not np.isfinite(denominator) or np.isclose(term1, term2, atol=0.0):
             raise ValueError("Detuning at a resonance with the anharmonicities")
 
         # here we compute coupling as a frequency and do error propagation
         coupling = np.sqrt(np.abs(zz_value / (2 * denominator)))
         error = np.abs(zz_error) / (2 * np.sqrt(2 * np.abs(denominator * zz_value)))
 
-    if not np.isfinite(coupling):
-        raise ValueError("Coupling strength is not finite.")
     # the error of sqrt(|zz|) diverges at zz = 0, where it cannot be propagated
-    return [float(coupling), float(error) if np.isfinite(error) else 0.0]
+    if not np.isfinite(coupling) or not np.isfinite(error):
+        raise ValueError("Coupling strength or its error is not finite.")
+
+    return [float(coupling), float(error)]
 
 
 def signal_plot(
@@ -202,23 +206,29 @@ def signal_plot(
 def create_report_table(target: QubitPairId, fit: ZZInteractionResults):
     """Create an HTML table summarizing ZZ-interaction fit results for a qubit pair."""
 
+    labels = []
+    values = []
     targ, spect = target
-    fitting_report = table_html(
-        table_dict(
-            [targ] * 2,
-            [
-                f"ZZ  with {targ} [Hz]",
-                f"Coupling with {spect} [Hz]",
-            ],
-            [
-                fit.zz.get(target, (0, 0)),
-                fit.coupling.get(target, (0, 0)),
-            ],
-            display_error=True,
-        ),
-    )
+    if target in fit.zz:
+        labels.append(f"ZZ with {spect} [Hz]")
+        values.append(fit.zz[target])
+    if target in fit.coupling:
+        labels.append(f"Coupling with {spect} [Hz]")
+        values.append(fit.coupling[target])
 
-    return fitting_report
+    # just fine to check labels because they are added only if the corresponding values exist
+    if labels:
+        fitting_report = table_html(
+            table_dict(
+                [targ] * len(labels),
+                labels,
+                values,
+                display_error=True,
+            ),
+        )
+        return fitting_report
+
+    return ""
 
 
 def zz_update(
