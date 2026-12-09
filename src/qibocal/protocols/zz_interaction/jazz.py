@@ -12,6 +12,7 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
+from scipy import constants
 from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import (
@@ -21,7 +22,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
-from qibocal.protocols.utils import GHZ_TO_HZ, quinn_fernandes_algorithm
+from qibocal.protocols.utils import quinn_fernandes_algorithm
 
 from .utils import (
     ZZInteractionData,
@@ -307,9 +308,9 @@ def jazz_fitting_process(probs, delays, err):
     perr = np.sqrt(np.diag(perr))
 
     zz_zeta = [
-        popt[2] * GHZ_TO_HZ / (2 * np.pi),
+        popt[2] * constants.giga / (2 * np.pi),
         # error propagating the error for delta and then converyting into frequency
-        perr[2] / delta_delay * GHZ_TO_HZ / (2 * np.pi),
+        perr[2] / delta_delay * constants.giga / (2 * np.pi),
     ]
 
     return popt, zz_zeta

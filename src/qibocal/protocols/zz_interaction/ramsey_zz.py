@@ -13,6 +13,7 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
+from scipy import constants
 
 from qibocal.auto.operation import Protocol, QubitId, QubitPairId
 from qibocal.calibration import CalibrationPlatform
@@ -20,7 +21,6 @@ from qibocal.config import log
 from qibocal.protocols.ramsey.acquisition import single_qubit_ramsey_sequence
 from qibocal.protocols.ramsey.processing import fitting as ramsey_fitting
 from qibocal.protocols.ramsey.processing import ramsey_fit
-from qibocal.protocols.utils import GHZ_TO_HZ
 
 from .utils import (
     ZZInteractionData,
@@ -224,8 +224,8 @@ def _fit(data: RamseyZZData) -> RamseyZZResults:
                     delays, setup_data["targ_prob"], setup_data["targ_error"]
                 )
                 delta_fitting_measure[target, spectator, setup] = [
-                    -popt[2] / (2 * np.pi) * GHZ_TO_HZ,
-                    perr[2] * GHZ_TO_HZ / (2 * np.pi),
+                    -popt[2] / (2 * np.pi) * constants.giga,
+                    perr[2] * constants.giga / (2 * np.pi),
                 ]
                 setup_param_dict[setup] = popt
 
