@@ -74,12 +74,6 @@ def jazz_sequence(
     requested delay pulse on both qubits, simultaneous X(π) refocusing pulses,
     the delay again, and a final π/2 rotation with phase π/2 on the target.
     Readout pulses are not included.
-
-    The two X(π) pulses are centred in a block as long as the longer of them,
-    padding the shorter one with equal delays on both sides. The target free
-    evolution is therefore the same before and after the refocusing pulses,
-    each period exceeding the swept delay by half the difference of the two
-    X(π) durations.
     """
 
     # target qubit channels and native pulses
@@ -232,33 +226,55 @@ def _acquisition(
     return data
 
 
-def jazz_fitting_process(probs, delays, err):
-    """Fit the JAZZ probability curve using a damped sinusoidal model.
+def jazz_fitting_process(
+    probs, delays, err, fast_evaluation: bool = False
+) -> tuple[list[float], list[float]]:
+    """Fit the JAZZ probability data with a damped sinusoidal model.
 
-    This function prepares initial parameter guesses for fitting a
-    damped sinusoidal model to JAZZ experiment data. It performs the
-    following steps:
+    The probability and delay data are min-max normalized to estimate
+    initial parameters. The angular-frequency guess is obtained with
+    :func:`quinn_fernandes_algorithm`; the offset and amplitude guesses
+    are based on the median and quantiles of the normalized probabilities.
+    Unless ``fast_evaluation`` is enabled, these guesses are refined using
+    ``curve_fit`` with the model
 
-    1. Min-max normalizes the input probability (probs) and delay
-       (delays) arrays to the range [0, 1]. Measurement errors (err) are
-       scaled consistently with the probability normalization.
-    2. Estimates an initial angular frequency (omega) using the
-       quinn_fernandes_algorithm on the normalized data.
-    3. Computes estimates for offset and amplitude from the data
-       quantiles and median, and assembles an initial parameter vector
-       p0 suitable for nonlinear least-squares fitting routines.
-    4. fits the data using ``curve_fit``; the assumed fitting model is
-    a damped sinusoid of the form:
+    .. math::
 
-        f(t) = offset + A * exp(-decay * t) * sin(omega * t)
+        f(t) = c + A e^{-\\gamma t} \\sin(\\omega t).
+
+    In both cases the parameters ``[c, A, omega, gamma]`` are converted back to
+    the original scales and returned in physical units: offset and amplitude as
+    probabilities, angular frequency and decay rate per unit delay. With
+    ``fast_evaluation=True`` they are the initial guesses.
+
+    A flat signal (constant probabilities) has no oscillation to estimate: the
+    estimation and the fit are skipped, the offset is the median of the
+    probabilities, the amplitude, frequency and ZZ coupling are set to zero, and the
+    decay rate to one.
+
+    Args:
+        probs: Measured target probabilities.
+        delays: Delay values corresponding to ``probs``.
+        err: Measurement uncertainties corresponding to ``probs``.
+        fast_evaluation: If true, skip curve fitting and use initial guesses.
+
+    Returns:
+        A pair containing the fit parameters ``[c, A, omega, gamma]``, in
+        physical units, and the estimated ZZ coupling frequency with its
+        uncertainty [Hz], both represented as lists.
     """
 
-    # performing a min-max scaling on x and y arrays
     probs_max = np.max(probs)
     probs_min = np.min(probs)
+    delta_probs = probs_max - probs_min
+
+    # flat signal: nothing to fit, and the scaling below would divide by zero
+    if np.isclose(delta_probs, 0.0):
+        return [float(np.median(probs)), 0.0, 0.0, 1], [0.0, 0.0]
+
+    # performing a min-max scaling on x and y arrays
     d_max = np.max(delays)
     d_min = np.min(delays)
-    delta_probs = probs_max - probs_min
     delta_delay = d_max - d_min
     min_max_probs = (probs - probs_min) / delta_probs
     min_max_delays = (delays - d_min) / delta_delay
@@ -279,18 +295,23 @@ def jazz_fitting_process(probs, delays, err):
         1,
     ]
 
-    popt, perr = curve_fit(
-        jazz_fit,
-        min_max_delays,
-        min_max_probs,
-        p0=p0,
-        maxfev=5000,
-        bounds=(
-            [0, 0, -np.inf, 0],
-            [1, 1, np.inf, np.inf],
-        ),
-        sigma=err,
-    )
+    if not fast_evaluation:
+        popt, perr = curve_fit(
+            jazz_fit,
+            min_max_delays,
+            min_max_probs,
+            p0=p0,
+            maxfev=5000,
+            bounds=(
+                [0, 0, -np.inf, 0],
+                [1, 1, np.inf, np.inf],
+            ),
+            sigma=err,
+        )
+        perr = np.sqrt(np.diag(perr))
+    else:
+        popt = p0
+        perr = np.zeros_like(p0)
 
     # inverting the scaling
     popt = [
@@ -299,9 +320,6 @@ def jazz_fitting_process(probs, delays, err):
         popt[2] / delta_delay,
         popt[3] / delta_delay,
     ]
-
-    perr = np.sqrt(np.diag(perr))
-
     zz_zeta = [
         popt[2] * constants.giga / (2 * np.pi),
         perr[2] / delta_delay * constants.giga / (2 * np.pi),
