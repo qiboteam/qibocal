@@ -49,13 +49,25 @@ def readout_frequency(freq: float, platform: Platform, qubit: QubitId):
 
 
 def bare_resonator_frequency(freq: float, platform: Platform, qubit: QubitId):
-    """Update rbare frequency value in platform for specific qubit."""
+    """Update bare resonator frequency value in platform for specific qubit."""
     platform.calibration.single_qubits[qubit].resonator.bare_frequency = freq
 
 
 def dressed_resonator_frequency(freq: float, platform: Platform, qubit: QubitId):
-    """Update rbare frequency value in platform for specific qubit."""
+    """Update dressed resonator frequency (qubit in ground state) for specific qubit."""
     platform.calibration.single_qubits[qubit].resonator.dressed_frequency = freq
+
+
+def excited_dressed_resonator_frequency(
+    freq: float, platform: Platform, qubit: QubitId
+):
+    """Update dressed resonator frequency (qubit in excited state) for specific qubit."""
+    platform.calibration.single_qubits[qubit].resonator.excited_dressed_frequency = freq
+
+
+def resonator_linewidth(kappa: float, platform: Platform, qubit: QubitId):
+    """Update loaded resonator linewidth [Hz] for specific qubit."""
+    platform.calibration.single_qubits[qubit].resonator.kappa = kappa
 
 
 DEFAULT_READOUT_DURATION = 2000

@@ -141,13 +141,18 @@ class ResonatorSpectroscopyResults(Results):
         default_factory=dict,
     )
     """Readout amplitude for each qubit."""
+    kappa: dict[QubitId, float] = field(default_factory=dict)
+    """Loaded resonator linewidth [Hz] for each qubit.
+
+    Only available with the ``s21`` fit, at low power.
+    """
 
     def __contains__(self, key: QubitId):
         return all(
             key in getattr(self, field.name)
             for field in fields(self)
             if isinstance(getattr(self, field.name), dict)
-            and field.name != "bare_frequency"
+            and field.name not in ("bare_frequency", "kappa")
         )
 
 
@@ -243,6 +248,7 @@ def _fit(
     bare_frequency = {}
     frequency = {}
     fitted_parameters = {}
+    kappa = {}
 
     fit = FITS[data.fit_function]
 
@@ -261,12 +267,16 @@ def _fit(
             frequency[qubit], fitted_parameters[qubit], _ = fit_result
             if data.power_level == PowerLevel.high:
                 bare_frequency[qubit] = frequency[qubit]
+            elif data.fit_function == "s21":
+                # the s21 model parameters are (resonance, loaded Q, ...)
+                kappa[qubit] = frequency[qubit] / fitted_parameters[qubit][1]
 
     return ResonatorSpectroscopyResults(
         frequency=frequency,
         fitted_parameters=fitted_parameters,
         bare_frequency=bare_frequency if data.power_level == PowerLevel.high else {},
         amplitude=data.amplitudes,
+        kappa=kappa,
     )
 
 
@@ -285,6 +295,8 @@ def _update(
     update.readout_frequency(results.frequency[target], platform, target)
     if len(results.bare_frequency) == 0:
         update.dressed_resonator_frequency(results.frequency[target], platform, target)
+        if target in results.kappa:
+            update.resonator_linewidth(results.kappa[target], platform, target)
 
     else:
         update.bare_resonator_frequency(

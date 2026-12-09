@@ -37,7 +37,15 @@ class Resonator(Model):
     bare_frequency: float | None = None
     """Bare resonator frequency [Hz]."""
     dressed_frequency: float | None = None
-    """Dressed resonator frequency [Hz]."""
+    """Dressed resonator frequency, with the qubit in :math:`|0\\rangle` [Hz]."""
+    excited_dressed_frequency: float | None = None
+    """Dressed resonator frequency, with the qubit in :math:`|1\\rangle` [Hz]."""
+    kappa: float | None = None
+    r"""Loaded resonator linewidth :math:`\kappa / 2\pi` [Hz].
+
+    It is the full width at half maximum of the resonance, and the decay rate of the
+    resonator energy (thus of the photon number).
+    """
     depletion_time: int | None = None
     """Depletion time [ns]."""
     bare_frequency_amplitude: float | None = None
@@ -50,12 +58,27 @@ class Resonator(Model):
     """
 
     @property
-    def dispersive_shift(self):
-        """Dispersive shift."""
-        return self.bare_frequency - self.dressed_frequency
+    def dressed_shift(self) -> float | None:
+        r"""Shift of the dressed resonator frequency from the bare one [Hz].
 
-    # TODO: Add setter for dispersive shift as well
-    # TODO: Add something related to resonator calibration
+        It is the pull of the resonator by the qubit in :math:`|0\rangle`, i.e. the gap
+        between the low and high power regimes of the punchout, approximately
+        :math:`-g^2 / \Delta` (cf. :func:`.dispersive.dressed_resonator_frequency`).
+        """
+        if self.dressed_frequency is None or self.bare_frequency is None:
+            return None
+        return self.dressed_frequency - self.bare_frequency
+
+    @property
+    def dispersive_shift(self) -> float | None:
+        r"""Dispersive shift :math:`\chi` [Hz].
+
+        Half the separation of the dressed resonator frequencies, with the qubit in
+        :math:`|1\rangle` and :math:`|0\rangle` (cf. :func:`.dispersive.dispersive_shift`).
+        """
+        if self.excited_dressed_frequency is None or self.dressed_frequency is None:
+            return None
+        return (self.excited_dressed_frequency - self.dressed_frequency) / 2
 
 
 class Transmon(Model):
@@ -112,7 +135,7 @@ class Readout(Model):
     fidelity: float | None = None
     """Readout fidelity."""
     coupling: float | None = None
-    """Readout coupling [Hz]."""
+    r"""Qubit-resonator coupling :math:`g / 2\pi` [Hz]."""
     effective_temperature: float | None = None
     """Qubit effective temperature."""
     ground_state: list[float] = Field(default_factory=list)
@@ -145,6 +168,21 @@ class QubitCalibration(Model):
     """T2 hanh echo [ns]."""
     rb_fidelity: Measure | None = None
     """Standard rb pulse fidelity."""
+
+    @property
+    def resonator_detuning(self) -> float | None:
+        r"""Detuning :math:`\Delta = \omega_{01} - \omega_r` of qubit and resonator [Hz].
+
+        The bare resonator frequency is used, falling back on the dressed one if the
+        former is not available. Their difference is of order :math:`g^2 / \Delta`, thus
+        negligible in the dispersive regime.
+        """
+        resonator = self.resonator.bare_frequency
+        if resonator is None:
+            resonator = self.resonator.dressed_frequency
+        if self.qubit.frequency_01 is None or resonator is None:
+            return None
+        return self.qubit.frequency_01 - resonator
 
 
 class CouplerCalibration(Model):

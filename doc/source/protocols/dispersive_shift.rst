@@ -21,15 +21,27 @@ In the dispersive regime :math:`g \ll \lvert \omega_r - \omega_q \rvert`, the Ha
 .. math::
 	:label: eq_1
 
-	\hat{H}_{\text{eff}} = \hbar \hat{a}^\dagger \hat{a} (\omega_r - \chi \hat{\sigma}_z) + \frac{\hbar}{2} (\omega_q + \chi) \hat{\sigma}_z
+	\hat{H}_{\text{eff}} = \hbar \hat{a}^\dagger \hat{a} (\omega_r + \chi \hat{\sigma}_z) + \frac{\hbar}{2} (\omega_q + \chi) \hat{\sigma}_z
 
-where we introduced the dispersive shift
+with :math:`\hat{\sigma}_z \ket{1} = \ket{1}`, where we introduced the dispersive shift
 
 .. math::
-	\chi = \frac{g^2}{\lambda}.
+	\chi = \frac{g^2}{\Delta}, \qquad \Delta = \omega_q - \omega_r.
 
 Equation :eq:`eq_1` shows that the resonator frequency is :math:`\omega_{r,0} = \omega_r - \chi` (:math:`\omega_{r,1} = \omega_r + \chi`) when the
-qubit is in the ground (excited) state. The separation between the two freqiencies is :math:`\lvert 2 \chi \rvert`.
+qubit is in the ground (excited) state. The separation between the two frequencies is :math:`\lvert 2 \chi \rvert`, and
+Qibocal reports :math:`\chi = (\omega_{r,1} - \omega_{r,0}) / 2`.
+
+For a transmon, the coupling of the resonator to the :math:`\ket{1} \leftrightarrow \ket{2}` transition reduces the shift to
+
+.. math::
+	\chi = \frac{g^2}{\Delta} \frac{\alpha}{\Delta + \alpha},
+
+where :math:`\alpha = \omega_{12} - \omega_{01}` is the anharmonicity, while the resonator frequency with the qubit in the
+ground state stays :math:`\omega_r - g^2 / \Delta` (Koch et al., Phys. Rev. A 76, 042319 (2007)).
+The protocol infers the coupling :math:`g` inverting this relation, using the anharmonicity when the
+:math:`\ket{1} \leftrightarrow \ket{2}` transition frequency is calibrated, and the two-level limit otherwise
+(cf. :mod:`qibocal.calibration.dispersive`).
 
 Protocol description
 ^^^^^^^^^^^^^^^^^^^
