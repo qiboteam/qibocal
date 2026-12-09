@@ -42,6 +42,11 @@ __all__ = ["jazz"]
 # TODO: group this constant with rabi in a single file
 QUANTILE_CONSTANT_JAZZ = 1.5
 """See :const:`rabi.utils.QUANTILE_CONSTANT_JAZZ` for details."""
+AMPLITUDE_PERIODS_JAZZ = 1
+"""Number of initial oscillation periods used to estimate the amplitude."""
+AMPLITUDE_MIN_POINTS_JAZZ = 10
+"""Minimum number of points in the amplitude window, below which the whole trace
+is used."""
 
 
 def jazz_fit(x, offset, amplitude, delta, decay) -> np.typing.NDArray | float:
@@ -237,44 +242,65 @@ def _acquisition(
     return data
 
 
-def jazz_fitting_process(probs, delays, err):
+def jazz_fitting_process(probs, delays, err, fast_fit=False):
     """Fit the JAZZ probability curve using a damped sinusoidal model.
 
     This function prepares initial parameter guesses for fitting a
     damped sinusoidal model to JAZZ experiment data. It performs the
     following steps:
 
-    1. Min-max normalizes the input probability (probs) and delay
-       (delays) arrays to the range [0, 1]. Measurement errors (err) are
+    0. A flat signal (peak-to-peak below ``1e-2``) has no oscillation: it
+       returns ``[median, 0, 0, 1]`` and a zero ZZ.
+    1. Min-max normalizes the input probability (probs) to the range [0, 1],
+       and divides the delays by their maximum without shifting them, since
+       the phase-free model cannot absorb a phase. Measurement errors (err) are
        scaled consistently with the probability normalization.
     2. Estimates an initial angular frequency (omega) using the
        quinn_fernandes_algorithm on the normalized data.
-    3. Computes estimates for offset and amplitude from the data
-       quantiles and median, and assembles an initial parameter vector
-       p0 suitable for nonlinear least-squares fitting routines.
-    4. fits the data using ``curve_fit``; the assumed fitting model is
-    a damped sinusoid of the form:
+    3. Computes the offset from the median, and the amplitude from the
+       quantiles over the first ``AMPLITUDE_PERIODS_JAZZ`` periods, where the
+       decay is smaller; the whole trace is used if it is shorter, or if that
+       window has fewer than ``AMPLITUDE_MIN_POINTS_JAZZ`` points.
+    4. Fits the data using ``curve_fit``; the assumed fitting model is
+       a damped sinusoid of the form:
 
-        f(t) = offset + A * exp(-t / tau) * sin(omega * t + phi)
+        f(t) = offset + A * exp(-decay * t) * sin(omega * t)
+
+    With ``fast_fit`` step 4 is skipped and the initial estimates are returned:
+    the decay is then the fixed guess ``1 / max(delays)``, and the ZZ error is
+    zero since there is no fit covariance.
     """
 
     # performing a min-max scaling on x and y arrays
     probs_max = np.max(probs)
     probs_min = np.min(probs)
+
+    if np.isclose(probs_max, probs_min, atol=1e-2):
+        # if the signal is flat, return a zero frequency and the median as offset
+        popt = [np.median(probs), 0.0, 0.0, 1.0]
+        zz_zeta = [0.0, 0.0]
+        return popt, zz_zeta
+
     d_max = np.max(delays)
-    d_min = np.min(delays)
     delta_probs = probs_max - probs_min
-    delta_delay = d_max - d_min
     min_max_probs = (probs - probs_min) / delta_probs
-    min_max_delays = (delays - d_min) / delta_delay
+    # delays are only divided by their maximum, not shifted: the phase-free
+    # model cannot absorb the phase omega * d_min, which would bias omega
+    max_delays = delays / d_max
     err = err / delta_probs
 
     omega = quinn_fernandes_algorithm(
-        min_max_probs, min_max_delays, speedup_flag=True
+        min_max_probs, max_delays, speedup_flag=True
     ).tolist()
     median_sig = np.median(min_max_probs)
-    q80 = np.quantile(min_max_probs, 0.8)
-    q20 = np.quantile(min_max_probs, 0.2)
+
+    # amplitude from the first periods, where the decay is smaller (see step 3)
+    period = abs(2 * np.pi / omega) if omega != 0 else np.inf
+    window = np.ones(len(probs), dtype=bool)
+    first = max_delays - max_delays[0] <= AMPLITUDE_PERIODS_JAZZ * period
+    if np.count_nonzero(first) >= AMPLITUDE_MIN_POINTS_JAZZ:
+        window = first
+    q80, q20 = np.quantile(min_max_probs[window], [0.8, 0.2])
     amplitude_guess = abs(q80 - q20) / QUANTILE_CONSTANT_JAZZ
 
     p0 = [
@@ -284,33 +310,36 @@ def jazz_fitting_process(probs, delays, err):
         1,
     ]
 
-    popt, perr = curve_fit(
-        jazz_fit,
-        min_max_delays,
-        min_max_probs,
-        p0=p0,
-        maxfev=5000,
-        bounds=(
-            [0, 0, -np.inf, 0],
-            [1, 1, np.inf, np.inf],
-        ),
-        sigma=err,
-    )
+    if fast_fit:
+        popt = p0
+        perr = np.zeros_like(p0)
+    else:
+        popt, perr = curve_fit(
+            jazz_fit,
+            max_delays,
+            min_max_probs,
+            p0=p0,
+            maxfev=5000,
+            bounds=(
+                [0, 0, -np.inf, 0],
+                [1, 1, np.inf, np.inf],
+            ),
+            sigma=err,
+        )
+        perr = np.sqrt(np.diag(perr))
 
     # inverting the scaling
     popt = [
         delta_probs * popt[0] + probs_min,
-        delta_probs * popt[1] * np.exp(d_min * popt[3] / delta_delay),
-        popt[2] / delta_delay,
-        popt[3] / delta_delay,
+        delta_probs * popt[1],
+        popt[2] / d_max,
+        popt[3] / d_max,
     ]
-
-    perr = np.sqrt(np.diag(perr))
 
     zz_zeta = [
         popt[2] * constants.giga / (2 * np.pi),
         # error propagating the error for delta and then converyting into frequency
-        perr[2] / delta_delay * constants.giga / (2 * np.pi),
+        perr[2] / d_max * constants.giga / (2 * np.pi),
     ]
 
     return popt, zz_zeta
