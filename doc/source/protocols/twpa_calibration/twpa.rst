@@ -182,3 +182,59 @@ Example
       fit_parameters:
         objective: minimum
         neighbourhood: 1
+
+
+TWPA SNR Protocol
+-----------------
+
+The ``twpa_snr`` protocol performs the same pump scan as ``twpa_frequency_offset``, but
+it acquires the single shots of each pump point, and reduces them to their average
+:math:`\langle IQ \rangle` and power :math:`\langle |IQ|^2 \rangle`. It then evaluates the
+signal-to-noise ratio of the single shots of each probe,
+
+.. math::
+
+    \mathrm{SNR}_p(f, o) = 20 \log_{10}
+        \frac{|\langle IQ_p \rangle|}{\sqrt{\langle |IQ_p|^2 \rangle - |\langle IQ_p \rangle|^2}},
+
+i.e. the magnitude of their average over their spread, which is what the readout depends
+on. Unlike the gain, it needs no reference, it accounts for the noise added by the
+amplifier, and for any loss of phase coherence of the readout across the shots. The fit
+selects the point maximizing the minimum SNR across the probes, within a plateau, as
+``twpa_frequency_offset``. The ``objective`` fit parameter ``power`` optimizes instead the
+power gain, i.e. the ratio of the powers of the shots with and without pump.
+
+The report shows the selected map, the other one, and the SNR maps of each probe. The
+table includes the SNR improvement, i.e. the SNR with the pump on over the one of the
+pump-off reference, at the selected point.
+
+The single shots require the memory of ``nshots`` values for each point and probe: the
+pump offsets are acquired in batches of at most ``max_values`` shots per target, and
+reduced as soon as they are acquired. The averaged scan of ``twpa_frequency_offset``
+remains the cheapest way to locate the pump region.
+
+Parameters
+^^^^^^^^^^
+
+.. autoclass:: qibocal.protocols.twpa.snr.TwpaSnrParameters
+  :noindex:
+
+Fit parameters, provided under ``fit_parameters`` in the runcard:
+
+.. autoclass:: qibocal.protocols.twpa.snr.TwpaSnrFitParameters
+  :noindex:
+
+Example
+^^^^^^^
+
+.. code-block:: yaml
+
+    - id: twpa_snr
+      operation: twpa_snr
+      parameters:
+        frequency: ["center", 30000000, 1000000]
+        amplitude: [0.6, 0.98, 0.02]
+        nshots: 200
+      fit_parameters:
+        objective: snr
+
