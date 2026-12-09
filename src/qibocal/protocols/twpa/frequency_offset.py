@@ -58,8 +58,12 @@ class TwpaFrequencyOffsetParameters(Parameters):
     """
     probe_duration: float = 4e3
     """Probe wave duration."""
-    probe_amplitude: float = 1.0
-    """Probe wave amplitude."""
+    probe_amplitude: float | None = None
+    """Probe wave amplitude.
+
+    By default, the amplitude of the calibrated readout of each target: a stronger
+    probe may saturate the readout chain, especially when multiplexed.
+    """
     off_power: float = PUMP_OFF_POWER
     """Pump power [dB] of the TWPA-off reference.
 
@@ -164,7 +168,17 @@ class TwpaFrequencyOffsetData(Data):
     reference_value: dict[QubitId, list[list[float]]] = field(default_factory=dict)
     """Reference values with TWPA off for each probe frequency.
 
-    Reference measurements are I/Q points themselves, as the acquired data.
+    Reference measurements are I/Q points themselves, as the acquired data, averaged
+    over the shots.
+    """
+    reference_power: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Power of the single shots with TWPA off, :math:`\\langle |IQ|^2 \\rangle`, for each
+    probe frequency.
+
+    When the pump-off readout is not phase coherent across the shots, the magnitude of
+    their average underestimates the signal, and it fluctuates widely, while their power
+    does not. Missing in data of previous versions, which are normalized by
+    :attr:`reference_value`.
     """
     probes: list[float] | None = None
     """List of probe frequencies evaluated.
@@ -209,10 +223,31 @@ class TwpaFrequencyOffsetData(Data):
         """
         group = self.group(qubit)
         signal = np.concatenate([magnitude(self[q]) for q in group], axis=2)
-        reference = np.concatenate(
-            [magnitude(self.reference_value_array(q)) for q in group]
-        )
+        reference = np.concatenate([self.reference_magnitude(q) for q in group])
         return signal, reference
+
+    def reference_magnitude(self, qubit: QubitId) -> npt.NDArray:
+        """Magnitude of the TWPA-off signal of each probe of `qubit`.
+
+        It is the root mean square of the single shots, if available, which the
+        averaged pumped signal equals when it is phase coherent across the shots.
+        """
+        if qubit in self.reference_power:
+            return np.sqrt(np.array(self.reference_power[qubit]))
+        return magnitude(self.reference_value_array(qubit))
+
+    def reference_coherence(self, qubit: QubitId) -> npt.NDArray | None:
+        """Coherent fraction of the TWPA-off signal of each probe of `qubit`.
+
+        The magnitude of the averaged shots over their root mean square: ``1`` for a
+        stable signal, ``0`` for a signal of random phase. ``None`` for data of previous
+        versions.
+        """
+        if qubit not in self.reference_power:
+            return None
+        return magnitude(self.reference_value_array(qubit)) / self.reference_magnitude(
+            qubit
+        )
 
     def reference_value_array(self, qubit: QubitId) -> npt.NDArray:
         """Return reference value as a numpy array.
@@ -296,7 +331,11 @@ def _acquisition(
     readouts = {
         q: Readout(
             probe=Pulse(
-                amplitude=params.probe_amplitude,
+                amplitude=(
+                    params.probe_amplitude
+                    if params.probe_amplitude is not None
+                    else platform.natives.single_qubit[q].MZ()[0][1].probe.amplitude
+                ),
                 duration=params.probe_duration,
                 envelope=Rectangular(),
             ),
@@ -373,6 +412,7 @@ def _acquisition(
 
     # Reference value acquisition (TWPA off)
     reference_data: dict[QubitId, list[list[float]]] = {q: [] for q in targets}
+    reference_power: dict[QubitId, list[float]] = {q: [] for q in targets}
     raw_data: dict[QubitId, list[npt.NDArray]] = {q: [] for q in targets}
 
     # 1. Reference measurements with TWPA off
@@ -382,19 +422,20 @@ def _acquisition(
         _power_config(platform, ch): {"power": params.off_power}
         for ch in unique_twpa_channels
     }
+    # The single shots are acquired, to measure their power as well as their average
     for probe_updates in probe_updates_list:
         ref_results = platform.execute(
             [sequence],
             nshots=params.reference_nshots,
             relaxation_time=params.relaxation_time,
             acquisition_type=AcquisitionType.INTEGRATION,
-            averaging_mode=AveragingMode.CYCLIC,
+            averaging_mode=AveragingMode.SINGLESHOT,
             updates=[probe_updates, off_updates],
         )
         for qubit in targets:
-            reference_data[qubit].append(
-                ref_results[acquisition_handles[qubit]].tolist()
-            )
+            shots = np.asarray(ref_results[acquisition_handles[qubit]]).reshape(-1, 2)
+            reference_data[qubit].append(shots.mean(axis=0).tolist())
+            reference_power[qubit].append(float(np.mean(np.sum(shots**2, axis=1))))
 
     # 2. 2D TWPA sweeps (amplitude and frequency)
     for probe_updates in probe_updates_list:
@@ -415,6 +456,7 @@ def _acquisition(
         offset={q: offset_values.tolist() for q in targets},
         frequency={q: np.arange(*freq_ranges[q]).tolist() for q in targets},
         reference_value=reference_data,
+        reference_power=reference_power,
         probes=params.probes,
         power=twpa_powers,
         pump=twpa_channels,
@@ -527,7 +569,12 @@ def _fit(
             # already selected, together with a target sharing its pump
             continue
         gain_map = data.gain(qubit, fitpars.objective)
-        i, j, is_candidate = _select(gain_map, fitpars.neighbourhood)
+        # a null offset leaves the pump off, thus it is no operating point
+        unpumped = np.array(data.offset[qubit])[:, None] == 0
+        i, j, is_candidate = _select(
+            np.where(unpumped, -np.inf, gain_map), fitpars.neighbourhood
+        )
+        is_candidate = is_candidate or bool(unpumped[i, 0])
         for q in data.group(qubit):
             candidate[q] = is_candidate
             frequency[q] = data.frequency[q][j]
@@ -566,6 +613,16 @@ def _probe_labels(data: TwpaFrequencyOffsetData, target: QubitId) -> list[str]:
         for q, p in probes
     ]
 
+
+MIN_REFERENCE_COHERENCE = 0.9
+"""Smallest coherent fraction of the pump-off readout, cf.
+:meth:`TwpaFrequencyOffsetData.reference_coherence`, for which the gain is reported as
+the amplification.
+
+A pump-off readout of random phase across the shots, at constant power, is not a
+property of a phase-insensitive amplifier, but of the setup: the pump may then increase
+the coherence of the readout, rather than its power, and the gain measures the former.
+"""
 
 POWER_AXIS_WIDTH = 70
 """Width [px] of the pump power axis, ticks and title, on the right of the heatmap."""
@@ -802,10 +859,21 @@ def _plot(
     if len(objectives) > 1:
         figures.append(_probes_figure(data, fit, target))
 
+    coherence = [data.reference_coherence(q) for q in group]
+    note = ""
+    if all(c is not None for c in coherence):
+        worst = float(np.min(np.concatenate(coherence)))
+        if worst < MIN_REFERENCE_COHERENCE:
+            note = (
+                f"<p><b>Incoherent pump-off readout</b> (coherent fraction {worst:.2f}):"
+                " the gain is not the amplification.</p>"
+            )
     if fit is None or target not in fit:
-        return figures, ""
+        return figures, note
     if fit.is_candidate(target):
-        return figures, "<p><b>Fit failed</b>: optimum at the edge of the scan.</p>"
+        return figures, note + (
+            "<p><b>Fit failed</b>: optimum at the edge of the scan.</p>"
+        )
     labels = [
         "Pump Frequency [Hz]",
         "Pump Amplitude",
@@ -819,7 +887,7 @@ def _plot(
         np.round(fit.gain[target], 4),
     ]
     qubits = ", ".join(str(q) for q in group)
-    return figures, table_html(table_dict(qubits, labels, values))
+    return figures, note + table_html(table_dict(qubits, labels, values))
 
 
 def _update(

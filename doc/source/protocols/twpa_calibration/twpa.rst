@@ -62,7 +62,12 @@ For instruments supporting hardware sweepers, the ``twpa_frequency_offset`` prot
 (aliased as ``twpa_sweep``) sweeps the TWPA pump frequency and amplitude (offset)
 concurrently using an on-board 2D hardware sweep. Because hardware sweepers enforce
 linear steps, the amplitude/power sweep is replaced by a linear offset sweep.
-Offset values must lie in the inclusive interval [-1, 1].
+Offset values must lie in the inclusive interval [-1, 1]. A null offset leaves the
+pump off, thus it is never selected as the operating point.
+
+The probe is a rectangular pulse of ``probe_duration``, with the amplitude of the
+calibrated readout of each target, unless ``probe_amplitude`` is given. A much stronger
+probe may saturate the readout chain, especially with several targets multiplexed.
 
 Before sweeping the pump parameters, a reference scan measures the readout signal
 with the TWPA pump off (its power lowered to ``PUMP_OFF_POWER``, or to the
@@ -73,7 +78,10 @@ by default, or one per target for each frequency listed in ``probes``.
 Since its signal is unamplified, and any fluctuation would shift the whole gain map,
 the reference is acquired with ``reference_nshots`` shots (2000 by default), usually
 more than the ``nshots`` of the sweep, at a small cost, being a single point per probe.
-The gain of each probe :math:`p` is computed with respect to its own reference
+Its single shots are acquired, and normalized by their power, i.e. by their root mean
+square :math:`|IQ_{\mathrm{off}, p}| = \langle |IQ|^2 \rangle^{1/2}`, rather than by the
+magnitude of their average. The gain of each probe :math:`p` is computed with respect to
+its own reference
 
 .. math::
 
@@ -81,6 +89,16 @@ The gain of each probe :math:`p` is computed with respect to its own reference
 
 where :math:`f` and :math:`o` are the pump frequency and offset. This reference
 normalizes the amplified signal to the unamplified readout signal.
+
+The two references coincide if the pump-off readout is phase coherent across the shots,
+as expected for a phase-insensitive amplifier. Otherwise, the average of the shots
+underestimates the signal, and it fluctuates widely from one scan to the next, shifting
+the whole gain map: the pump may then increase the coherence of the readout rather than
+its power, and the map measures the former. The coherent fraction of the reference,
+i.e. the magnitude of the average of the shots over their root mean square, is checked,
+and a value below ``MIN_REFERENCE_COHERENCE`` is reported, since the gain then is not
+the amplification. The map still locates the pump point improving the readout, but the
+improvement is to be quantified by the signal-to-noise ratio of the single shots.
 
 The probes' gains are then aggregated in a single map, as selected by the
 ``objective`` fit parameter:
