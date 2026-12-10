@@ -31,6 +31,25 @@ def test_natives():
     assert len(sequence) == 4  # dummy compiles iSWAP in 4 pulses
 
 
+def test_natives_custom_two_qubit_label():
+    """Two-qubit labels without a compiler rule are not compiled."""
+    platform = create_platform("dummy")
+    pair = next(iter(platform.pairs))
+    natives = platform.natives.two_qubit[pair]
+    natives["SWAP"] = natives["CZ"]
+
+    compiler = build_native_gate_compiler(platform)
+    transpiler = build_native_gate_transpiler(platform)
+    assert gates.SWAP not in compiler.rules
+
+    circuit = Circuit(2)
+    circuit.add(gates.SWAP(0, 1))
+    [transpiled_circuit] = _transpile_circuits(
+        [circuit], [list(pair)], platform, transpiler
+    )
+    compiler.compile(transpiled_circuit, platform)
+
+
 def test_pad_circuit():
     small_circuit = Circuit(2)
     small_circuit.add(gates.X(0))

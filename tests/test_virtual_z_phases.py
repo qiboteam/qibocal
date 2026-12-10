@@ -150,7 +150,7 @@ def test_fit_plot_update_single_cz(platform):
             )
 
     _update(fit, platform, (1, 0))
-    sequence = platform.natives.two_qubit[0, 1].CZ
+    sequence = platform.natives.two_qubit[0, 1]["CZ"]
     for pair, phase in phases.items():
         vz = list(sequence.channel(platform.qubits[pair[0]].drive))[-1]
         assert isinstance(vz, VirtualZ)

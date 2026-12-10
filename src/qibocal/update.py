@@ -16,6 +16,7 @@ from qibolab import (
 
 from qibocal.auto.operation import QubitId, QubitPairId
 from qibocal.calibration.calibration import TwoQubitCalibration
+from qibocal.natives import native_pair, two_qubit_native
 
 if TYPE_CHECKING:
     from qibocal.calibration import CalibrationPlatform
@@ -213,7 +214,7 @@ def readout_fidelity(fidelity: float, platform: Platform, qubit: QubitId):
 def virtual_phases(
     phases: dict[QubitId, float], native: str, platform: Platform, pair: QubitPairId
 ):
-    native_sequence = getattr(platform.natives.two_qubit[pair], native)
+    native_sequence = two_qubit_native(platform, pair, native)
     new_native = PulseSequence()
     if len(native_sequence) > 1:
         new_native.append(native_sequence[0])
@@ -223,42 +224,42 @@ def virtual_phases(
         if set(qubit) == set(pair):
             new_native.append((platform.qubits[qubit[0]].drive, VirtualZ(phase=phase)))
 
-    platform.update({f"native_gates.two_qubit.{_dump_pair(pair)}.{native}": new_native})
+    path = f"native_gates.two_qubit.{_dump_pair(native_pair(pair, native))}.{native}"
+    platform.update({path: new_native})
 
 
-def cz_flux_path(platform: Platform, pair: QubitPairId) -> str:
-    """Parameters path of the CZ flux pulse of ``pair``, in whichever order the
-    platform stores the pair."""
-    if pair not in platform.natives.two_qubit:
-        pair = (pair[1], pair[0])
-    return f"native_gates.two_qubit.{_dump_pair(pair)}.CZ.0.1"
+def cz_flux_path(pair: QubitPairId) -> str:
+    """Parameters path of the CZ flux pulse of ``pair``."""
+    return f"native_gates.two_qubit.{_dump_pair(native_pair(pair, 'CZ'))}.CZ.0.1"
 
 
 def CZ_duration(duration: float, platform: Platform, pair: QubitPairId):
     """Update CZ duration for specific pair."""
-    platform.update(
-        {f"native_gates.two_qubit.{_dump_pair(pair)}.CZ.0.1.duration": duration}
-    )
+    platform.update({f"{cz_flux_path(pair)}.duration": duration})
 
 
 def CZ_amplitude(amp: float, platform: Platform, pair: QubitPairId):
     """Update CZ amplitude for specific pair."""
-    platform.update(
-        {f"native_gates.two_qubit.{_dump_pair(pair)}.CZ.0.1.amplitude": amp}
-    )
+    platform.update({f"{cz_flux_path(pair)}.amplitude": amp})
 
 
 def iSWAP_duration(duration: float, platform: Platform, pair: QubitPairId):
     """Update iSWAP_duration duration for specific pair."""
     platform.update(
-        {f"native_gates.two_qubit.{_dump_pair(pair)}.iSWAP.0.1.duration": duration}
+        {
+            f"native_gates.two_qubit.{_dump_pair(native_pair(pair, 'iSWAP'))}"
+            ".iSWAP.0.1.duration": duration
+        }
     )
 
 
 def iSWAP_amplitude(amp: float, platform: Platform, pair: QubitPairId):
     """Update iSWAP_duration amplitude for specific pair."""
     platform.update(
-        {f"native_gates.two_qubit.{_dump_pair(pair)}.iSWAP.0.1.amplitude": amp}
+        {
+            f"native_gates.two_qubit.{_dump_pair(native_pair(pair, 'iSWAP'))}"
+            ".iSWAP.0.1.amplitude": amp
+        }
     )
 
 

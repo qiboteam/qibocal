@@ -10,6 +10,7 @@ from qibolab._core.pulses.envelope import Snz
 from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
+from qibocal.natives import two_qubit_native
 
 from ..flux_dependence.cryoscope import to_samples
 from ..utils import table_dict, table_html
@@ -139,7 +140,7 @@ def _aquisition(
         other_qubit_vz = ordered_pair[1]
 
         # Find CZ flux pulse
-        cz_sequence = platform.natives.two_qubit[ordered_pair].CZ()
+        cz_sequence = two_qubit_native(platform, ordered_pair, "CZ").create_sequence()
         flux_channel = platform.qubits[ordered_pair[1]].flux
         flux_pulses = list(cz_sequence.channel(flux_channel))
         assert len(flux_pulses) == 1, "Only 1 flux pulse is supported"
@@ -420,7 +421,7 @@ def _plot(
 def _update(
     results: SNZIdlingResults, platform: CalibrationPlatform, target: QubitPairId
 ):
-    path = update.cz_flux_path(platform, target)
+    path = update.cz_flux_path(target)
     if target not in results.best_amplitude:
         target = (target[1], target[0])
     if target not in results.best_amplitude:

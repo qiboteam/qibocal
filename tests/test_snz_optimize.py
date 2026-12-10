@@ -17,7 +17,7 @@ PAIR = (0, 1)
 
 
 def _cz_flux_pulse(platform):
-    return platform.natives.two_qubit[PAIR].CZ[0][1]
+    return platform.natives.two_qubit[PAIR]["CZ"][0][1]
 
 
 def test_snz_optimize_update(platform):

@@ -28,6 +28,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.calibration import CalibrationPlatform
 from qibocal.calibration.calibration import QubitId
+from qibocal.natives import two_qubit_native
 from qibocal.protocols.utils import table_dict, table_html
 
 from ... import update
@@ -148,8 +149,7 @@ def create_sequence(
     )
     # CZ
     if flux_pulse is None:
-        cz_sequence = platform.natives.two_qubit[ordered_pair].CZ
-        assert cz_sequence is not None
+        cz_sequence = two_qubit_native(platform, ordered_pair, "CZ")
         flux_pulse_ = next(iter(cz_sequence.channel(flux_channel)))
         assert isinstance(flux_pulse_, Pulse), "Flux pulse must be a Pulse object."
         flux_pulse = flux_pulse_
