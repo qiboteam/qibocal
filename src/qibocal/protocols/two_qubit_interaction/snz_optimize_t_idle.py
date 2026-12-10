@@ -11,6 +11,7 @@ from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
 
+from ..flux_dependence.cryoscope import to_samples
 from ..utils import table_dict, table_html
 from .snz_optimize import (
     SNZFinetuningResults,
@@ -28,13 +29,13 @@ class SNZIdlingParameters(Parameters):
     amplitude_step: float
     """Amplitude step."""
     t_idle_min: float
-    """Amplitude minimum."""
+    """Idling time minimum [ns]."""
     t_idle_max: float
-    """Amplitude maximum."""
+    """Idling time maximum [ns]."""
     t_idle_step: float
-    """Amplitude step."""
+    """Idling time step [ns]."""
     tp: float
-    """Gate time."""
+    """Gate time [ns]."""
     theta_start: float
     """Virtual phase start angle."""
     theta_end: float
@@ -43,8 +44,8 @@ class SNZIdlingParameters(Parameters):
     """Virtual phase stop angle."""
     b_amplitude: float
     """SNZ B amplitude."""
-    padding_duration: int = 0
-    """Number of zero samples added before and after the SNZ pulse."""
+    padding_duration: float = 0
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
 
     @property
     def theta_range(self) -> np.ndarray:
@@ -66,7 +67,7 @@ class SNZIdlingParameters(Parameters):
 @dataclass
 class SNZIdlingResults(SNZFinetuningResults):
     best_t_idle: dict = field(default_factory=dict)
-    """Best idling time, in ns."""
+    """Best idling time [ns]."""
     b_amplitude: float | None = None
     """SNZ B amplitude used in the acquisition."""
 
@@ -82,14 +83,14 @@ class SNZIdlingData(Data):
     amplitudes: list = field(default_factory=list)
     """"Amplitudes swept."""
     t_idles: list = field(default_factory=list)
-    """Durations swept."""
+    """Idling times swept [ns]."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
     tp: float | None = None
     """Gate time."""
     b_amplitude: float | None = None
     """SNZ B amplitude."""
-    padding_duration: int = 0
-    """SNZ padding, in number of samples."""
+    padding_duration: float = 0
+    """SNZ padding [ns]."""
 
     @property
     def sorted_pairs(self) -> list:
@@ -127,11 +128,12 @@ def _aquisition(
         _sorted_pairs=[order_pair(pair, platform) for pair in targets],
         thetas=params.theta_range.tolist(),
         amplitudes=params.amplitude_range.tolist(),
-        t_idles=list(params.t_idle_range / platform.sampling_rate),
+        t_idles=params.t_idle_range.tolist(),
         tp=params.tp,
         b_amplitude=params.b_amplitude,
         padding_duration=params.padding_duration,
     )
+    padding = to_samples(params.padding_duration, platform.sampling_rate)
     for ordered_pair in data.sorted_pairs:
         target_vz = ordered_pair[0]
         other_qubit_vz = ordered_pair[1]
@@ -154,12 +156,11 @@ def _aquisition(
             for setup in ("I", "X"):
                 flux_pulse = Pulse(
                     amplitude=cz_flux_pulse.amplitude,
-                    duration=params.tp
-                    + (t_idle + 2 * params.padding_duration) / data.sampling_rate,
+                    duration=params.tp + t_idle + 2 * params.padding_duration,
                     envelope=Snz(
-                        t_idling=t_idle,
+                        t_idling=to_samples(t_idle, platform.sampling_rate),
                         b_amplitude=params.b_amplitude,
-                        padding_duration=params.padding_duration,
+                        padding_duration=padding,
                     ),
                 )
                 (
@@ -429,13 +430,13 @@ def _update(
     platform.update(
         {
             f"{path}.amplitude": results.best_amplitude[target],
-            f"{path}.duration": results.tp
-            + t_idle
-            + 2 * results.padding_duration / platform.sampling_rate,
+            f"{path}.duration": results.tp + t_idle + 2 * results.padding_duration,
             f"{path}.envelope": Snz(
-                t_idling=round(t_idle * platform.sampling_rate),
+                t_idling=to_samples(t_idle, platform.sampling_rate),
                 b_amplitude=results.b_amplitude,
-                padding_duration=results.padding_duration,
+                padding_duration=to_samples(
+                    results.padding_duration, platform.sampling_rate
+                ),
             ).model_dump(),
         }
     )

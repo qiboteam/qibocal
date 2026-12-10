@@ -11,6 +11,7 @@ from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitPairId, Results
 from qibocal.calibration import CalibrationPlatform
 
+from ..flux_dependence.cryoscope import to_samples
 from ..utils import table_dict, table_html
 from .utils import best_snz_point, fit_virtualz, order_pair
 from .virtual_z_phases import create_sequence
@@ -37,11 +38,11 @@ class SNZFinetuningParamteters(Parameters):
     theta_step: float
     """Virtual phase stop angle."""
     t_idling: float
-    """SNZ idling time, in number of steps."""
+    """SNZ idling time [ns]."""
     tp: float
-    """Gate time."""
-    padding_duration: int = 0
-    """Number of zero samples added before and after the SNZ pulse."""
+    """Gate time [ns]."""
+    padding_duration: float = 0
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
     flux_time_delay: float = 0
     """Wait time after flux pulse."""
 
@@ -91,9 +92,9 @@ class SNZFinetuningResults(Results):
     tp: float | None = None
     """Gate time used in the acquisition."""
     t_idling: float | None = None
-    """SNZ idling time used in the acquisition, in number of samples."""
-    padding_duration: int = 0
-    """SNZ padding used in the acquisition, in number of samples."""
+    """SNZ idling time used in the acquisition [ns]."""
+    padding_duration: float = 0
+    """SNZ padding used in the acquisition [ns]."""
 
     def __contains__(self, key: QubitPairId):
         """Check if key is in class.
@@ -115,9 +116,9 @@ class SNZFinetuningData(Data):
     tp: float | None = None
     """Gate time."""
     t_idling: float | None = None
-    """SNZ idling time, in number of samples."""
-    padding_duration: int = 0
-    """SNZ padding, in number of samples."""
+    """SNZ idling time [ns]."""
+    padding_duration: float = 0
+    """SNZ padding [ns]."""
 
     @property
     def sorted_pairs(self):
@@ -159,6 +160,8 @@ def _aquisition(
         t_idling=params.t_idling,
         padding_duration=params.padding_duration,
     )
+    t_idling = to_samples(params.t_idling, platform.sampling_rate)
+    padding = to_samples(params.padding_duration, platform.sampling_rate)
 
     for ordered_pair in data.sorted_pairs:
         target_vz = ordered_pair[0]
@@ -183,13 +186,11 @@ def _aquisition(
             for setup in ("I", "X"):
                 flux_pulse = Pulse(
                     amplitude=cz_flux_pulse.amplitude,
-                    duration=params.tp
-                    + (params.t_idling + 2 * params.padding_duration)
-                    / platform.sampling_rate,
+                    duration=params.tp + params.t_idling + 2 * params.padding_duration,
                     envelope=Snz(
-                        t_idling=params.t_idling,
+                        t_idling=t_idling,
                         b_amplitude=ratio,
-                        padding_duration=params.padding_duration,
+                        padding_duration=padding,
                     ),
                 )
                 (
@@ -465,12 +466,14 @@ def _update(
         {
             f"{path}.amplitude": results.best_amplitude[target],
             f"{path}.duration": results.tp
-            + (results.t_idling + 2 * results.padding_duration)
-            / platform.sampling_rate,
+            + results.t_idling
+            + 2 * results.padding_duration,
             f"{path}.envelope": Snz(
-                t_idling=results.t_idling,
+                t_idling=to_samples(results.t_idling, platform.sampling_rate),
                 b_amplitude=results.best_rel_amplitude[target],
-                padding_duration=results.padding_duration,
+                padding_duration=to_samples(
+                    results.padding_duration, platform.sampling_rate
+                ),
             ).model_dump(),
         }
     )

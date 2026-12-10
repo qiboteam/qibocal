@@ -77,6 +77,11 @@ measured chevron, with the extracted :math:`t_\text{lim}`, is shown below.
     Flux pulses on both qubits, split flux pulses or tunable-coupler pulses are not
     supported.
 
+All times in the protocol parameters (``tp``, ``t_idling``, ``t_idle_*``,
+``padding_duration``) are in ns. Idling and padding times must correspond to a whole
+number of samples at the platform sampling rate, since they are converted to samples
+for the SNZ envelope.
+
 
 SNZ amplitude optimization
 --------------------------
@@ -113,7 +118,7 @@ pulse to an SNZ envelope with the optimal ``amplitude`` and ``b_amplitude``.
 SNZ idling time optimization
 ----------------------------
 
-Sweeps :math:`A` and :math:`t_\text{idle}` (in samples) at fixed :math:`B/A` and
+Sweeps :math:`A` and :math:`t_\text{idle}` (in ns) at fixed :math:`B/A` and
 :math:`t_p`.
 
 .. autoclass::
