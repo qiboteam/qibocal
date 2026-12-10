@@ -7,6 +7,7 @@ from scipy.signal import find_peaks
 
 from qibocal.auto.operation import QubitPairId
 from qibocal.calibration import CalibrationPlatform
+from qibocal.natives import two_qubit_native
 from qibocal.protocols.utils import Range, minmax_scaling
 from qibocal.update import replace
 
@@ -33,7 +34,9 @@ def chevron_sequence(
     sequence += high_natives.RX()
 
     drive_duration = sequence.duration
-    raw_flux_sequence = getattr(platform.natives.two_qubit[ordered_pair], native)()
+    raw_flux_sequence = two_qubit_native(
+        platform, ordered_pair, native
+    ).create_sequence()
     flux_channel, flux_pulse = next(
         (ch, pulse)
         for ch, pulse in raw_flux_sequence

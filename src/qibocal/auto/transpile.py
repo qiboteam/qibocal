@@ -285,23 +285,28 @@ def execute_circuits(
     )
 
 
-def _natives(platform: Platform) -> dict[str, NativeContainer]:
+def _natives(platform: Platform) -> dict[str, NativeContainer | None]:
     """
     Return the dict of native gates name with the associated native container
     defined in the `platform`. This function assumes the native gates to be the same for each
     qubit and pair.
+
+    Two-qubit gates are mapped to ``None``, since they are played by the default compiler
+    rules, which need no container.
     """
     qubit = next(iter(platform.qubits))
     single_qubit_natives_container = platform.natives.single_qubit[qubit]
-    single_qubit_natives = list(single_qubit_natives_container.model_fields)
+    single_qubit_natives = list(type(single_qubit_natives_container).model_fields)
     if len(platform.pairs) > 0:
         # add two qubit natives only if there are pairs
         pair = next(iter(platform.pairs))
-        two_qubit_natives_container = platform.natives.two_qubit[pair]
+        # only labels with a default compiler rule can be played (e.g. "CZ"), other
+        # labels, including custom natives, are not compiled
+        default_rules = Compiler.default().rules
         two_qubit_natives = [
-            i
-            for i in list(two_qubit_natives_container.model_fields)
-            if getattr(two_qubit_natives_container, i) is not None
+            label
+            for label in platform.natives.two_qubit[pair]
+            if getattr(gates, label, None) in default_rules
         ]
     else:
         two_qubit_natives = []
@@ -313,7 +318,7 @@ def _natives(platform: Platform) -> dict[str, NativeContainer]:
     single_qubit_natives.remove("CP")
     single_qubit_natives = [REPLACEMENTS.get(x, x) for x in single_qubit_natives]
     return {i: platform.natives.single_qubit[qubit] for i in single_qubit_natives} | {
-        i: platform.natives.two_qubit[pair] for i in two_qubit_natives
+        i: None for i in two_qubit_natives
     }
 
 
@@ -345,6 +350,8 @@ def build_native_gate_compiler(platform: Platform) -> Compiler:
     for name, natives_container in native_gates.items():
         gate = getattr(gates, name)
         if gate not in compiler.rules:
+            # only single-qubit gates lack a default rule
+            assert natives_container is not None
             rules[gate] = _create_rule(name, natives_container)
         else:
             rules[gate] = compiler.rules[gate]

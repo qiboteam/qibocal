@@ -322,19 +322,15 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
 def _update(
     results: ChevronResults, platform: CalibrationPlatform, target: QubitPairId
 ):
-    # Fit results use the acquisition order, while native gates use the platform's pair
-    # order.
+    # Fit results use the acquisition order
     reversed_target = (target[1], target[0])
     result_target = target if target in results.amplitude else reversed_target
-    platform_target = (
-        target if target in platform.natives.two_qubit else reversed_target
-    )
 
     getattr(update, f"{results.native}_duration")(
-        results.duration[result_target], platform, platform_target
+        results.duration[result_target], platform, target
     )
     getattr(update, f"{results.native}_amplitude")(
-        results.amplitude[result_target], platform, platform_target
+        results.amplitude[result_target], platform, target
     )
 
 
