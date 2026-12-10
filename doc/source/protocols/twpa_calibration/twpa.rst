@@ -208,6 +208,22 @@ The report shows the selected map, the other one, and the SNR maps of each probe
 table includes the SNR improvement, i.e. the SNR with the pump on over the one of the
 pump-off reference, at the selected point.
 
+Since the pump may change the phase coherence of the readout rather than its power, the
+statistics of the single shots of each point are mapped as well, for the worst probe:
+
+- the **coherent fraction**, i.e. the magnitude of the averaged shots over their root
+  mean square;
+- the **phase spread**, i.e. the circular standard deviation
+  :math:`\sqrt{-2 \ln R}` of the phases of the shots, with :math:`R` the magnitude of
+  the average of :math:`IQ / |IQ|`, independent of the magnitudes;
+- the 10%, 50% and 90% **quantiles of the magnitude** of the shots, relative to the
+  pump-off transmitting level, i.e. the 90% quantile of the pump-off shots, which may be
+  partly blocked.
+
+A phase coherent point keeping the pump-off level has a coherent fraction close to 1, a
+small phase spread, and quantiles close to 0 dB. The table reports them at the selected
+point.
+
 The single shots require the memory of ``nshots`` values for each point and probe: the
 pump offsets are acquired in batches of at most ``max_values`` shots per target, and
 reduced as soon as they are acquired. The averaged scan of ``twpa_frequency_offset``

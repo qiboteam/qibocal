@@ -336,7 +336,7 @@ def _acquisition(
 
     Cf. :func:`_acquire`.
     """
-    data, _ = _acquire(params, platform, targets, _averaged_sweep(params))
+    data, _, _ = _acquire(params, platform, targets, _averaged_sweep(params))
     return data
 
 
@@ -345,11 +345,17 @@ def _acquire(
     platform: CalibrationPlatform,
     targets: list[QubitId],
     sweep: Sweep,
-) -> tuple[TwpaFrequencyOffsetData, dict[QubitId, npt.NDArray]]:
+) -> tuple[
+    TwpaFrequencyOffsetData, dict[QubitId, npt.NDArray], dict[QubitId, npt.NDArray]
+]:
     """Acquire reference scan and 2D gain landscape, for each probe.
 
     First perform a scan over the readout probe with the TWPA off, then sweep the
     TWPA amplitude (offset) and frequency concurrently using a 2D sweeper.
+
+    Besides the data, it returns for each target the components of the sweep past the
+    averaged I/Q, of shape ``(noffsets, nfrequencies, nprobes, ncomponents - 2)``, and
+    the single shots of the reference, of shape ``(nprobes, nshots, 2)``.
 
     Note on the probe frequencies handling:
     The TWPA gain oscillates quite fast in the probe frequency. Instead of obtaining
@@ -460,6 +466,7 @@ def _acquire(
     reference_data: dict[QubitId, list[list[float]]] = {q: [] for q in targets}
     reference_power: dict[QubitId, list[float]] = {q: [] for q in targets}
     raw_data: dict[QubitId, list[npt.NDArray]] = {q: [] for q in targets}
+    reference_shots: dict[QubitId, list[npt.NDArray]] = {q: [] for q in targets}
 
     # 1. Reference measurements with TWPA off
     # The pump is turned off by lowering its power, which also suppresses the LO
@@ -482,6 +489,7 @@ def _acquire(
             shots = np.asarray(ref_results[acquisition_handles[qubit]]).reshape(-1, 2)
             reference_data[qubit].append(shots.mean(axis=0).tolist())
             reference_power[qubit].append(float(np.mean(np.sum(shots**2, axis=1))))
+            reference_shots[qubit].append(shots)
 
     # 2. 2D TWPA sweeps (amplitude and frequency)
     for probe_updates in probe_updates_list:
@@ -504,7 +512,7 @@ def _acquire(
         data.data[qubit] = stacked[..., :2]
         extra[qubit] = stacked[..., 2:]
 
-    return data, extra
+    return data, extra, {q: np.stack(reference_shots[q]) for q in targets}
 
 
 def _power_config(platform: CalibrationPlatform, pump: ChannelId) -> str:

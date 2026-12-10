@@ -5,6 +5,10 @@ and reduced to their average and power for each pump point. The SNR of the singl
 shots, i.e. the magnitude of their average over their spread, is what the readout
 depends on. Unlike the gain, it needs no pump-off reference, and it accounts for the
 noise added by the amplifier, and for any loss of phase coherence of the readout.
+
+Since the readout may lose its phase coherence, rather than its power, the coherent
+fraction, the phase spread and the magnitude quantiles of the shots are mapped as
+well, the latter relative to the level of the transmitting pump-off shots.
 """
 
 from dataclasses import dataclass, field
@@ -55,6 +59,22 @@ OBJECTIVE_LABELS = {
 }
 """Labels of the maps aggregated across the probes."""
 
+QUANTILES = (0.1, 0.5, 0.9)
+"""Quantiles of the magnitude of the single shots, stored for each pump point."""
+
+STATISTICS_LABELS = {
+    "coherence": "Minimum coherent fraction across probes",
+    "phase_spread": "Maximum phase spread across probes [deg]",
+    **{
+        f"level_{round(100 * q)}": (
+            f"Minimum {round(100 * q)}% magnitude across probes,"
+            " vs pump-off transmitting level [dB]"
+        )
+        for q in QUANTILES
+    },
+}
+"""Labels of the single shots statistics maps, aggregated across the probes."""
+
 
 @dataclass
 class TwpaSnrFitParameters:
@@ -97,6 +117,27 @@ class TwpaSnrData(TwpaFrequencyOffsetData):
     I/Q components.
     """
 
+    phase_coherence: dict[QubitId, list] = field(default_factory=dict)
+    """Mean resultant length of the phases of the single shots, of each pump point.
+
+    It is :math:`|\\langle IQ / |IQ| \\rangle|`, ``1`` for a common phase, ``0`` for a
+    random one, irrespective of the magnitudes. The shape is the one of
+    :attr:`signal_power`. Missing in data of previous versions.
+    """
+    magnitude_quantiles: dict[QubitId, list] = field(default_factory=dict)
+    """Quantiles :data:`QUANTILES` of the magnitude of the single shots.
+
+    The shape is ``(noffsets, nfrequencies, nprobes, nquantiles)``. Missing in data of
+    previous versions.
+    """
+    reference_phase_coherence: dict[QubitId, list[float]] = field(default_factory=dict)
+    """As :attr:`phase_coherence`, for the pump-off reference of each probe."""
+    reference_quantiles: dict[QubitId, list[list[float]]] = field(default_factory=dict)
+    """As :attr:`magnitude_quantiles`, for the pump-off reference of each probe.
+
+    The shape is ``(nprobes, nquantiles)``.
+    """
+
     def _group_power(self, qubit: QubitId) -> tuple[npt.NDArray, npt.NDArray]:
         """Single shots power, with pump on and off, of the probes on the pump."""
         group = self.group(qubit)
@@ -132,6 +173,74 @@ class TwpaSnrData(TwpaFrequencyOffsetData):
         on, off = self._group_power(qubit)
         return 10 * np.log10(on / off)
 
+    def has_statistics(self, qubit: QubitId) -> bool:
+        """Whether the single shots statistics are available for `qubit`."""
+        return all(q in self.magnitude_quantiles for q in self.group(qubit))
+
+    def probe_coherence(self, qubit: QubitId) -> npt.NDArray:
+        """Coherent fraction of each probe, with the pump on.
+
+        The magnitude of the averaged shots over their root mean square, as in
+        :mod:`.noise`: it drops for a random phase, as well as for a spread magnitude.
+        """
+        signal = np.concatenate([magnitude(self[q]) for q in self.group(qubit)], axis=2)
+        power, _ = self._group_power(qubit)
+        return signal / np.sqrt(power)
+
+    def probe_phase_spread(self, qubit: QubitId) -> npt.NDArray:
+        """Circular standard deviation [deg] of the phases of each probe, pump on.
+
+        It is :math:`\\sqrt{-2 \\ln R}`, with :math:`R` the :attr:`phase_coherence`,
+        which tends to the standard deviation for a narrow spread, and diverges for a
+        random phase.
+        """
+        coherence = np.concatenate(
+            [np.array(self.phase_coherence[q]) for q in self.group(qubit)], axis=2
+        )
+        return _phase_spread(coherence)
+
+    def reference_phase_spread(self, qubit: QubitId) -> npt.NDArray:
+        """As :meth:`probe_phase_spread`, for the pump-off reference of each probe."""
+        coherence = np.concatenate(
+            [np.array(self.reference_phase_coherence[q]) for q in self.group(qubit)]
+        )
+        return _phase_spread(coherence)
+
+    def transmitting_level(self, qubit: QubitId) -> npt.NDArray:
+        """Pump-off transmitting level of each probe, the highest magnitude quantile.
+
+        The pump-off shots may be partly blocked, thus their power underestimates the
+        level of the transmitting ones.
+        """
+        return np.concatenate(
+            [np.array(self.reference_quantiles[q])[:, -1] for q in self.group(qubit)]
+        )
+
+    def magnitude_level(self, qubit: QubitId) -> npt.NDArray:
+        """Magnitude quantiles [dB] of each probe, relative to its transmitting level.
+
+        The shape is ``(noffsets, nfrequencies, nprobes, nquantiles)``.
+        """
+        quantiles = np.concatenate(
+            [np.array(self.magnitude_quantiles[q]) for q in self.group(qubit)], axis=2
+        )
+        return 20 * np.log10(quantiles / self.transmitting_level(qubit)[:, None])
+
+    def statistics(self, qubit: QubitId) -> dict[str, npt.NDArray]:
+        """Single shots statistics maps, aggregated across the probes by the worst one.
+
+        The keys are the ones of :data:`STATISTICS_LABELS`.
+        """
+        levels = np.min(self.magnitude_level(qubit), axis=2)
+        return {
+            "coherence": np.min(self.probe_coherence(qubit), axis=2),
+            "phase_spread": np.max(self.probe_phase_spread(qubit), axis=2),
+            **{
+                f"level_{round(100 * q)}": levels[..., k]
+                for k, q in enumerate(QUANTILES)
+            },
+        }
+
     def objective(self, qubit: QubitId, objective: SnrObjective) -> npt.NDArray:
         """Map optimized by the fit, the minimum across the probes."""
         maps = self.probe_snr(qubit) if objective == "snr" else self.power_gain(qubit)
@@ -147,8 +256,34 @@ def _snr(signal: npt.NDArray, power: npt.NDArray) -> npt.NDArray:
     return 20 * np.log10(signal / spread)
 
 
+def _phase_spread(coherence: npt.NDArray) -> npt.NDArray:
+    """Circular standard deviation [deg] from the mean resultant length."""
+    coherence = np.clip(coherence, np.finfo(float).tiny, 1.0)
+    return np.degrees(np.sqrt(-2 * np.log(coherence)))
+
+
+def _shot_statistics(shots: npt.NDArray) -> npt.NDArray:
+    """Reduce the single shots, along the first axis, to their statistics.
+
+    The last axis of `shots` holds the I/Q components. The components of the result
+    are the averaged I/Q, the power, the phase coherence and the magnitude
+    :data:`QUANTILES`.
+    """
+    magnitudes = np.linalg.norm(shots, axis=-1)
+    phases = shots / np.where(magnitudes > 0, magnitudes, 1.0)[..., None]
+    return np.concatenate(
+        [
+            shots.mean(axis=0),
+            np.mean(magnitudes**2, axis=0)[..., None],
+            np.linalg.norm(phases.mean(axis=0), axis=-1)[..., None],
+            np.moveaxis(np.quantile(magnitudes, QUANTILES, axis=0), 0, -1),
+        ],
+        axis=-1,
+    )
+
+
 def _singleshot_sweep(params: TwpaSnrParameters, nshots: int) -> Sweep:
-    """Pump sweep in single shots, reduced to their average and power.
+    """Pump sweep in single shots, reduced to their statistics, cf. :func:`_shot_statistics`.
 
     The offsets are split in batches of at least two values, since some controllers
     reject sweeps of a single value.
@@ -182,14 +317,7 @@ def _singleshot_sweep(params: TwpaSnrParameters, nshots: int) -> Sweep:
             )
             for key, shots in results.items():
                 shots = np.asarray(shots)[:, start - first :]
-                reduced = np.concatenate(
-                    [
-                        shots.mean(axis=0),
-                        np.sum(shots**2, axis=-1).mean(axis=0)[..., None],
-                    ],
-                    axis=-1,
-                )
-                stats.setdefault(key, []).append(reduced)
+                stats.setdefault(key, []).append(_shot_statistics(shots))
         return {key: np.concatenate(value, axis=0) for key, value in stats.items()}
 
     return sweep
@@ -201,13 +329,21 @@ def _acquisition(
     """Acquire the pump-off reference and the pump scan, in single shots.
 
     The acquisition is the one of :func:`.frequency_offset._acquisition`, but for the
-    single shots of the scan, which are reduced to their average and power.
+    single shots of the scan, which are reduced to their statistics. The pump-off
+    shots are reduced to the same statistics.
     """
     nshots = params.nshots if params.nshots is not None else platform.settings.nshots
-    data, extra = _acquire(params, platform, targets, _singleshot_sweep(params, nshots))
+    data, extra, reference = _acquire(
+        params, platform, targets, _singleshot_sweep(params, nshots)
+    )
+    reference = {q: _shot_statistics(np.moveaxis(reference[q], 1, 0)) for q in targets}
     return TwpaSnrData(
         **{f: getattr(data, f) for f in data.__dataclass_fields__},
         signal_power={q: extra[q][..., 0].tolist() for q in targets},
+        phase_coherence={q: extra[q][..., 1].tolist() for q in targets},
+        magnitude_quantiles={q: extra[q][..., 2:].tolist() for q in targets},
+        reference_phase_coherence={q: reference[q][:, 3].tolist() for q in targets},
+        reference_quantiles={q: reference[q][:, 4:].tolist() for q in targets},
     )
 
 
@@ -255,6 +391,11 @@ def _plot(data: TwpaSnrData, fit: TwpaSnrResults | None, target: QubitId):
         figures.append(
             _probes_figure(data, fit, target, data.probe_snr(target), "SNR [dB]")
         )
+    statistics = data.statistics(target) if data.has_statistics(target) else {}
+    figures.extend(
+        _gain_figure(data, fit, target, value, STATISTICS_LABELS[key])
+        for key, value in statistics.items()
+    )
     if fit is None or target not in fit:
         return figures, ""
     if fit.is_candidate(target):
@@ -273,6 +414,12 @@ def _plot(data: TwpaSnrData, fit: TwpaSnrResults | None, target: QubitId):
         np.round(fit.gain[target], 4),
         np.round(fit.improvement[target], 4),
     ]
+    if statistics:
+        i = data.offset[target].index(fit.offset[target])
+        j = data.frequency[target].index(fit.frequency[target])
+        for key in ("coherence", "phase_spread", "level_50"):
+            labels.append(STATISTICS_LABELS[key].replace(" across probes", ""))
+            values.append(np.round(statistics[key][i, j], 4))
     qubits = ", ".join(str(q) for q in group)
     return figures, table_html(table_dict(qubits, labels, values))
 
