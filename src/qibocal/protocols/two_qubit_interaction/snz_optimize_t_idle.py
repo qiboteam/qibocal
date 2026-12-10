@@ -35,7 +35,7 @@ class SNZIdlingParameters(Parameters):
     t_idle_step: float
     """Idling time step [ns]."""
     tp: float
-    """Gate time [ns]."""
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     theta_start: float
     """Virtual phase start angle."""
     theta_end: float
@@ -86,7 +86,7 @@ class SNZIdlingData(Data):
     """Idling times swept [ns]."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
     tp: float | None = None
-    """Gate time."""
+    """Pulse time [ns]."""
     b_amplitude: float | None = None
     """SNZ B amplitude."""
     padding_duration: float = 0

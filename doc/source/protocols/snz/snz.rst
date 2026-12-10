@@ -10,8 +10,8 @@ each half and an idling time :math:`t_\text{idle}` between them.
 
 The pulse shape is shown below for :math:`t_\text{idle} = 4` samples and
 :math:`B/A = 0.36`. Each square half-pulse lasts :math:`\tau` samples, so that the
-gate time is :math:`t_p = 2\tau + 2` samples and the total duration is
-:math:`t_p + t_\text{idle}`.
+pulse time is :math:`t_p = 2\tau + 2` samples and the gate duration is
+:math:`t_p + t_\text{idle}`, plus padding.
 
 .. image:: snz_pulse.png
 
@@ -50,7 +50,7 @@ A typical workflow is :doc:`../chevron` to locate the
 :math:`\ket{11} \leftrightarrow \ket{02}` interaction, then ``snz_optimize``, then
 :doc:`../virtual_z` to calibrate the single-qubit phase corrections.
 
-The gate time :math:`t_p` should not be shorter than the speed limit
+The pulse time :math:`t_p` should not be shorter than the speed limit
 :math:`t_\text{lim}`, the period of the on-resonance :doc:`../chevron` oscillation.
 Below it, the minimum leakage at :math:`\phi_{CZ} = \pi` increases. An example of a
 measured chevron, with the extracted :math:`t_\text{lim}`, is shown below.

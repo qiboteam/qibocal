@@ -40,7 +40,7 @@ class SNZFinetuningParamteters(Parameters):
     t_idling: float
     """SNZ idling time [ns]."""
     tp: float
-    """Gate time [ns]."""
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     padding_duration: float = 0
     """Duration of the zero padding added before and after the SNZ pulse [ns]."""
     flux_time_delay: float = 0
@@ -90,7 +90,7 @@ class SNZFinetuningResults(Results):
     best_rel_amplitude: dict = field(default_factory=dict)
 
     tp: float | None = None
-    """Gate time used in the acquisition."""
+    """Pulse time used in the acquisition [ns]."""
     t_idling: float | None = None
     """SNZ idling time used in the acquisition [ns]."""
     padding_duration: float = 0
@@ -114,7 +114,7 @@ class SNZFinetuningData(Data):
     """"Amplitudes swept."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
     tp: float | None = None
-    """Gate time."""
+    """Pulse time [ns]."""
     t_idling: float | None = None
     """SNZ idling time [ns]."""
     padding_duration: float = 0
