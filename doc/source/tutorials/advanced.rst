@@ -15,7 +15,7 @@ the result to an :class:`~qibocal.Executor`:
 
     protocol = Protocol(
         acquisition=lambda samples: samples,
-        fit=lambda data, fitpars: sum(data) / len(data),
+        fit=lambda data: sum(data) / len(data),
     )
     bound = protocol(pars=[1.0, 2.0, 3.0])
     executor = Executor(create_calibration_platform("mock"))
@@ -37,6 +37,12 @@ The execution follows a few rules:
   step_amp=0.02)``. Unspecified ``nshots`` and ``relaxation_time`` default to
   the platform settings, and can be overridden per call, e.g.
   ``executor(bound, nshots=1024)``.
+- ``fit=...`` and ``report=...`` accept either a dict or an instance of the
+  exact class annotating the ``fitpars`` and ``reportpars`` argument of the fit
+  and report functions (see :ref:`fit_report_parameters`). Omitted, their
+  defaults are used, as for the missing keys of a dict; any other value raises an
+  error, as does passing them to a protocol not declaring them. An empty dict is
+  accepted by any protocol.
 - Targets come from ``Executor(platform, targets=...)`` or from ``targets=...``
   in the call; downstream phases reuse those recorded at acquisition. An empty
   list is valid for protocols not using targets.
@@ -456,6 +462,54 @@ Create ``Protocol`` object
 
     rotation = Protocol(acquisition, fit, plot)
     """Rotation Protocol  object."""
+
+.. _fit_report_parameters:
+
+Fit and report parameters
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Options only affecting the post-processing, e.g. a fitting strategy, belong to
+the fit, not to the acquisition: refitting the data from disk (``qq fit``) can
+then change them without acquiring again. Likewise, report options belong to
+the report.
+
+.. important::
+
+    To declare them, the fit and report functions must:
+
+    - name the argument exactly ``fitpars`` (fit) or ``reportpars`` (report):
+      other names are not recognized;
+    - annotate it with a dataclass, possibly optional, which is how
+      ``Qibocal`` loads and validates them.
+
+.. code-block:: python
+
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class RotationFitParameters:
+        fast: bool = False
+        """Skip the curve fit, only returning the initial estimates."""
+
+
+    def fit(
+        data: RotationData, fitpars: RotationFitParameters | None = None
+    ) -> RotationResults:
+        fitpars = RotationFitParameters() if fitpars is None else fitpars
+        ...
+
+They are then given either as a dict or as an instance of that exact class:
+
+.. code-block:: python
+
+    rotation(theta_start=0, theta_end=7, theta_step=20, fit={"fast": True})
+    rotation(theta_start=0, theta_end=7, theta_step=20, fit=RotationFitParameters(True))
+
+In a runcard, fit parameters go in the ``fit_parameters`` entry of the action
+(see :ref:`runcard`), and are stored with the execution, so that refitting uses
+them as well. Report parameters can currently only be bound in Python, with
+``report=...``.
 
 
 Export the protocol for runcards

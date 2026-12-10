@@ -88,6 +88,13 @@ Parameters
 .. autoclass:: qibocal.protocols.couplers.jazz.CouplerJAZZParameters
     :noindex:
 
+``fast_evaluation`` and ``loss_weight`` only affect the fit, so they are given as
+``fit_parameters`` of the action: refitting the data from disk (e.g. with
+``qq fit``) can then change them, without acquiring again.
+
+.. autoclass:: qibocal.protocols.couplers.jazz.CouplerJAZZFitParameters
+    :noindex:
+
 Example
 -------
 
@@ -100,10 +107,11 @@ Example
       parameters:
         delay: [16, 20000, 400]
         coupler_offset: [-0.05, 0.15, 0.005]
-        fast_evaluation: true
-        loss_weight: 0.5
         nshots: 1024
         relaxation_time: 50000
+      fit_parameters:
+        fast_evaluation: true
+        loss_weight: 0.5
 
 .. image:: coupler_JAZZ.png
 
