@@ -327,7 +327,7 @@ def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
                     probs=offset_data["prob"],
                     delays=offset_data["delay"],
                     err=offset_data["error"],
-                    fast_evaluation=data.fast_evaluation,
+                    fast_fit=data.fast_evaluation,
                 )
             except (RuntimeError, ValueError) as e:
                 log.warning(f"JAZZ fit for pair {pair} at offset {off}: {e}.")
