@@ -25,11 +25,6 @@ class ZZInteractionParameters(Parameters):
     """Delay time range in the sequence, as a
     :data:`~qibocal.protocols.utils.Range`. Applied twice."""
 
-    @property
-    def delay_range(self) -> Range:
-        """Alias of :attr:`delay`, as ``(start, stop, step)``."""
-        return self.delay
-
 
 ZZIntType = np.dtype(
     [
@@ -101,23 +96,18 @@ def coupling_strength(
         The coupling strength and its error ``[g, g_error]`` [Hz], both finite.
 
     Raises:
-        ValueError: If the anharmonicities are not calibrated, an input is not
-            finite, the coupling is undefined (detuning at a resonance, where
-            the formula diverges or vanishes), or the coupling or its error is
-            not finite (e.g. for a vanishing ZZ, where the error cannot be
-            propagated).
+        ValueError: If the anharmonicities are not calibrated, the detuning is at a
+            resonance with them, or the coupling or its error is not finite.
     """
+    # 0 means not calibrated: with only one of them, g would be finite but wrong
     if anharmonicity1 == 0 or anharmonicity2 == 0:
         raise ValueError(
             "Anharmonicities are not estimated: cannot compute coupling strength."
         )
 
-    values = np.array(
+    omega1, omega2, anharmonicity1, anharmonicity2, zz_value, zz_error = np.array(
         [omega1, omega2, anharmonicity1, anharmonicity2, *zz[:2]], dtype=float
     )
-    if not np.all(np.isfinite(values)):
-        raise ValueError("Non-finite input.")
-    omega1, omega2, anharmonicity1, anharmonicity2, zz_value, zz_error = values
 
     # numpy floats: divisions by zero give inf/nan, checked below, instead of raising
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -125,7 +115,8 @@ def coupling_strength(
         term1 = 1 / (detuning - anharmonicity2)
         term2 = 1 / (detuning + anharmonicity1)
         denominator = term1 - term2
-        if not np.isfinite(denominator) or np.isclose(term1, term2, atol=0.0):
+        # an infinite term gives g = 0, which the final finiteness check would accept
+        if np.isinf(denominator):
             raise ValueError("Detuning at a resonance with the anharmonicities")
 
         # here we compute coupling as a frequency and do error propagation

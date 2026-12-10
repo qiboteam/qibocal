@@ -25,11 +25,11 @@ approximated in the **dispersive regime** as
 
 .. math::
 
-   \zeta_{ZZ} \approx \frac{2 g^2 \alpha_1 \alpha_2}
-   {(\Delta_{12} - \alpha_1)(\Delta_{12} + \alpha_2)}
+   \zeta_{ZZ} \approx \frac{2 g^2 (\alpha_1 + \alpha_2)}
+   {(\Delta_{12} - \alpha_2)(\Delta_{12} + \alpha_1)}
 
 where :math:`\Delta_{12} = \omega_1 - \omega_2` is the qubit-qubit
-detuning, :math:`\alpha_{1,2}` are the qubit anharmonicities and :math:`g` is the
+detuning, :math:`\alpha_{i} = \omega^{(12)}_{i} - \omega^{(01)}_{i}` are the qubit anharmonicities and :math:`g` is the
 **coupling strength**. The latter is determined by the physical capacitance of the circuits.
 
 The ZZ term shifts the transition frequency of one qubit depending on the state of
@@ -76,7 +76,7 @@ Example
       parameters:
         delay: [10, 2000, 50]
         detuning: 0.0
-        targets: [0, 1]
+      targets: [0, 1]
 
 .. image:: ramsey_zz.png
 
@@ -105,7 +105,7 @@ JAZZ is an echo-based variant which combines a Ramsey-with-echo sequence on
 **both** qubits simultaneously, hence mapping the ZZ-induced phase directly onto a single measured population,
 rather than into two separately-fitted frequencies as in the experiment before.
 
-Since the echo the :math:`\pi` pulse acts on both qubits together, ordinary single-qubit dephasing
+Since the echo :math:`\pi` pulse acts on both qubits together, ordinary single-qubit dephasing
 and any **unconditional** frequency offset of the target refocus exactly as they would in a standard echo experiment (see :ref:`t2_echo`),
 but the **conditional** ZZ-induced phase keeps accumulating over the entire duration :math:`2\tau` of the echo.
 Finally a :math:`RY(\pi/2)` is applied to the target qubit and the signal is measured.
@@ -127,19 +127,10 @@ Example
       operation: jazz
       parameters:
         delay: [0, 800, 80]
-        targets: [0, 1]
+      targets: [0, 1]
 
 .. image:: jazz.png
 
-
-by sweeping the total free-evolution time it is possible to measure clean oscillations along the measurement axis according to:
-
-.. math::
-
-       P_{|1\rangle}(t) = \frac{1}{2}\Big[1 + e^{-t/T_{2echo}}
-   \cos\big(\zeta \, t + \phi_0\big)\Big]
-
-so :math:`\zeta` is equal to the frequency of the measured signal.
 
 
 Requirements
