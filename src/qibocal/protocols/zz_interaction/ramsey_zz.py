@@ -153,7 +153,7 @@ def _acquisition(
         sequences[setup] = setup_sequence
         parsweepers[setup] = Sweeper(
             parameter=Parameter.duration,
-            range=params.delay_range,
+            range=params.delay,
             pulses=setup_delays,
         )
 

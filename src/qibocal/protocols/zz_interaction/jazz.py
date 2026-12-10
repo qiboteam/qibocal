@@ -203,7 +203,7 @@ def _acquisition(
 
     sweeper = Sweeper(
         parameter=Parameter.duration,
-        range=params.delay_range,
+        range=params.delay,
         pulses=[delay_pulse],
     )
 
@@ -255,7 +255,7 @@ def jazz_fitting_process(probs, delays, err):
     4. fits the data using ``curve_fit``; the assumed fitting model is
     a damped sinusoid of the form:
 
-        f(t) = offset + A * exp(-t / tau) * sin(omega * t + phi)
+        f(t) = offset + A * exp(-decay * t) * sin(omega * t)
     """
 
     # performing a min-max scaling on x and y arrays
@@ -309,7 +309,6 @@ def jazz_fitting_process(probs, delays, err):
 
     zz_zeta = [
         popt[2] * constants.giga / (2 * np.pi),
-        # error propagating the error for delta and then converyting into frequency
         perr[2] / delta_delay * constants.giga / (2 * np.pi),
     ]
 

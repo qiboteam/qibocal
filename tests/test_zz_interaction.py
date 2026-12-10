@@ -120,8 +120,6 @@ def test_coupling_strength_vanishing_zz(zz):
         (OMEGA2 + ALPHA, OMEGA2, ALPHA, ALPHA),
         # detuning opposite to the first anharmonicity
         (OMEGA2 - ALPHA, OMEGA2, ALPHA, ALPHA),
-        # the two terms cancel: vanishing denominator
-        (OMEGA2, OMEGA2, ALPHA, -ALPHA),
     ],
 )
 def test_coupling_strength_resonances(omega1, omega2, alpha1, alpha2):
@@ -130,10 +128,21 @@ def test_coupling_strength_resonances(omega1, omega2, alpha1, alpha2):
         coupling_strength(omega1, omega2, alpha1, alpha2, [50e3, 1e3])
 
 
-@pytest.mark.parametrize("zz", [[np.nan, 1e3], [50e3, np.inf], [np.inf, 0.0]])
-def test_coupling_strength_non_finite_inputs(zz):
-    with pytest.raises(ValueError, match="Non-finite"):
-        coupling_strength(OMEGA1, OMEGA2, ALPHA, ALPHA, zz)
+@pytest.mark.parametrize(
+    ("omega1", "alpha1", "zz"),
+    [
+        (OMEGA1, ALPHA, [np.nan, 1e3]),
+        (OMEGA1, ALPHA, [50e3, np.inf]),
+        (OMEGA1, ALPHA, [np.inf, 0.0]),
+        (np.nan, ALPHA, [50e3, 1e3]),
+        # the two terms cancel: vanishing denominator, diverging coupling
+        (OMEGA2, -ALPHA, [50e3, 1e3]),
+    ],
+)
+def test_coupling_strength_not_finite(omega1, alpha1, zz):
+    """Non-finite inputs or couplings are caught by the final finiteness check."""
+    with pytest.raises(ValueError, match="not finite"):
+        coupling_strength(omega1, OMEGA2, alpha1, ALPHA, zz)
 
 
 def test_coupling_strength_uncalibrated_anharmonicity():
