@@ -14,18 +14,21 @@ from qibocal.auto.operation import (
     QubitPairId,
     Results,
 )
-from qibocal.protocols.utils import table_dict, table_html
-
-EPS = 1  # Hz
-"""we add 1Hz when computing Delta frequency between the two qubit frequencies in order to avoid numerical error."""
+from qibocal.protocols.utils import Range, table_dict, table_html
 
 
 @dataclass
 class ZZInteractionParameters(Parameters):
     """Parameters for ZZ-interaction experiments."""
 
-    delay_range: tuple[float, float, float]
-    """delay time range (start, stop, step) in the sequence. Applied twice."""
+    delay: Range
+    """Delay time range in the sequence, as a
+    :data:`~qibocal.protocols.utils.Range`. Applied twice."""
+
+    @property
+    def delay_range(self) -> Range:
+        """Alias of :attr:`delay`, as ``(start, stop, step)``."""
+        return self.delay
 
 
 ZZIntType = np.dtype(
@@ -75,28 +78,65 @@ def coupling_strength(
     anharmonicity2: float,
     zz: list[float],
 ) -> list[float]:
-    """Compute the ZZ coupling from the difference in frequency and anharmonicity.
+    """Compute the coupling strength from the ZZ, the detuning and the anharmonicities.
 
-    coupling computing by inverting the following formula
-    delta_q = omega1 - omega2
-    xi = 2 g**2 (1 / (delta_q - alpha_2) - 1 / (delta_q + alpha_1))
-    where delta_q is the difference in frequency and alpha_i is the anharmonicity
+    The coupling ``g`` is computed by inverting
+
+    .. math::
+
+        \\zeta = 2 g^2 \\left(\\frac{1}{\\Delta - \\alpha_2}
+        - \\frac{1}{\\Delta + \\alpha_1}\\right), \\qquad \\Delta = \\omega_1 - \\omega_2,
+
+    where :math:`\\alpha_i` are the anharmonicities, and its error is propagated
+    from the ZZ error.
+
+    Args:
+        omega1: Frequency of the first qubit [Hz].
+        omega2: Frequency of the second qubit [Hz].
+        anharmonicity1: Anharmonicity of the first qubit [Hz].
+        anharmonicity2: Anharmonicity of the second qubit [Hz].
+        zz: ZZ coupling and its error ``[zz, zz_error]`` [Hz].
+
+    Returns:
+        The coupling strength and its error ``[g, g_error]`` [Hz], both finite.
+
+    Raises:
+        ValueError: If the anharmonicities are not calibrated, an input is not
+            finite, the coupling is undefined (detuning at a resonance, where
+            the formula diverges or vanishes), or the coupling or its error is
+            not finite (e.g. for a vanishing ZZ, where the error cannot be
+            propagated).
     """
-
     if anharmonicity1 == 0 or anharmonicity2 == 0:
         raise ValueError(
-            "Anhamronicities are not estimated: cannot compute coupling strength."
+            "Anharmonicities are not estimated: cannot compute coupling strength."
         )
 
-    # adding an eps to avoid numerical issues
-    detuning = omega1 - omega2 + EPS
-    denominator = 1 / (detuning - anharmonicity2) - 1 / (detuning + anharmonicity1)
+    values = np.array(
+        [omega1, omega2, anharmonicity1, anharmonicity2, *zz[:2]], dtype=float
+    )
+    if not np.all(np.isfinite(values)):
+        raise ValueError("Non-finite input.")
+    omega1, omega2, anharmonicity1, anharmonicity2, zz_value, zz_error = values
 
-    # here we compute coupling as a frequency and do error propagation
-    return [
-        float(np.sqrt(np.abs(zz[0] / 2 / denominator))),
-        float(zz[1] / 2 / np.sqrt(2 * abs(denominator * zz[0]))),
-    ]
+    # numpy floats: divisions by zero give inf/nan, checked below, instead of raising
+    with np.errstate(divide="ignore", invalid="ignore"):
+        detuning = omega1 - omega2
+        term1 = 1 / (detuning - anharmonicity2)
+        term2 = 1 / (detuning + anharmonicity1)
+        denominator = term1 - term2
+        if not np.isfinite(denominator) or np.isclose(term1, term2, atol=0.0):
+            raise ValueError("Detuning at a resonance with the anharmonicities")
+
+        # here we compute coupling as a frequency and do error propagation
+        coupling = np.sqrt(np.abs(zz_value / (2 * denominator)))
+        error = np.abs(zz_error) / (2 * np.sqrt(2 * np.abs(denominator * zz_value)))
+
+    # the error of sqrt(|zz|) diverges at zz = 0, where it cannot be propagated
+    if not np.isfinite(coupling) or not np.isfinite(error):
+        raise ValueError("Coupling strength or its error is not finite.")
+
+    return [float(coupling), float(error)]
 
 
 def signal_plot(
@@ -166,23 +206,29 @@ def signal_plot(
 def create_report_table(target: QubitPairId, fit: ZZInteractionResults):
     """Create an HTML table summarizing ZZ-interaction fit results for a qubit pair."""
 
+    labels = []
+    values = []
     targ, spect = target
-    fitting_report = table_html(
-        table_dict(
-            [targ] * 2,
-            [
-                f"ZZ  with {targ} [Hz]",
-                f"Coupling with {spect} [Hz]",
-            ],
-            [
-                fit.zz.get(target, (0, 0)),
-                fit.coupling.get(target, (0, 0)),
-            ],
-            display_error=True,
-        ),
-    )
+    if target in fit.zz:
+        labels.append(f"ZZ with {spect} [Hz]")
+        values.append(fit.zz[target])
+    if target in fit.coupling:
+        labels.append(f"Coupling with {spect} [Hz]")
+        values.append(fit.coupling[target])
 
-    return fitting_report
+    # just fine to check labels because they are added only if the corresponding values exist
+    if labels:
+        fitting_report = table_html(
+            table_dict(
+                [targ] * len(labels),
+                labels,
+                values,
+                display_error=True,
+            ),
+        )
+        return fitting_report
+
+    return ""
 
 
 def zz_update(
