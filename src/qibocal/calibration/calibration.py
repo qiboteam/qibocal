@@ -42,6 +42,12 @@ class Resonator(Model):
     """Depletion time [ns]."""
     bare_frequency_amplitude: float | None = None
     """Readout amplitude at high frequency."""
+    punchout_amplitude: float | None = None
+    """Readout amplitude found by the resonator punchout.
+
+    It is a starting point for the measurement amplitude, which may be refined
+    later on, e.g. optimizing the readout fidelity.
+    """
 
     @property
     def dispersive_shift(self):
@@ -52,8 +58,8 @@ class Resonator(Model):
     # TODO: Add something related to resonator calibration
 
 
-class Qubit(Model):
-    """Representation of Qubit parameters"""
+class Transmon(Model):
+    """Representation of Transmon parameters"""
 
     frequency_01: float | None = None
     """"0->1 transition frequency [Hz]."""
@@ -64,7 +70,7 @@ class Qubit(Model):
     asymmetry: float | None = None
     """Junctions asymmetry."""
     sweetspot: float | None = None
-    """Qubit sweetspot [V]."""
+    """Transmon sweetspot [V]."""
     flux_coefficients: list[float] | None = None
     """Amplitude - frequency dispersion relation coefficients """
 
@@ -127,8 +133,8 @@ class QubitCalibration(Model):
 
     resonator: Resonator = Field(default_factory=Resonator)
     """Resonator calibration."""
-    qubit: Qubit = Field(default_factory=Qubit)
-    """Qubit calibration."""
+    qubit: Transmon = Field(default_factory=Transmon)
+    """Transmon calibration."""
     readout: Readout = Field(default_factory=Readout)
     """Readout information."""
     t1: Measure | None = None
@@ -139,6 +145,15 @@ class QubitCalibration(Model):
     """T2 hanh echo [ns]."""
     rb_fidelity: Measure | None = None
     """Standard rb pulse fidelity."""
+
+
+class CouplerCalibration(Model):
+    """Container for calibration of a coupler."""
+
+    coupler: Transmon = Field(default_factory=Transmon)
+    """Transmon calibration."""
+    idle_bias: float | None = None
+    """Idle bias [a.u.] for minimizing always-on ZZ-interaction between adjacent qubits."""
 
 
 class TwoQubitCalibration(Model):
@@ -152,6 +167,8 @@ class TwoQubitCalibration(Model):
     """Qubit-qubit coupling."""
     conditional_phase: list[float] | None = None
     """Accumulated conditional phase of the gate."""
+    coupler: QubitId | None = None
+    """Coupler mediating the interaction if available."""
 
 
 class Calibration(Model):
@@ -159,12 +176,51 @@ class Calibration(Model):
 
     single_qubits: dict[QubitId, QubitCalibration] = Field(default_factory=dict)
     """Dict with single qubit calibration."""
+    couplers: dict[QubitId, CouplerCalibration] = Field(default_factory=dict)
+    """Dict with couplers calibration."""
     two_qubits: dict[QubitPairId, TwoQubitCalibration] = Field(default_factory=dict)
     """Dict with qubit pairs calibration."""
     readout_mitigation_matrix: SparseArray | None = None
     """Readout mitigation matrix."""
     flux_crosstalk_matrix: NdArray | None = None
     """Crosstalk flux matrix."""
+
+    def __eq__(self, other):
+        if not isinstance(other, Calibration):
+            return NotImplemented
+
+        if (
+            self.readout_mitigation_matrix is None
+            and other.readout_mitigation_matrix is None
+        ):
+            rm_equal = True
+        elif (
+            self.readout_mitigation_matrix is None
+            or other.readout_mitigation_matrix is None
+        ):
+            rm_equal = False
+        else:
+            rm_equal = np.array_equal(
+                self.readout_mitigation_matrix.toarray(),
+                other.readout_mitigation_matrix.toarray(),
+            )
+
+        if self.flux_crosstalk_matrix is None and other.flux_crosstalk_matrix is None:
+            fc_equal = True
+        elif self.flux_crosstalk_matrix is None or other.flux_crosstalk_matrix is None:
+            fc_equal = False
+        else:
+            fc_equal = np.array_equal(
+                self.flux_crosstalk_matrix, other.flux_crosstalk_matrix
+            )
+
+        return (
+            self.single_qubits == other.single_qubits
+            and self.couplers == other.couplers
+            and self.two_qubits == other.two_qubits
+            and rm_equal
+            and fc_equal
+        )
 
     def dump(self, path: Path):
         """Dump calibration model."""

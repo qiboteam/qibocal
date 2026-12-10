@@ -1,7 +1,7 @@
 import getpass
 import json
 import shutil
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from ..config import log
 from ..version import __version__
 from .history import History
 from .mode import ExecutionMode
+from .notes import Note, dump_notes, load_notes
 from .task import Targets
 
 
@@ -154,6 +155,8 @@ class Output:
     history: History
     meta: Metadata
     platform: CalibrationPlatform | None = None
+    notes: list[Note] = field(default_factory=list)
+    """Session comment history, populated only by explicit user or agent input."""
 
     @classmethod
     def load(cls, path: Path):
@@ -161,6 +164,7 @@ class Output:
         return cls(
             history=History.load(path),
             meta=Metadata.load(path),
+            notes=load_notes(path),
         )
 
     @staticmethod
@@ -196,10 +200,17 @@ class Output:
 
         # dump protocols order
         self.history.dump(path)
+        self.dump_notes(path)
+        for task_id, completed in self.history.items():
+            dump_notes(completed.notes, self.history.task_path(task_id, path))
 
         # update platform
         if self.platform is not None:
             self.update_platform(self.platform, path)
+
+    def dump_notes(self, path: Path):
+        """Save only session comments, without rewriting calibration output."""
+        dump_notes(self.notes, path)
 
     @staticmethod
     def update_platform(platform: CalibrationPlatform, path: Path):
@@ -233,12 +244,36 @@ class Output:
         update: bool = True,
         force: bool = False,
     ):
-        """Process existing output."""
-        backend = construct_backend(
-            backend=self.meta.backend, platform=self.meta.platform
-        )
-        assert backend.platform is not None
-        self.platform = CalibrationPlatform.from_platform(backend.platform)
+        """Process an existing output directory.
+
+        Reconstruct the calibration platform from the live backend during
+        acquisition or from the saved datafolder during fitting, then rerun each
+        completed task using the requested execution mode and output folder.
+        If ``update`` is enabled and the task supports platform updates, the
+        platform is refreshed accordingly. When ``force`` is ``False``, tasks
+        that already contain fitting results raise an error to avoid
+        overwriting them.
+        """
+        # NOTE: this function in principle takes also ``ExecutionMode.ACQUIRE`` as ``mode``
+        # value, but if we want this function to be used only for offline post-processing
+        # this input is completely unnecessary (we cannot acquire offline), so we might
+        # think of removing it.
+
+        # during acquisition we need the information of the hardware
+        if ExecutionMode.ACQUIRE in mode:
+            backend = construct_backend(
+                backend=self.meta.backend, platform=self.meta.platform
+            )
+            assert backend.platform is not None
+            self.platform = CalibrationPlatform.from_platform(backend.platform)
+        else:
+            # while performing a fitting task we do not need hardware information
+            # Use parameters saved in the data folder because those in the live
+            # platform folder might have changed.
+            self.platform = CalibrationPlatform.from_datafolder(
+                folder_path=output / PLATFORM,
+                platform_name=self.meta.platform,
+            )
 
         for task_id, completed in self.history.items():
             # TODO: should we drop this check as well, and just allow overwriting?
@@ -249,12 +284,15 @@ class Output:
             ):
                 raise KeyError(f"{task_id} already contains fitting results.")
             # TODO: this is a plain hack, to be fixed together with the task lifecycle
-            self.history._tasks[task_id.id][task_id.iteration] = completed.task.run(
-                platform=self.platform,
-                mode=mode,
-                folder=self.history.task_path(task_id, output),
+            self.history._tasks[task_id.id][task_id.iteration] = replace(
+                completed.task.run(
+                    platform=self.platform,
+                    mode=mode,
+                    folder=self.history.task_path(task_id, output),
+                ),
+                notes=completed.notes,
             )
-            if update and completed.task.update:
+            if completed.should_update(mode, update):
                 completed.update_platform(platform=self.platform)
 
         # dump protocols order

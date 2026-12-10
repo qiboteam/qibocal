@@ -29,6 +29,13 @@ actions:
       step_amp: 0.005
       nshots: 10
 
+  - id: resonator punchout range
+    operation: resonator_punchout
+    parameters:
+      frequency: ['center', 10_000_000, 1_000_000]
+      amplitude: ['linspace', 0.005, 0.3, 60]
+      nshots: 10
+
   - id: readout 2D optimization
     operation: ro_amplitude_frequency
     parameters:
@@ -144,8 +151,8 @@ actions:
       min_amp: 0.0
       max_amp: 1.0
       step_amp: 0.1
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_length: 30
       nshots: 1024
@@ -156,8 +163,8 @@ actions:
       min_amp: 0.0
       max_amp: 1.0
       step_amp: 0.1
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_length: 30
       nshots: 1024
@@ -169,8 +176,8 @@ actions:
       min_amp: 0.0
       max_amp: 1.0
       step_amp: 0.1
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_length: 30
       nshots: 1024
@@ -181,8 +188,8 @@ actions:
       min_amp: 0.0
       max_amp: 1.0
       step_amp: 0.1
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_length: 30
       nshots: 1024
@@ -261,8 +268,8 @@ actions:
       pulse_duration_start: 4
       pulse_duration_end: 84
       pulse_duration_step: 8
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_amplitude: 0.5
       nshots: 1024
@@ -274,8 +281,8 @@ actions:
       pulse_duration_start: 4
       pulse_duration_end: 84
       pulse_duration_step: 8
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_amplitude: 0.5
       nshots: 1024
@@ -286,8 +293,8 @@ actions:
       pulse_duration_start: 4
       pulse_duration_end: 84
       pulse_duration_step: 8
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_amplitude: 0.5
       nshots: 1024
@@ -299,8 +306,8 @@ actions:
       pulse_duration_start: 4
       pulse_duration_end: 84
       pulse_duration_step: 8
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_amplitude: 0.5
       nshots: 1024
@@ -311,8 +318,8 @@ actions:
       pulse_duration_start: 4
       pulse_duration_end: 84
       pulse_duration_step: 8
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_amplitude: 0.5
       nshots: 1024
@@ -324,8 +331,8 @@ actions:
       pulse_duration_start: 4
       pulse_duration_end: 84
       pulse_duration_step: 8
-      min_freq: -100_000
-      max_freq: 100_000
+      left_freq_offset: -100_000
+      right_freq_offset: 100_000
       step_freq: 10_000
       pulse_amplitude: 0.5
       nshots: 1024
@@ -571,6 +578,7 @@ actions:
     parameters:
       freq_width: 10_000_000
       freq_step: 100_000
+      amplitude: 0.1
       nshots: 10
 
   - id: dispersive shift qutrit
@@ -578,18 +586,8 @@ actions:
     parameters:
       freq_width: 10_000_000
       freq_step: 100_000
+      amplitude: 0.1
       nshots: 10
-
-  - id: standard rb percentile
-    operation: standard_rb
-    parameters:
-      depths:
-        start: 1
-        stop: 10
-        step: 2
-      niter: 2
-      uncertainties: 95
-      nshots: 50
 
   - id: standard rb no error
     operation: standard_rb
@@ -637,12 +635,8 @@ actions:
     operation: chevron
     targets: [[0, 1]]
     parameters:
-      amplitude_min: 0.1
-      amplitude_max: 0.6
-      amplitude_step: 0.01
-      duration_min: 10
-      duration_max: 50
-      duration_step: 1
+      amplitude: [0.1, 0.6, 0.01]
+      duration: [10, 50, 1]
       native: CZ
       nshots: 1000
       parking: True
@@ -679,12 +673,8 @@ actions:
     operation: chevron_signal
     targets: [[0, 1]]
     parameters:
-      amplitude_min: 0.1
-      amplitude_max: 0.6
-      amplitude_step: 0.01
-      duration_min: 10
-      duration_max: 50
-      duration_step: 1
+      amplitude: [linspace, 0.1, 0.6, 51]
+      duration: [10, 50, 1]
       native: iSWAP
       nshots: 1000
       parking: True
@@ -833,6 +823,14 @@ actions:
       flux_pulse_amplitude: 0.1
       relaxation_time: 50_000
 
+  - id: drive_flux_timing
+    operation: drive_flux_timing
+    parameters:
+      shift_max: 20
+      shift_step: 4
+      flux_pulse_amplitude: 0.1
+      relaxation_time: 50_000
+
   - id: Qubit VZ
     operation: qubit_vz
     parameters:
@@ -841,53 +839,6 @@ actions:
       amplitude: 0.15
       nshots: 45
       relaxation_time: 100_000
-
-  - id: snz_optimize
-    operation: snz_optimize
-    targets: [[0,1]]
-    parameters:
-      amplitude_min: 0
-      amplitude_max: 0.1
-      amplitude_step: 0.01
-      amp_ratio_min: 0
-      amp_ratio_max: 1
-      amp_ratio_step: 0.1
-      theta_start: 0
-      theta_end: 1
-      theta_step: 0.1
-      t_idling: 1
-      tp: 10
-
-  - id: snz_optimize_t_idle
-    operation: snz_optimize_t_idle
-    targets: [[0,1]]
-    parameters:
-      amplitude_min: 0
-      amplitude_max: 0.1
-      amplitude_step: 0.01
-      t_idle_min: 0
-      t_idle_max: 10
-      t_idle_step: 1
-      theta_start: 0
-      theta_end: 1
-      theta_step: 0.1
-      b_amplitude: 0.2
-      tp: 10
-
-  - id: snz_optimize_t_idle_vs_t_tot
-    operation: snz_optimize_t_idle_vs_t_tot
-    targets: [[0,1]]
-    parameters:
-      duration_min: 0
-      duration_max: 10
-      duration_step: 1
-      t_idle_min: 1
-      t_idle_max: 5
-      t_idle_step: 1
-      theta_start: 0
-      theta_end: 1
-      theta_step: 0.1
-      b_amplitude: 0.2
 
   - id: twpa_calibration
     operation: twpa_calibration
@@ -898,6 +849,14 @@ actions:
       twpa_freq_step: 2_000_000
       twpa_pow_width: 10
       twpa_pow_step: 3
+      nshots: 20000
+
+  - id: twpa_frequency_offset
+    operation: twpa_frequency_offset
+    parameters:
+      probes: [7_000_000_000, 7_200_000_000]
+      frequency: ["center", 10_000_000, 2_000_000]
+      amplitude: [0.1, 0.4, 0.1]
       nshots: 20000
 
   - id: CR tomography amplitude

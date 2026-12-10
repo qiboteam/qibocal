@@ -170,14 +170,13 @@ def _acquisition(
                 (
                     sequence,
                     flux_pulse,
-                    vz_pulses,
+                    vz_pulse,
                 ) = create_sequence(
                     platform,
                     setup,
                     target_q,
                     control_q,
                     ordered_pair,
-                    params.native,
                     params.dt,
                     flux_pulse_max_duration=params.duration_max,
                 )
@@ -185,7 +184,7 @@ def _acquisition(
                 sweeper_theta = Sweeper(
                     parameter=Parameter.phase,
                     values=-params.theta_range,
-                    pulses=vz_pulses,
+                    pulses=[vz_pulse],
                 )
 
                 sweeper_amplitude = Sweeper(
@@ -253,7 +252,7 @@ def _fit(
                 temp_leakages = []
                 for j in range(len(data.amplitudes)):
                     new_fitted_parameter, new_phases, new_angle, new_leak = (
-                        fit_virtualz(data.parse(i, j), _pair, data.thetas, 1)
+                        fit_virtualz(data.parse(i, j), _pair, data.thetas)
                     )
                     temp_angles.append(new_angle[_pair])
                     temp_leakages.append(new_leak[_pair])
@@ -350,9 +349,9 @@ def _plot(
                     ],
                     line={"color": "black"},
                     showlegend=condition,
-                    name="Best CZ angle",
+                    name=f"Best {data.native} angle",
                     mode="markers",
-                    legendgroup="Best CZ angle",
+                    legendgroup=f"Best {data.native} angle",
                 ),
                 row=1 if condition else 2,
                 col=1,
@@ -410,10 +409,10 @@ def _plot(
                         x=[fit.best_dur[target_q, control_q]],
                         y=[fit.best_amp[target_q, control_q]],
                         line={"color": "yellow"},
-                        name="Best CZ",
+                        name=f"Best {data.native}",
                         mode="markers",
                         showlegend=condition and j == 1,
-                        legendgroup="Best CZ",
+                        legendgroup=f"Best {data.native}",
                     ),
                     row=1 if condition else 2,
                     col=j,

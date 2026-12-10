@@ -38,9 +38,11 @@ In this section we introduce the basics of all protocols supported by ``qibocal`
     standard_rb
     qubit_vz
     flux_gate/index
+    drive_flux_timing/drive_flux_timing
     cryoscope/cryoscope
     chevron
     virtual_z
+    snz/snz
     state_tomographies
     coherence/index
     chsh

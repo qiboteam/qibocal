@@ -7,14 +7,16 @@ from plotly.subplots import make_subplots
 from qibolab import AcquisitionType, AveragingMode, Parameter, Pulse, Sweeper
 from qibolab._core.pulses.envelope import Snz
 
+from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
 
+from ..flux_dependence.cryoscope import to_samples
 from ..utils import table_dict, table_html
 from .snz_optimize import (
     SNZFinetuningResults,
 )
-from .utils import fit_virtualz, order_pair
+from .utils import best_snz_point, fit_virtualz, order_pair
 from .virtual_z_phases import create_sequence
 
 
@@ -27,13 +29,13 @@ class SNZIdlingParameters(Parameters):
     amplitude_step: float
     """Amplitude step."""
     t_idle_min: float
-    """Amplitude minimum."""
+    """Idling time minimum [ns]."""
     t_idle_max: float
-    """Amplitude maximum."""
+    """Idling time maximum [ns]."""
     t_idle_step: float
-    """Amplitude step."""
+    """Idling time step [ns]."""
     tp: float
-    """Gate time."""
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     theta_start: float
     """Virtual phase start angle."""
     theta_end: float
@@ -42,6 +44,8 @@ class SNZIdlingParameters(Parameters):
     """Virtual phase stop angle."""
     b_amplitude: float
     """SNZ B amplitude."""
+    padding_duration: float = 0
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
 
     @property
     def theta_range(self) -> np.ndarray:
@@ -63,6 +67,9 @@ class SNZIdlingParameters(Parameters):
 @dataclass
 class SNZIdlingResults(SNZFinetuningResults):
     best_t_idle: dict = field(default_factory=dict)
+    """Best idling time [ns]."""
+    b_amplitude: float | None = None
+    """SNZ B amplitude."""
 
 
 @dataclass
@@ -76,8 +83,14 @@ class SNZIdlingData(Data):
     amplitudes: list = field(default_factory=list)
     """"Amplitudes swept."""
     t_idles: list = field(default_factory=list)
-    """Durations swept."""
+    """Idling times swept [ns]."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
+    tp: float | None = None
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
+    b_amplitude: float | None = None
+    """SNZ B amplitude."""
+    padding_duration: float = 0
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
 
     @property
     def sorted_pairs(self) -> list:
@@ -115,10 +128,13 @@ def _aquisition(
         _sorted_pairs=[order_pair(pair, platform) for pair in targets],
         thetas=params.theta_range.tolist(),
         amplitudes=params.amplitude_range.tolist(),
-        t_idles=list(params.t_idle_range / platform.sampling_rate),
+        t_idles=params.t_idle_range.tolist(),
+        tp=params.tp,
+        b_amplitude=params.b_amplitude,
+        padding_duration=params.padding_duration,
     )
+    padding = to_samples(params.padding_duration, platform.sampling_rate)
     for ordered_pair in data.sorted_pairs:
-        flux_channel = platform.qubits[ordered_pair[1]].flux
         target_vz = ordered_pair[0]
         other_qubit_vz = ordered_pair[1]
 
@@ -127,18 +143,24 @@ def _aquisition(
         flux_channel = platform.qubits[ordered_pair[1]].flux
         flux_pulses = list(cz_sequence.channel(flux_channel))
         assert len(flux_pulses) == 1, "Only 1 flux pulse is supported"
-        flux_pulse = flux_pulses[0]
+        cz_flux_pulse = flux_pulses[0]
 
         data.data[target_vz, other_qubit_vz, "I"] = []
         data.data[target_vz, other_qubit_vz, "X"] = []
+        # One sequence per (t_idle, setup), all acquired in a single execute call.
+        sequences = []
+        flux_pulses_to_sweep = []
+        theta_pulses_to_sweep = []
+        readout_ids = {}
         for t_idle in params.t_idle_range:
             for setup in ("I", "X"):
                 flux_pulse = Pulse(
-                    amplitude=flux_pulse.amplitude,
-                    duration=params.tp + t_idle / data.sampling_rate,
+                    amplitude=cz_flux_pulse.amplitude,
+                    duration=params.tp + t_idle + 2 * params.padding_duration,
                     envelope=Snz(
-                        t_idling=t_idle,
+                        t_idling=to_samples(t_idle, platform.sampling_rate),
                         b_amplitude=params.b_amplitude,
+                        padding_duration=padding,
                     ),
                 )
                 (
@@ -151,24 +173,8 @@ def _aquisition(
                     target_vz,
                     other_qubit_vz,
                     ordered_pair,
-                    "CZ",
                     dt=0,
                     flux_pulse=flux_pulse,
-                )
-                sweeper_theta = Sweeper(
-                    parameter=Parameter.phase,
-                    range=(-params.theta_start, -params.theta_end, -params.theta_step),
-                    pulses=theta_pulse,
-                )
-
-                sweeper_amplitude = Sweeper(
-                    parameter=Parameter.amplitude,
-                    range=(
-                        params.amplitude_min,
-                        params.amplitude_max,
-                        params.amplitude_step,
-                    ),
-                    pulses=[flux_pulse],
                 )
                 ro_target = list(
                     sequence.channel(platform.qubits[target_vz].acquisition)
@@ -176,17 +182,39 @@ def _aquisition(
                 ro_control = list(
                     sequence.channel(platform.qubits[other_qubit_vz].acquisition)
                 )[-1]
-                results = platform.execute(
-                    [sequence],
-                    [[sweeper_amplitude], [sweeper_theta]],
-                    nshots=params.nshots,
-                    relaxation_time=params.relaxation_time,
-                    acquisition_type=AcquisitionType.DISCRIMINATION,
-                    averaging_mode=AveragingMode.CYCLIC,
-                )
+                sequences.append(sequence)
+                flux_pulses_to_sweep.append(flux_pulse)
+                theta_pulses_to_sweep.append(theta_pulse)
+                readout_ids[(setup, t_idle)] = (ro_target.id, ro_control.id)
 
+        sweeper_theta = Sweeper(
+            parameter=Parameter.phase,
+            range=(-params.theta_start, -params.theta_end, -params.theta_step),
+            pulses=theta_pulses_to_sweep,
+        )
+        sweeper_amplitude = Sweeper(
+            parameter=Parameter.amplitude,
+            range=(
+                params.amplitude_min,
+                params.amplitude_max,
+                params.amplitude_step,
+            ),
+            pulses=flux_pulses_to_sweep,
+        )
+        results = platform.execute(
+            sequences,
+            [[sweeper_amplitude], [sweeper_theta]],
+            nshots=params.nshots,
+            relaxation_time=params.relaxation_time,
+            acquisition_type=AcquisitionType.DISCRIMINATION,
+            averaging_mode=AveragingMode.CYCLIC,
+        )
+
+        for t_idle in params.t_idle_range:
+            for setup in ("I", "X"):
+                ro_target_id, ro_control_id = readout_ids[(setup, t_idle)]
                 data.data[target_vz, other_qubit_vz, setup].append(
-                    np.stack([results[ro_target.id], results[ro_control.id]])
+                    np.stack([results[ro_target_id], results[ro_control_id]])
                 )
 
         for setup in ("I", "X"):
@@ -221,7 +249,6 @@ def _fit(
                     data.parse(i, j),
                     _pair,
                     thetas=data.thetas,
-                    gate_repetition=1,
                 )
                 angles[_pair].append(new_angle[_pair])
                 leakages[_pair].append(new_leak[_pair])
@@ -231,18 +258,22 @@ def _fit(
                         new_fitted_parameter[_pair, setup]
                     )
 
-    angles_ = np.array(angles[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
-    leakages_ = (
-        np.array(leakages[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
-    )
+        angles_ = (
+            np.array(angles[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
+        )
+        leakages_ = (
+            np.array(leakages[_pair]).reshape(len(data.amplitudes), len(data.t_idles)).T
+        )
 
-    angle_mask = (angles_ > np.pi * 0.9) & (angles_ < np.pi * 1.1)
-    leakage_mask = leakages_[angle_mask] == leakages_[angle_mask].min()
-    x, y = np.meshgrid(data.amplitudes, data.t_idles)
-    best_amplitude[_pair] = x[angle_mask][leakage_mask].item()
-    best_t_idle[_pair] = y[angle_mask][leakage_mask].item()
-    best_angle[_pair] = angles_[angle_mask][leakage_mask].item()
-    best_leakage[_pair] = leakages_[angle_mask][leakage_mask].item()
+        x, y = np.meshgrid(data.amplitudes, data.t_idles)
+        best = best_snz_point(angles_, leakages_, x, y)
+        if best is not None:
+            (
+                best_amplitude[_pair],
+                best_t_idle[_pair],
+                best_angle[_pair],
+                best_leakage[_pair],
+            ) = best
     return SNZIdlingResults(
         virtual_phases=virtual_phases,
         fitted_parameters=fitted_parameters,
@@ -252,6 +283,9 @@ def _fit(
         best_t_idle=best_t_idle,
         best_leakage=best_leakage,
         best_angle=best_angle,
+        tp=data.tp,
+        b_amplitude=data.b_amplitude,
+        padding_duration=data.padding_duration,
     )
 
 
@@ -279,7 +313,7 @@ def _plot(
             .reshape(len(data.amplitudes), len(data.t_idles))
             .T
         )
-        leak = (
+        leakages = (
             np.array(fit.leakages[target])
             .reshape(len(data.amplitudes), len(data.t_idles))
             .T
@@ -303,7 +337,7 @@ def _plot(
             go.Heatmap(
                 x=data.amplitudes,
                 y=data.t_idles,
-                z=leak,
+                z=leakages,
                 name="Leakage",
                 colorscale="Inferno",
                 zmin=0,
@@ -314,18 +348,20 @@ def _plot(
         )
 
         for i in range(2):
-            fig.add_trace(
-                go.Scatter(
-                    x=[fit.best_amplitude[target]],
-                    y=[fit.best_t_idle[target]],
-                    name="Best CZ",
-                    legendgroup="Best CZ",
-                    showlegend=False,
-                    line={"color": "yellow", "width": 1},
-                ),
-                row=1,
-                col=i + 1,
-            )
+            if target in fit.best_amplitude:
+                fig.add_trace(
+                    go.Scatter(
+                        x=[fit.best_amplitude[target]],
+                        y=[fit.best_t_idle[target]],
+                        name="Best SNZ",
+                        legendgroup="Best SNZ",
+                        showlegend=i == 0,
+                        mode="markers",
+                        marker={"color": "yellow", "size": 8},
+                    ),
+                    row=1,
+                    col=i + 1,
+                )
             fig.add_trace(
                 go.Contour(
                     z=angles,
@@ -338,7 +374,11 @@ def _plot(
                         "showlines": True,
                         "showlabels": True,
                     },
-                    line={"color": "white", "width": 1},
+                    line={"color": "yellow", "width": 1},
+                    name="Pi contour",
+                    legendgroup="Pi contour",
+                    showlegend=i == 0,
+                    hoverinfo="skip",
                 ),
                 row=1,
                 col=i + 1,
@@ -353,42 +393,51 @@ def _plot(
             yaxis2={"matches": "y"},
         )
 
-        fitting_report = table_html(
-            table_dict(
-                [target, target, target, target],
-                [
-                    "Amplitude",
-                    "T idle [ns]",
-                    "Angle [rad]",
-                    "Leakage [a.u.]",
-                ],
-                [
-                    np.round(fit.best_amplitude[target], 4),
-                    np.round(
-                        fit.best_t_idle[target],
-                        4,
-                    ),
-                    np.round(fit.best_angle[target], 4),
-                    np.round(fit.best_leakage[target], 4),
-                ],
+        if target in fit.best_amplitude:
+            fitting_report = table_html(
+                table_dict(
+                    [target, target, target, target],
+                    [
+                        "Amplitude",
+                        "T idle [ns]",
+                        "Angle [rad]",
+                        "Leakage [a.u.]",
+                    ],
+                    [
+                        np.round(fit.best_amplitude[target], 4),
+                        np.round(
+                            fit.best_t_idle[target],
+                            4,
+                        ),
+                        np.round(fit.best_angle[target], 4),
+                        np.round(fit.best_leakage[target], 4),
+                    ],
+                )
             )
-        )
     return [fig], fitting_report
 
 
 def _update(
     results: SNZIdlingResults, platform: CalibrationPlatform, target: QubitPairId
 ):
+    path = update.cz_flux_path(platform, target)
+    if target not in results.best_amplitude:
+        target = (target[1], target[0])
+    if target not in results.best_amplitude:
+        return  # no point close enough to a CZ was found
+    t_idle = results.best_t_idle[target]  # ns
+    # write the whole pulse as acquired, not to inherit fields of the previous envelope
     platform.update(
         {
-            f"native_gates.two_qubit.{target}.CZ.0.1.envelope.kind": "snz",
-            f"native_gates.two_qubit.{target}.CZ.0.1.amplitude": results.best_amplitude[
-                target
-            ],
-            f"native_gates.two_qubit.{target}.CZ.0.1.envelope.t_idling": results.best_t_idle[
-                target
-            ]
-            / platform.sampling_rate,
+            f"{path}.amplitude": results.best_amplitude[target],
+            f"{path}.duration": results.tp + t_idle + 2 * results.padding_duration,
+            f"{path}.envelope": Snz(
+                t_idling=to_samples(t_idle, platform.sampling_rate),
+                b_amplitude=results.b_amplitude,
+                padding_duration=to_samples(
+                    results.padding_duration, platform.sampling_rate
+                ),
+            ).model_dump(),
         }
     )
 
