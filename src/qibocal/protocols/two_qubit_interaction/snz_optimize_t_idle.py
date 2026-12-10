@@ -69,7 +69,7 @@ class SNZIdlingResults(SNZFinetuningResults):
     best_t_idle: dict = field(default_factory=dict)
     """Best idling time [ns]."""
     b_amplitude: float | None = None
-    """SNZ B amplitude used in the acquisition."""
+    """SNZ B amplitude."""
 
 
 @dataclass
@@ -86,11 +86,11 @@ class SNZIdlingData(Data):
     """Idling times swept [ns]."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
     tp: float | None = None
-    """Pulse time [ns]."""
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     b_amplitude: float | None = None
     """SNZ B amplitude."""
     padding_duration: float = 0
-    """SNZ padding [ns]."""
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
 
     @property
     def sorted_pairs(self) -> list:

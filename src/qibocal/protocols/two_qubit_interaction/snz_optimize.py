@@ -90,11 +90,11 @@ class SNZFinetuningResults(Results):
     best_rel_amplitude: dict = field(default_factory=dict)
 
     tp: float | None = None
-    """Pulse time used in the acquisition [ns]."""
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     t_idling: float | None = None
-    """SNZ idling time used in the acquisition [ns]."""
+    """SNZ idling time [ns]."""
     padding_duration: float = 0
-    """SNZ padding used in the acquisition [ns]."""
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
 
     def __contains__(self, key: QubitPairId):
         """Check if key is in class.
@@ -114,11 +114,11 @@ class SNZFinetuningData(Data):
     """"Amplitudes swept."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
     tp: float | None = None
-    """Pulse time [ns]."""
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     t_idling: float | None = None
     """SNZ idling time [ns]."""
     padding_duration: float = 0
-    """SNZ padding [ns]."""
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
 
     @property
     def sorted_pairs(self):
