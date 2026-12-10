@@ -11,6 +11,7 @@ from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitPairId, Results
 from qibocal.calibration import CalibrationPlatform
 
+from ..flux_dependence.cryoscope import to_samples
 from ..utils import table_dict, table_html
 from .utils import best_snz_point, fit_virtualz, order_pair
 from .virtual_z_phases import create_sequence
@@ -37,9 +38,11 @@ class SNZFinetuningParamteters(Parameters):
     theta_step: float
     """Virtual phase stop angle."""
     t_idling: float
-    """SNZ idling time, in number of steps."""
+    """SNZ idling time [ns]."""
     tp: float
-    """Gate time."""
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
+    padding_duration: float = 0
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
     flux_time_delay: float = 0
     """Wait time after flux pulse."""
 
@@ -86,6 +89,13 @@ class SNZFinetuningResults(Results):
 
     best_rel_amplitude: dict = field(default_factory=dict)
 
+    tp: float | None = None
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
+    t_idling: float | None = None
+    """SNZ idling time [ns]."""
+    padding_duration: float = 0
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
+
     def __contains__(self, key: QubitPairId):
         """Check if key is in class.
 
@@ -103,6 +113,12 @@ class SNZFinetuningData(Data):
     amplitudes: list = field(default_factory=list)
     """"Amplitudes swept."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
+    tp: float | None = None
+    """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
+    t_idling: float | None = None
+    """SNZ idling time [ns]."""
+    padding_duration: float = 0
+    """Duration of the zero padding added before and after the SNZ pulse [ns]."""
 
     @property
     def sorted_pairs(self):
@@ -140,7 +156,12 @@ def _aquisition(
         thetas=params.theta_range.tolist(),
         amplitudes=params.amplitude_range.tolist(),
         rel_amplitudes=params.amplitude_ratio_range.tolist(),
+        tp=params.tp,
+        t_idling=params.t_idling,
+        padding_duration=params.padding_duration,
     )
+    t_idling = to_samples(params.t_idling, platform.sampling_rate)
+    padding = to_samples(params.padding_duration, platform.sampling_rate)
 
     for ordered_pair in data.sorted_pairs:
         target_vz = ordered_pair[0]
@@ -165,10 +186,11 @@ def _aquisition(
             for setup in ("I", "X"):
                 flux_pulse = Pulse(
                     amplitude=cz_flux_pulse.amplitude,
-                    duration=params.tp + params.t_idling / platform.sampling_rate,
+                    duration=params.tp + params.t_idling + 2 * params.padding_duration,
                     envelope=Snz(
-                        t_idling=params.t_idling,
+                        t_idling=t_idling,
                         b_amplitude=ratio,
+                        padding_duration=padding,
                     ),
                 )
                 (
@@ -294,6 +316,9 @@ def _fit(
         best_rel_amplitude=best_rel_amplitude,
         best_leakage=best_leakage,
         best_angle=best_angle,
+        tp=data.tp,
+        t_idling=data.t_idling,
+        padding_duration=data.padding_duration,
     )
 
 
@@ -434,11 +459,22 @@ def _update(
     path = update.cz_flux_path(platform, target)
     if target not in results.best_amplitude:
         target = (target[1], target[0])
+    if target not in results.best_amplitude:
+        return  # no point close enough to a CZ was found
+    # write the whole pulse as acquired, not to inherit fields of the previous envelope
     platform.update(
         {
-            f"{path}.envelope.kind": "snz",
             f"{path}.amplitude": results.best_amplitude[target],
-            f"{path}.envelope.b_amplitude": results.best_rel_amplitude[target],
+            f"{path}.duration": results.tp
+            + results.t_idling
+            + 2 * results.padding_duration,
+            f"{path}.envelope": Snz(
+                t_idling=to_samples(results.t_idling, platform.sampling_rate),
+                b_amplitude=results.best_rel_amplitude[target],
+                padding_duration=to_samples(
+                    results.padding_duration, platform.sampling_rate
+                ),
+            ).model_dump(),
         }
     )
 

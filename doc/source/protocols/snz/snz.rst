@@ -10,8 +10,8 @@ each half and an idling time :math:`t_\text{idle}` between them.
 
 The pulse shape is shown below for :math:`t_\text{idle} = 4` samples and
 :math:`B/A = 0.36`. Each square half-pulse lasts :math:`\tau` samples, so that the
-gate time is :math:`t_p = 2\tau + 2` samples and the total duration is
-:math:`t_p + t_\text{idle}`.
+pulse time is :math:`t_p = 2\tau + 2` samples and the gate duration is
+:math:`t_p + t_\text{idle}`, plus padding.
 
 .. image:: snz_pulse.png
 
@@ -50,7 +50,7 @@ A typical workflow is :doc:`../chevron` to locate the
 :math:`\ket{11} \leftrightarrow \ket{02}` interaction, then ``snz_optimize``, then
 :doc:`../virtual_z` to calibrate the single-qubit phase corrections.
 
-The gate time :math:`t_p` should not be shorter than the speed limit
+The pulse time :math:`t_p` should not be shorter than the speed limit
 :math:`t_\text{lim}`, the period of the on-resonance :doc:`../chevron` oscillation.
 Below it, the minimum leakage at :math:`\phi_{CZ} = \pi` increases. An example of a
 measured chevron, with the extracted :math:`t_\text{lim}`, is shown below.
@@ -76,6 +76,11 @@ measured chevron, with the extracted :math:`t_\text{lim}`, is shown below.
     Further elements (e.g. virtual Z phases) may follow and are left untouched.
     Flux pulses on both qubits, split flux pulses or tunable-coupler pulses are not
     supported.
+
+All times in the protocol parameters (``tp``, ``t_idling``, ``t_idle_*``,
+``padding_duration``) are in ns. Idling and padding times must correspond to a whole
+number of samples at the platform sampling rate, since they are converted to samples
+for the SNZ envelope.
 
 
 SNZ amplitude optimization
@@ -113,7 +118,7 @@ pulse to an SNZ envelope with the optimal ``amplitude`` and ``b_amplitude``.
 SNZ idling time optimization
 ----------------------------
 
-Sweeps :math:`A` and :math:`t_\text{idle}` (in samples) at fixed :math:`B/A` and
+Sweeps :math:`A` and :math:`t_\text{idle}` (in ns) at fixed :math:`B/A` and
 :math:`t_p`.
 
 .. autoclass::
