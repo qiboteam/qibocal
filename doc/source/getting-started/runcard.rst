@@ -50,4 +50,7 @@ For each protocol the user needs to specify the following:
     * ``fit_parameters`` (optional): parameters only affecting the fit of the acquired
       data, for the protocols supporting them. They are stored with the protocol
       execution, so that refitting its data from disk (e.g. with ``qq fit``) uses them
-      as well.
+      as well. Protocols support them by declaring a ``fitpars`` argument in their
+      fit, annotated with a dataclass (see :ref:`fit_report_parameters`). Missing
+      entries take their defaults, so an empty ``fit_parameters: {}`` is accepted by
+      any protocol; non-empty ones raise an error for protocols not supporting them.

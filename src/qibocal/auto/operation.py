@@ -275,31 +275,68 @@ class Protocol[ParametersT, FitParsT, ReportParsT, DataT, ResultsT]:
         """Extract the return type of acquisition."""
         return inspect.signature(self.acquisition, eval_str=True).return_annotation
 
-    @property
-    def fit_parameters_type(self) -> type | None:
-        """Extract the type of fit parameters, if the fit accepts any.
+    @staticmethod
+    def _extract_parameters_type(callback: Callable | None, name: str) -> type | None:
+        """Extract the type of the ``name`` argument of ``callback``, if annotated.
 
-        They are declared by the ``fitpars`` argument of the fit, possibly optional.
+        The argument may be optional: ``None`` is dropped from its annotation.
         """
-        if self.fit is None:
+        if callback is None:
             return None
-        param = inspect.signature(self.fit, eval_str=True).parameters.get("fitpars")
+        param = inspect.signature(callback, eval_str=True).parameters.get(name)
         if param is None or param.annotation is inspect.Parameter.empty:
             return None
         types = [t for t in get_args(param.annotation) if t is not type(None)]
         return types[0] if len(types) == 1 else param.annotation
 
-    def load_fit_parameters(self, parameters: dict[str, Any] | None) -> Any:
+    @staticmethod
+    def _load_parameters(type_: type | None, parameters: Any, phase: str) -> Any:
+        """Load phase parameters of ``type_`` from their runcard representation.
+
+        A dict, or ``None``, is loaded into ``type_``, replacing missing parameters by
+        their defaults. Without a type, any value other than ``None`` or an empty dict
+        raises a ``ValueError``.
+        """
+        if type_ is None:
+            # an empty dict is accepted, as an empty runcard entry
+            if parameters is not None and parameters != {}:
+                raise ValueError(f"This protocol does not accept {phase} parameters.")
+            return None
+        return type_(**(parameters or {}))
+
+    @property
+    def fit_parameters_type(self) -> type | None:
+        """Extract the type of fit parameters, if the fit accepts any.
+
+        They are declared by an argument of the fit named exactly ``fitpars``, and
+        annotated with their type, possibly optional. Without the annotation, the fit
+        accepts no fit parameters.
+        """
+        return self._extract_parameters_type(self.fit, "fitpars")
+
+    def load_fit_parameters(self, parameters: Any) -> Any:
         """Load fit parameters from their runcard representation.
 
         Missing fit parameters are replaced by their defaults.
         """
-        type_ = self.fit_parameters_type
-        if type_ is None:
-            if parameters:
-                raise ValueError("This protocol does not accept fit parameters.")
-            return None
-        return type_(**(parameters or {}))
+        return self._load_parameters(self.fit_parameters_type, parameters, "fit")
+
+    @property
+    def report_parameters_type(self) -> type | None:
+        """Extract the type of report parameters, if the report accepts any.
+
+        They are declared by an argument of the report named exactly ``reportpars``,
+        and annotated with their type, possibly optional. Without the annotation, the
+        report accepts no report parameters.
+        """
+        return self._extract_parameters_type(self.report, "reportpars")
+
+    def load_report_parameters(self, parameters: Any) -> Any:
+        """Load report parameters from their runcard representation.
+
+        Missing report parameters are replaced by their defaults.
+        """
+        return self._load_parameters(self.report_parameters_type, parameters, "report")
 
     @property
     def results_type(self) -> type:
@@ -321,13 +358,20 @@ class Protocol[ParametersT, FitParsT, ReportParsT, DataT, ResultsT]:
 
         Args:
             pars: Protocol acquisition parameters. If None, will be constructed from kwargs.
-            fit: Optional parameters for the fit phase.
-            report: Optional parameters for the report phase.
+            fit: Optional parameters for the fit phase, either a dict or an instance
+                of :attr:`fit_parameters_type`, the exact class annotating the
+                ``fitpars`` argument of the fit. A dict is loaded as in
+                :meth:`load_fit_parameters`, and ``None`` selects the defaults.
+            report: Optional parameters for the report phase, as ``fit``, with
+                :attr:`report_parameters_type` and the ``reportpars`` argument of
+                the report.
             **kwargs: Keyword arguments used to construct parameters if pars is None.
 
         Returns:
             A BoundProtocol ready for execution.
         """
+        # If the user did not provide acquisition parameters, we construct them from
+        # the provided keyword arguments.
         if pars is None:
             parameters_type = self.parameters_type
             pars = (
@@ -336,6 +380,27 @@ class Protocol[ParametersT, FitParsT, ReportParsT, DataT, ResultsT]:
                 and issubclass(parameters_type, Parameters)
                 else parameters_type(**kwargs)
             )
+
+        # A dict, or None, is loaded into the declared fit parameters type, the
+        # defaults filling the missing values. Any other value must be an instance of
+        # that type, while a fit without the annotation accepts no fit parameters.
+        fit_type = self.fit_parameters_type
+        if fit_type is None or fit is None or isinstance(fit, dict):
+            fit = self.load_fit_parameters(fit)
+        elif not isinstance(fit, fit_type):
+            raise TypeError(
+                f"Fit parameters must be a dict or {fit_type}, got {type(fit)}."
+            )
+
+        # Report parameters are bound as the fit ones.
+        report_type = self.report_parameters_type
+        if report_type is None or report is None or isinstance(report, dict):
+            report = self.load_report_parameters(report)
+        elif not isinstance(report, report_type):
+            raise TypeError(
+                f"Report parameters must be a dict or {report_type}, got {type(report)}."
+            )
+
         return BoundProtocol(
             protocol=self, parameters=pars, fitpars=fit, reportpars=report
         )

@@ -45,15 +45,25 @@ action["operation"] = "flipping"
 ACTION = Action(**action)
 
 
+@dataclass
+class BoundFitParameters:
+    fit: bool = False
+
+
+@dataclass
+class BoundReportParameters:
+    report: bool = False
+
+
 @pytest.fixture
 def bound_protocol(mocker):
     def acquire(parameters):
         pass
 
-    def fit(data, fitpars):
+    def fit(data, fitpars: BoundFitParameters):
         pass
 
-    def report(data, results, reportpars):
+    def report(data, results, reportpars: BoundReportParameters):
         pass
 
     def update(results, platform):
@@ -77,9 +87,11 @@ def test_bound_protocol_executor(bound_protocol, platform):
     assert completed.results == 11
     assert completed.reports == "report"
     bound_protocol.protocol.acquisition.assert_called_once_with(3)
-    bound_protocol.protocol.fit.assert_called_once_with(7, fitpars={"fit": True})
+    bound_protocol.protocol.fit.assert_called_once_with(
+        7, fitpars=BoundFitParameters(True)
+    )
     bound_protocol.protocol.report.assert_called_once_with(
-        7, results=11, reportpars={"report": True}
+        7, results=11, reportpars=BoundReportParameters(True)
     )
     bound_protocol.protocol.update.assert_called_once_with(11, platform=platform)
     assert executor.path is None
@@ -131,9 +143,11 @@ def test_bound_protocol_individual_phases(bound_protocol, platform):
     assert results.bound is bound_protocol
 
     bound_protocol.protocol.acquisition.assert_called_once_with(3)
-    bound_protocol.protocol.fit.assert_called_once_with(7, fitpars={"fit": True})
+    bound_protocol.protocol.fit.assert_called_once_with(
+        7, fitpars=BoundFitParameters(True)
+    )
     bound_protocol.protocol.report.assert_called_once_with(
-        7, results=11, reportpars={"report": True}
+        7, results=11, reportpars=BoundReportParameters(True)
     )
     bound_protocol.protocol.update.assert_called_once_with(11, platform=platform)
 
@@ -635,6 +649,70 @@ def test_fit_parameters_type():
         )
 
 
+@dataclass
+class FakeReportParameters:
+    scale: int = 1
+
+
+def _plot_with_parameters(
+    data: FakeData,
+    target,
+    fit: FakeResults | None = None,
+    reportpars: FakeReportParameters | None = None,
+):
+    return _plot(data, target, fit)
+
+
+def test_report_parameters_type():
+    """Report parameters are declared by the `reportpars` argument of the report."""
+    with_pars = Protocol(_acquisition, _fit, _plot_with_parameters, _update)
+    without = Protocol(_acquisition, _fit, _plot, _update)
+
+    assert with_pars.report_parameters_type is FakeReportParameters
+    assert with_pars.load_report_parameters(None) == FakeReportParameters()
+    assert with_pars.load_report_parameters({"scale": 2}) == FakeReportParameters(2)
+    assert without.report_parameters_type is None
+    assert without.load_report_parameters(None) is None
+    with pytest.raises(ValueError, match="does not accept report parameters"):
+        without.load_report_parameters({"scale": 2})
+
+
+def test_bind_parameters():
+    """Binding loads dicts of declared fit and report parameters, and their defaults."""
+    protocol = Protocol(
+        _acquisition, _fit_with_parameters, _plot_with_parameters, _update
+    )
+    bound = protocol(par=7, fit={"shift": 3}, report={"scale": 2})
+    assert bound.fitpars == FakeFitParameters(3)
+    assert bound.reportpars == FakeReportParameters(2)
+
+    bound = protocol(par=7)
+    assert bound.fitpars == FakeFitParameters()
+    assert bound.reportpars == FakeReportParameters()
+
+    instance = FakeFitParameters(5)
+    assert protocol(par=7, fit=instance).fitpars is instance
+    with pytest.raises(TypeError):
+        protocol(par=7, fit={"unknown": 1})
+
+    # fit and report parameters are rejected if not accepted
+    without = Protocol(_acquisition, _fit, _plot, _update)
+    assert without(par=7).fitpars is None
+    assert without(par=7, fit={}).fitpars is None
+    with pytest.raises(ValueError, match="does not accept fit parameters"):
+        without(par=7, fit={"shift": 3})
+    with pytest.raises(ValueError, match="does not accept report parameters"):
+        without(par=7, report={"scale": 2})
+
+    # declared without annotating their type, they are rejected as well
+    untyped = Protocol(_acquisition, lambda data, fitpars: data)
+    assert untyped(par=7).fitpars is None
+    with pytest.raises(ValueError, match="does not accept fit parameters"):
+        untyped(par=7, fit={"any": 1})
+    with pytest.raises(ValueError, match="does not accept fit parameters"):
+        untyped(par=7, fit=2)
+
+
 def test_fit_parameters_runcard_and_refit(tmp_path, platform, monkeypatch):
     """Fit parameters from the runcard reach the fit, and are reused by refits."""
     protocol = Protocol(_acquisition, _fit_with_parameters, _plot, _update)
@@ -654,14 +732,15 @@ def test_fit_parameters_runcard_and_refit(tmp_path, platform, monkeypatch):
     assert Executor(None).fit(loaded).results.par == {0: 10}
 
 
-def test_fit_parameters_recorded_by_executor(tmp_path, platform, monkeypatch):
-    """Direct executions record their fit parameters with the action."""
+@pytest.mark.parametrize("fit", [FakeFitParameters(3), {"shift": 3}])
+def test_fit_parameters_recorded_by_executor(tmp_path, platform, monkeypatch, fit):
+    """Direct executions record their fit parameters, bound as instance or dict."""
     protocol = Protocol(_acquisition, _fit_with_parameters, _plot, _update)
     monkeypatch.setitem(qibocal.protocols.PROTOCOLS, "fake", protocol)
     monkeypatch.setattr(qibocal.protocols, "fake", protocol, raising=False)
     path = tmp_path / "report"
     with Executor.open(path, platform=platform, targets=[0], force=True) as executor:
-        completed = executor(protocol(par=7, fit=FakeFitParameters(3)))
+        completed = executor(protocol(par=7, fit=fit))
 
     assert completed.results.par == {0: 10}
     action = yaml.safe_load((path / "data" / "fake-0" / SINGLE_ACTION).read_text())

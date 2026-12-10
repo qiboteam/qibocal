@@ -30,6 +30,28 @@ class PlatformParameters:
     platform: str
 
 
+@dataclass
+class ShiftParameters:
+    """Fit parameters: a shift added to the data."""
+
+    shift: int = 0
+
+
+@dataclass
+class FormatParameters:
+    """Report parameters: the report format."""
+
+    format: str = "html"
+
+
+def shift_fit(data, fitpars: ShiftParameters):
+    return data + fitpars.shift
+
+
+def format_report(data, results, reportpars: FormatParameters):
+    return (results, reportpars.format)
+
+
 def plain_acquisition(parameters: PlainParameters) -> int:
     return parameters.samples + parameters.offset
 
@@ -45,15 +67,21 @@ def test_bind_plain_parameters():
 
 def test_resolve_protocol():
     protocol = Protocol(plain_acquisition)
-    kwargs = {"samples": 3, "fit": {"method": "new"}, "report": {"html": True}}
+    kwargs = {"samples": 3}
     bound = protocol(**kwargs)
 
     assert bound.protocol is protocol
     assert bound.parameters == PlainParameters(3)
-    assert bound.fitpars == {"method": "new"}
-    assert bound.reportpars == {"html": True}
+    assert bound.fitpars is None
+    assert bound.reportpars is None
     assert _resolve(bound, {}) is bound
-    assert kwargs == {"samples": 3, "fit": {"method": "new"}, "report": {"html": True}}
+    assert kwargs == {"samples": 3}
+
+    # a protocol without fit and report accepts no parameters for them
+    with pytest.raises(ValueError, match="does not accept fit parameters"):
+        protocol(samples=3, fit={"method": "new"})
+    with pytest.raises(ValueError, match="does not accept report parameters"):
+        protocol(samples=3, report={"html": True})
 
 
 @pytest.mark.parametrize("phase", ["__call__", "acquire"])
@@ -239,38 +267,50 @@ def test_builtin_complete_workflow(platform, rabi_data, mocker, update, from_key
 
 
 @pytest.mark.parametrize("default_targets", [None, [], [0]])
-def test_all_phase_targets_overrides(platform, mocker, default_targets):
+def test_all_phase_targets_overrides(platform, default_targets):
+    # real functions, recording their keyword arguments: autospec mocks would hide
+    # the string annotations of this module from the parameters type extraction
+    calls = {}
+    counts = dict.fromkeys(["acquire", "fit", "report", "update"], 0)
+
     def acquire(pars, *, platform, targets):
+        calls["acquire"] = {"platform": platform, "targets": targets}
+        counts["acquire"] += 1
         return pars
 
-    def fit(data, *, platform, targets, fitpars):
+    def fit(data, *, platform, targets, fitpars: ShiftParameters):
+        calls["fit"] = {"platform": platform, "targets": targets, "fitpars": fitpars}
+        counts["fit"] += 1
         return data + 1
 
-    def report(data, *, fit, platform, targets, reportpars):
+    def report(data, *, fit, platform, targets, reportpars: FormatParameters):
+        calls["report"] = {
+            "platform": platform,
+            "targets": targets,
+            "fit": fit,
+            "reportpars": reportpars,
+        }
+        counts["report"] += 1
         return (data, fit)
 
     def update(results, *, platform, targets):
-        pass
+        calls["update"] = {"platform": platform, "targets": targets}
+        counts["update"] += 1
 
-    callbacks = [
-        mocker.create_autospec(callback) for callback in [acquire, fit, report, update]
-    ]
-    callbacks[0].return_value = 3
-    callbacks[1].return_value = 4
-    callbacks[2].return_value = (3, 4)
-    protocol = Protocol(*callbacks)
-    kwargs = {"pars": 3, "fit": {"method": "new"}, "report": {"html": True}}
+    protocol = Protocol(acquire, fit, report, update)
+    kwargs = {"pars": 3, "fit": {"shift": 5}, "report": {"format": "text"}}
     bound = protocol(**kwargs)
     executor = Executor(platform, targets=default_targets)
     completed = executor(bound, targets=[1])
 
     assert completed.reports == (3, 4)
-    for callback in callbacks:
-        assert callback.call_args.kwargs["platform"] is platform
-        assert callback.call_args.kwargs["targets"] == [1]
-    assert callbacks[1].call_args.kwargs["fitpars"] == {"method": "new"}
-    assert callbacks[2].call_args.kwargs["fit"] == 4
-    assert callbacks[2].call_args.kwargs["reportpars"] == {"html": True}
+    assert list(calls) == ["acquire", "fit", "report", "update"]
+    for call in calls.values():
+        assert call["platform"] is platform
+        assert call["targets"] == [1]
+    assert calls["fit"]["fitpars"] == ShiftParameters(5)
+    assert calls["report"]["fit"] == 4
+    assert calls["report"]["reportpars"] == FormatParameters("text")
     assert executor.platform is platform
     assert executor.targets == default_targets
 
@@ -278,10 +318,10 @@ def test_all_phase_targets_overrides(platform, mocker, default_targets):
     executor.fit(completed, targets=[1])
     executor.report(completed, targets=[1])
     executor.update(completed, targets=[1])
-    for callback in callbacks:
-        assert callback.call_count == 2
-        assert callback.call_args.kwargs["platform"] is platform
-        assert callback.call_args.kwargs["targets"] == [1]
+    assert counts == dict.fromkeys(counts, 2)
+    for call in calls.values():
+        assert call["platform"] is platform
+        assert call["targets"] == [1]
 
 
 @pytest.mark.parametrize("phase", ["__call__", "acquire"])
@@ -323,15 +363,39 @@ def test_invocation_targets_without_defaults(platform, tmp_path, factory, target
         executor(protocol(samples=3))
 
 
-def test_optional_phase_parameters():
+def test_phase_parameters_require_dict_or_exact_class():
+    """Fit and report parameters are a dict or an instance of the annotated class."""
+    protocol = Protocol(lambda pars: pars, shift_fit, format_report)
+    with pytest.raises(TypeError, match="Fit parameters must be a dict or"):
+        protocol(pars=3, fit=2)
+    with pytest.raises(TypeError, match="Report parameters must be a dict or"):
+        protocol(pars=3, report="html")
+
+    # without the annotation, no parameters are accepted
+    untyped = Protocol(lambda pars: pars, lambda data, fitpars: data)
+    assert untyped(pars=3).fitpars is None
+    with pytest.raises(ValueError, match="does not accept fit parameters"):
+        untyped(pars=3, fit=2)
+    # falsy values are rejected too, only None and an empty dict are accepted
+    with pytest.raises(ValueError, match="does not accept fit parameters"):
+        untyped(pars=3, fit=0)
+    assert untyped(pars=3, fit={}).fitpars is None
+
+
+@pytest.mark.parametrize(
+    "fit, report",
+    [
+        (ShiftParameters(2), FormatParameters("text")),
+        ({"shift": 2}, {"format": "text"}),
+    ],
+)
+def test_optional_phase_parameters(fit, report):
     protocol = Protocol(
-        acquisition=lambda pars: pars,
-        fit=lambda data, fitpars: data + fitpars,
-        report=lambda data, results, reportpars: (results, reportpars),
+        acquisition=lambda pars: pars, fit=shift_fit, report=format_report
     )
-    completed = Executor(None, targets=[])(protocol(pars=3, fit=2, report="html"))
+    completed = Executor(None, targets=[])(protocol(pars=3, fit=fit, report=report))
     assert completed.results == 5
-    assert completed.reports == (5, "html")
+    assert completed.reports == (5, "text")
 
 
 @pytest.mark.parametrize("target", [1, (0, 1), (0, 1, 2)])
@@ -354,13 +418,17 @@ def test_per_target_update(platform, target, name):
     assert calls == [(4, platform, target)]
 
 
+def positional_fit(data, fitpars: ShiftParameters, /):
+    return fitpars.shift
+
+
 def test_positional_only_context(platform):
     bound = Protocol(
         acquisition=lambda pars, platform, targets, /: (pars, platform, targets),
-        fit=lambda data, fitpars, /: fitpars,
+        fit=positional_fit,
         report=lambda data, target, fit, /: fit,
         update=lambda results, platform, target, /: None,
-    )(pars=3, fit=4)
+    )(pars=3, fit={"shift": 4})
     completed = Executor(platform, targets=[1])(bound)
     assert completed.data == (3, platform, [1])
     assert completed.results == 4
@@ -569,9 +637,9 @@ def test_downstream_targets_from_acquisition(platform, mocker, keys, two_qubit):
 def test_refit_preserves_input_and_clears_reports():
     bound = Protocol(
         lambda pars: pars,
-        lambda data, fitpars: data + fitpars,
+        shift_fit,
         lambda data, results: str(results),
-    )(pars=3, fit=2)
+    )(pars=3, fit={"shift": 2})
     executor = Executor(None, targets=[])
     original = executor(bound)
     refitted = Executor(None).fit(original)
