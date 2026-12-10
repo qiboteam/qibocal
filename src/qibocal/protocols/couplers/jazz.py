@@ -69,6 +69,12 @@ class CouplerJAZZParameters(ZZInteractionParameters):
 
     Relative variants (e.g. ``center``) are centered on the current coupler offset.
     """
+
+
+@dataclass
+class CouplerJAZZFitParameters:
+    """Coupler JAZZ fit parameters, only affecting the fit of the acquired data."""
+
     fast_evaluation: bool = True
     """Whether to estimate ZZ with only the Quinn-Fernandes frequency estimator
     (:func:`~qibocal.protocols.utils.quinn_fernandes_algorithm`), skipping the curve fit.
@@ -103,14 +109,6 @@ class CouplerJAZZData(ZZInteractionData):
 
     data: dict[QubitPairId, npt.NDArray[CouplerZZType]] = field(default_factory=dict)
     """Raw data acquired."""
-    fast_evaluation: bool = True
-    """Whether fast evaluation was used, as configured by
-    :attr:`CouplerJAZZParameters.fast_evaluation`.
-    """
-    loss_weight: float = 0.5
-    """Weight of the normalized oscillation frequency in the nulling point loss, as
-    configured by :attr:`CouplerJAZZParameters.loss_weight`.
-    """
 
     def pair_offsets(self, pair: QubitPairId) -> npt.NDArray:
         return np.unique(self.data[pair]["offset"])
@@ -200,10 +198,7 @@ def _acquisition(
             channels=[coupler_channel],
         )
 
-    data = CouplerJAZZData(
-        fast_evaluation=params.fast_evaluation,
-        loss_weight=params.loss_weight,
-    )
+    data = CouplerJAZZData()
 
     duration_sweeper = Sweeper(
         parameter=Parameter.duration,
@@ -298,13 +293,17 @@ def find_nulling_point(
     return np.argmin(loss_func)
 
 
-def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
+def _fit(
+    data: CouplerJAZZData, fitpars: CouplerJAZZFitParameters | None = None
+) -> CouplerJAZZResults:
     """Convert the echoed fringe frequency to ZZ, and find the nulling point.
 
     For each coupler offset the ZZ is estimated by :func:`jazz_fitting_process`;
     offsets whose fit fails are skipped, and the nulling point is selected among the
-    remaining ones.
+    remaining ones. ``fitpars`` configure the per-offset fit and the nulling loss,
+    see :class:`CouplerJAZZFitParameters`; if ``None``, the defaults are used.
     """
+    fitpars = CouplerJAZZFitParameters() if fitpars is None else fitpars
 
     zz_strengths: dict[QubitPairId, list[list[float]]] = {}
     fitting_params: dict[QubitPairId, dict[float, list[float]]] = {}
@@ -327,7 +326,7 @@ def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
                     probs=offset_data["prob"],
                     delays=offset_data["delay"],
                     err=offset_data["error"],
-                    fast_fit=data.fast_evaluation,
+                    fast_fit=fitpars.fast_evaluation,
                 )
             except (RuntimeError, ValueError) as e:
                 log.warning(f"JAZZ fit for pair {pair} at offset {off}: {e}.")
@@ -343,7 +342,7 @@ def _fit(data: CouplerJAZZData) -> CouplerJAZZResults:
         # select among the successfully fitted offsets only, keeping the order
         fitted_offsets = np.array(list(fitting_params[pair]))
         loss_min_idx = find_nulling_point(
-            fitting_params[pair], fitted_offsets, weight=data.loss_weight
+            fitting_params[pair], fitted_offsets, weight=fitpars.loss_weight
         )
         nulling_point[pair] = zz_strengths[pair][loss_min_idx]
 
