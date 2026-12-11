@@ -197,6 +197,9 @@ def test_acquisition_and_fit(platform, tmp_path):
     assert fit_res.offset[0] == fit_res.offset[1]
     labels = [f"Qubit {q} Probe {p} GHz" for q in targets for p in ("7.0000", "7.2000")]
     assert [t.text for t in figs[1].layout.annotations][:-2] == labels
+    # the axes of the probe maps end at the heatmap cells, as the optimized map
+    assert figs[1].layout.xaxis.range == fig.layout.xaxis.range
+    assert figs[1].layout.yaxis.range == fig.layout.yaxis.range
     assert _plot(data, fit_res, targets[1])[0] == []
     assert fig.layout.yaxis2 is not None
     assert fig.layout.yaxis2.title.text == "Pump power [dB]"

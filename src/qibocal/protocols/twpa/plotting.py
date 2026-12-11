@@ -64,6 +64,18 @@ def colorbar(title: str, xpad: int = 10) -> dict:
     }
 
 
+def fit_axes(fig: go.Figure, x: npt.NDArray, y: npt.NDArray):
+    """Fit the axes of all the subplots to the cells of the heatmaps on `x` and `y`.
+
+    Otherwise, the autorange includes the points of the other traces, and with shared
+    axes those of the other subplots, leaving empty strips past the heatmaps.
+    """
+    for values, update in ((x, fig.update_xaxes), (y, fig.update_yaxes)):
+        if len(values) > 1:
+            half = abs(values[1] - values[0]) / 2
+            update(range=[np.min(values) - half, np.max(values) + half])
+
+
 def gain_figure(
     data: "TwpaFrequencyOffsetData",
     fit: "TwpaFrequencyOffsetResults | None",
@@ -153,12 +165,7 @@ def gain_figure(
         )
     fig.update_xaxes(title_text="Pump Frequency [GHz]")
     fig.update_yaxes(title_text="Pump Amplitude")
-    if len(frequencies) > 1:
-        df = abs(frequencies[1] - frequencies[0]) / 2
-        fig.update_xaxes(range=[np.min(frequencies) - df, np.max(frequencies) + df])
-    if len(offsets) > 1:
-        doff = abs(offsets[1] - offsets[0]) / 2
-        fig.update_yaxes(range=[np.min(offsets) - doff, np.max(offsets) + doff])
+    fit_axes(fig, frequencies, offsets)
     fig.update_layout(
         showlegend=True,
         # above the plot, not to add a further band below the axis title
@@ -227,6 +234,7 @@ def probes_figure(
                 row=row,
                 col=col,
             )
+    fit_axes(fig, frequencies, np.array(data.offset[target]))
     fig.update_layout(
         coloraxis={"colorscale": "inferno", "colorbar": colorbar("TWPA Gain [dB]")},
         margin=margin,
