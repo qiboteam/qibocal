@@ -398,7 +398,9 @@ def _plot(
                 )
             fig.add_trace(
                 go.Contour(
-                    z=angles,
+                    # mask values far from pi so no contour is drawn where the phase
+                    # wraps 2*pi -> 0
+                    z=np.where(np.abs(angles - np.pi) < np.pi / 2, angles, np.nan),
                     x=data.amplitudes,
                     y=data.rel_amplitudes,
                     contours={
