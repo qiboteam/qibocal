@@ -31,6 +31,18 @@ from ...calibration.platform import CalibrationPlatform
 from ..utils import readout_frequency, table_html
 from .frequency_offset import PUMP_OFF_POWER, _power_config
 
+BLOCKED_LEVEL = 0.3
+"""Magnitude below which a shot is blocked, relative to the pump-off transmitting level."""
+
+TRANSMITTING_QUANTILE = 0.9
+"""Magnitude quantile of the pump-off shots taken as their transmitting level.
+
+The pump-off shots may be partly blocked, thus their power underestimates it.
+"""
+
+TRACE_SLICE = 100
+"""Duration [ns] of the slices in which the raw traces are demodulated."""
+
 PUMP_OFFSET = 0.5
 """Offset of the pump in the pump-on states, as in the scans.
 
@@ -288,6 +300,19 @@ class TwpaNoiseResults(Results):
     """SNR [dB] of the single shots: magnitude of their average over their spread."""
     noise_rise: dict[QubitId, list[float]] = field(default_factory=dict)
     """Power of the shots [dB] with the probe off, relative to the pump off."""
+    phase_coherence: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Mean resultant length of the phases of the shots.
+
+    Unlike the coherent fraction, it only drops for a random phase, not for a spread
+    magnitude: about 0 for a random phase, 1 for a single phase.
+    """
+    blocked: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Fraction of blocked shots, below :data:`BLOCKED_LEVEL` of the transmitting level.
+
+    The transmitting level is the one of the pump-off shots of the same probe amplitude.
+    """
+    contrast: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Ratio [dB] of the 10% and 90% magnitude quantiles of the shots."""
 
     def __contains__(self, key: QubitId) -> bool:
         return key in self.snr
@@ -308,8 +333,22 @@ def _fit(data: TwpaNoiseData) -> TwpaNoiseResults:
             mean[state], power[state] = abs(shots.mean()), np.mean(np.abs(shots) ** 2)
         # the noise is not subtracted, if not measured
         noise = {p: power.get((0.0, p), 0.0) for _, p in index}
-        for name in ("power_gain", "coherent_gain", "coherence", "snr", "noise_rise"):
+        for name in (
+            "power_gain",
+            "coherent_gain",
+            "coherence",
+            "snr",
+            "noise_rise",
+            "phase_coherence",
+            "blocked",
+            "contrast",
+        ):
             getattr(results, name)[q] = []
+        levels = {
+            a: np.quantile(np.abs(data.shots(q, i)), TRANSMITTING_QUANTILE)
+            for (a, p), i in index.items()
+            if p is None
+        }
         for (amplitude, pump), i in index.items():
             off = (amplitude, None)
             probe = power[amplitude, pump] - noise[pump]
@@ -341,6 +380,20 @@ def _fit(data: TwpaNoiseData) -> TwpaNoiseResults:
                 if not is_probe and noise[None] > 0
                 else np.nan
             )
+            shots = data.shots(q, i)
+            radii = np.abs(shots)
+            units = shots[radii > 0] / radii[radii > 0]
+            results.phase_coherence[q].append(float(np.abs(units.mean())))
+            level = levels.get(amplitude)
+            results.blocked[q].append(
+                float(np.mean(radii < BLOCKED_LEVEL * level))
+                if is_probe and level
+                else np.nan
+            )
+            low, high = np.quantile(radii, [0.1, 0.9])
+            results.contrast[q].append(
+                float(20 * np.log10(low / high)) if low > 0 else np.nan
+            )
     return results
 
 
@@ -350,6 +403,9 @@ COLUMNS = {
     "coherence": "Coherent fraction",
     "snr": "SNR [dB]",
     "noise_rise": "Noise rise [dB]",
+    "phase_coherence": "Phase coherence",
+    "blocked": "Blocked fraction",
+    "contrast": "Radial contrast q10/q90 [dB]",
 }
 """Columns of the report table, from the results."""
 
@@ -403,6 +459,79 @@ def _raw_figure(data: TwpaNoiseData) -> go.Figure:
     return fig
 
 
+def _probe_frequency(data: TwpaNoiseData) -> float:
+    """Frequency [Hz] of the probe in the raw traces, the peak of their spectrum.
+
+    It is located on the probe-on traces, rather than assumed from the configured
+    intermediate frequency, since the frequency of the raw path of the controller may
+    differ from the demodulated one.
+    """
+    traces = np.concatenate(
+        [np.array(t) for (a, _), t in zip(data.raw_states, data.raw) if a != 0]
+    )
+    signal = traces[..., 0] + 1j * traces[..., 1]
+    spectrum = np.mean(np.abs(np.fft.fft(signal, axis=1)) ** 2, 0)
+    return float(np.fft.fftfreq(signal.shape[1], 1e-9)[np.argmax(spectrum)])
+
+
+def _traces_figure(data: TwpaNoiseData) -> go.Figure:
+    """Time-resolved single shots: raw traces demodulated in slices.
+
+    Each trace is a single shot. Magnitudes are relative to the transmitting level of
+    the pump-off traces, the 90% quantile of their slices. They show blocked shots,
+    switching ones and transients, while a phase drifting within a shot would reveal a
+    frequency offset of the transmitted probe.
+    """
+    frequency = _probe_frequency(data)
+    states = [k for k, (a, _) in enumerate(data.raw_states) if a != 0]
+    fig = make_subplots(
+        rows=2,
+        cols=len(states),
+        shared_xaxes=True,
+        subplot_titles=[_label(tuple(data.raw_states[k])) for k in states],
+        vertical_spacing=0.08,
+    )
+    sliced = {}
+    for k in states:
+        x = np.array(data.raw[k])
+        signal = (x[..., 0] + 1j * x[..., 1]) * np.exp(
+            -2j * np.pi * frequency * np.arange(x.shape[1]) * 1e-9
+        )
+        n = signal.shape[1] // TRACE_SLICE
+        sliced[k] = signal[:, : n * TRACE_SLICE].reshape(len(signal), n, -1).mean(-1)
+    off = [k for k in states if data.raw_states[k][1] is None]
+    level = np.quantile(np.abs(sliced[off[0] if off else states[0]]), 0.9)
+    for col, k in enumerate(states, start=1):
+        times = (np.arange(sliced[k].shape[1]) + 0.5) * TRACE_SLICE * 1e-3
+        for trace in sliced[k]:
+            fig.add_trace(
+                go.Scattergl(
+                    x=times, y=np.abs(trace) / level, mode="lines", line={"width": 1}
+                ),
+                row=1,
+                col=col,
+            )
+            fig.add_trace(
+                go.Scattergl(
+                    x=times,
+                    y=np.degrees(np.angle(trace)),
+                    mode="markers",
+                    marker={"size": 2},
+                ),
+                row=2,
+                col=col,
+            )
+    fig.update_yaxes(title_text="Magnitude / transmitting level", row=1, col=1)
+    fig.update_yaxes(title_text="Phase [deg]", row=2, col=1)
+    fig.update_xaxes(title_text="Time [µs]", row=2)
+    fig.update_layout(
+        showlegend=False,
+        height=600,
+        title=f"Raw traces demodulated at {frequency / 1e6:.2f} MHz, in {TRACE_SLICE} ns slices",
+    )
+    return fig
+
+
 def _plot(data: TwpaNoiseData, fit: TwpaNoiseResults | None, target: QubitId):
     """Single shots, raw spectra, and the figures of merit of each state.
 
@@ -413,6 +542,8 @@ def _plot(data: TwpaNoiseData, fit: TwpaNoiseResults | None, target: QubitId):
     figures = [_shots_figure(data, target)]
     if data.raw:
         figures.append(_raw_figure(data))
+        if any(a != 0 for a, _ in data.raw_states):
+            figures.append(_traces_figure(data))
     if fit is None:
         return figures, ""
     table = {"State": fit.labels} | {

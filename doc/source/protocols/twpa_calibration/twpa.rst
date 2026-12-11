@@ -218,7 +218,13 @@ statistics of the single shots of each point are mapped as well, for the worst p
   the average of :math:`IQ / |IQ|`, independent of the magnitudes;
 - the 10%, 50% and 90% **quantiles of the magnitude** of the shots, relative to the
   pump-off transmitting level, i.e. the 90% quantile of the pump-off shots, which may be
-  partly blocked.
+  partly blocked;
+- the **phase coherence** :math:`R` itself, which only drops for a random phase;
+- the **mean phase** of the averaged shots of the first probe, showing how the locked
+  state rotates across the landscape;
+- the **radial contrast**, i.e. the ratio of the 10% and 90% magnitude quantiles: low
+  for partly blocked shots, as with the pump off, and close to 0 dB for shots all
+  transmitting, even with a random phase.
 
 A phase coherent point keeping the pump-off level has a coherent fraction close to 1, a
 small phase spread, and quantiles close to 0 dB. The table reports them at the selected
@@ -282,7 +288,10 @@ average across the targets of:
   mean square: ``1`` for a stable signal, ``0`` for a signal of random phase;
 - the **SNR** of the single shots;
 - the **noise rise** with the probe off, with respect to the pump off: an amplifier
-  with gain :math:`G` raises it by a significant fraction of :math:`G`.
+  with gain :math:`G` raises it by a significant fraction of :math:`G`;
+- the shape of the shots: the **phase coherence** :math:`R`, the **blocked fraction**,
+  below 30% of the pump-off transmitting level of the same probe amplitude, and the
+  **radial contrast** of the magnitude quantiles, as in ``twpa_snr``.
 
 Typical diagnoses:
 
@@ -296,7 +305,10 @@ Typical diagnoses:
 
 With ``raw_target``, the raw traces of the input of the controller of that target are
 also acquired, with the probe and the pump off and on: their spectra show every tone
-reaching the input, and their peak how close it gets to its full scale.
+reaching the input, and their peak how close it gets to its full scale. Demodulated in
+slices at the probe frequency, located as the peak of their spectrum, they also resolve
+each shot in time: blocked and switching shots, transients, and a phase drifting within
+a shot, which would reveal a frequency offset of the transmitted probe.
 
 Parameters
 ^^^^^^^^^^

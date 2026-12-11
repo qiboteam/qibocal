@@ -8,6 +8,8 @@ from qibocal.protocols.twpa.noise import (
     _fit,
     _label,
     _plot,
+    _probe_frequency,
+    _traces_figure,
 )
 
 RNG = np.random.default_rng(0)
@@ -70,7 +72,7 @@ def test_acquisition(platform, tmp_path):
     fit = _fit(loaded)
     assert 0 in fit and len(fit.snr[1]) == 9
     figures, report = _plot(loaded, fit, 0)
-    assert len(figures) == 2 and "<table" in report
+    assert len(figures) == 3 and "<table" in report
     assert _plot(loaded, fit, 1) == ([], "")
 
 
@@ -119,3 +121,49 @@ def test_acquisition_duration(platform, mocker):
         (_, readout), *_ = list(call.args[0][0])
         assert readout.probe.duration == 2000
         assert readout.acquisition.duration == 8000
+
+
+def test_shape_metrics():
+    """Blocked fraction, phase coherence and contrast tell a blocked ring from a lock."""
+    states = [(1.0, None), (1.0, -20.0)]
+    blocked = shots(0.0)[: N // 3]
+    ring = shots(0.0, incoherent=1.0)[: N - N // 3]
+    data = TwpaNoiseData(
+        states=states,
+        data={(0, 0, 0): np.concatenate([blocked, ring]), (0, 1, 0): shots(1.0)},
+    )
+    fit = _fit(data)
+    assert fit.blocked[0][0] == pytest.approx(1 / 3, abs=0.02)
+    assert fit.blocked[0][1] == pytest.approx(0.0, abs=0.01)
+    assert fit.phase_coherence[0][0] < 0.05 and fit.phase_coherence[0][1] > 0.99
+    assert fit.contrast[0][0] < -20 and fit.contrast[0][1] > -1
+    _, report = _plot(data, fit, 0)
+    assert "Blocked fraction" in report and "Radial contrast" in report
+
+
+def test_traces_figure():
+    """The raw traces are demodulated at their spectral peak, in time slices."""
+    samples = np.arange(2000) * 1e-9
+    tone = np.exp(2j * np.pi * 50e6 * samples)
+    raw = [
+        [
+            np.stack([z.real, z.imag], axis=-1).tolist()
+            for z in (0.01 * tone, 0.01 * tone)
+        ]
+        for _ in range(2)
+    ]
+    raw[1] = [np.stack([z.real, z.imag], -1).tolist() for z in (tone, 1j * tone)]
+    data = TwpaNoiseData(
+        states=[(1.0, None)],
+        data={(0, 0, 0): shots(1.0)},
+        raw_states=[(0.0, None), (1.0, None)],
+        raw=raw,
+    )
+    assert _probe_frequency(data) == pytest.approx(50e6, abs=1e6)
+    fig = _traces_figure(data)
+    magnitudes = fig.data[0].y
+    assert np.allclose(magnitudes, magnitudes[0], rtol=1e-3)
+    phases = fig.data[3].y
+    assert np.allclose(phases, 90, atol=1)
+    figures, _ = _plot(data, _fit(data), 0)
+    assert len(figures) == 3
