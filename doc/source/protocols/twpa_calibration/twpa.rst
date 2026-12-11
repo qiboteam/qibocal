@@ -182,3 +182,180 @@ Example
       fit_parameters:
         objective: minimum
         neighbourhood: 1
+
+
+TWPA SNR Protocol
+-----------------
+
+The ``twpa_snr`` protocol performs the same pump scan as ``twpa_frequency_offset``, but
+it acquires the single shots of each pump point, and reduces them to their average
+:math:`\langle IQ \rangle` and power :math:`\langle |IQ|^2 \rangle`. It then evaluates the
+signal-to-noise ratio of the single shots of each probe,
+
+.. math::
+
+    \mathrm{SNR}_p(f, o) = 20 \log_{10}
+        \frac{|\langle IQ_p \rangle|}{\sqrt{\langle |IQ_p|^2 \rangle - |\langle IQ_p \rangle|^2}},
+
+i.e. the magnitude of their average over their spread, which is what the readout depends
+on. Unlike the gain, it needs no reference, it accounts for the noise added by the
+amplifier, and for any loss of phase coherence of the readout across the shots. The fit
+selects the point maximizing the minimum SNR across the probes, within a plateau, as
+``twpa_frequency_offset``. The ``objective`` fit parameter ``power`` optimizes instead the
+power gain, i.e. the ratio of the powers of the shots with and without pump.
+
+The report shows the selected map, the other one, and the SNR maps of each probe. The
+table includes the SNR improvement, i.e. the SNR with the pump on over the one of the
+pump-off reference, at the selected point.
+
+Since the pump may change the phase coherence of the readout rather than its power, the
+statistics of the single shots of each point are mapped as well, for the worst probe:
+
+- the **coherent fraction**, i.e. the magnitude of the averaged shots over their root
+  mean square;
+- the **phase spread**, i.e. the circular standard deviation
+  :math:`\sqrt{-2 \ln R}` of the phases of the shots, with :math:`R` the magnitude of
+  the average of :math:`IQ / |IQ|`, independent of the magnitudes;
+- the 10%, 50% and 90% **quantiles of the magnitude** of the shots, relative to the
+  pump-off transmitting level, i.e. the 90% quantile of the pump-off shots, which may be
+  partly blocked.
+
+A phase coherent point keeping the pump-off level has a coherent fraction close to 1, a
+small phase spread, and quantiles close to 0 dB. The table reports them at the selected
+point.
+
+The single shots require the memory of ``nshots`` values for each point and probe: the
+pump offsets are acquired in batches of at most ``max_values`` shots per target, and
+reduced as soon as they are acquired. The averaged scan of ``twpa_frequency_offset``
+remains the cheapest way to locate the pump region.
+
+Parameters
+^^^^^^^^^^
+
+.. autoclass:: qibocal.protocols.twpa.snr.TwpaSnrParameters
+  :noindex:
+
+Fit parameters, provided under ``fit_parameters`` in the runcard:
+
+.. autoclass:: qibocal.protocols.twpa.snr.TwpaSnrFitParameters
+  :noindex:
+
+Example
+^^^^^^^
+
+.. code-block:: yaml
+
+    - id: twpa_snr
+      operation: twpa_snr
+      parameters:
+        frequency: ["center", 30000000, 1000000]
+        amplitude: [0.6, 0.98, 0.02]
+        nshots: 200
+      fit_parameters:
+        objective: snr
+
+
+TWPA Noise Diagnostic
+---------------------
+
+The gain measured by ``twpa_frequency_offset`` is the amplification only if:
+
+- the readout is phase coherent across the shots, with and without pump;
+- the pump does not compress the amplifiers following the TWPA, which would suppress
+  the amplification of both signal and noise;
+- the probe does not saturate the chain.
+
+The ``twpa_noise`` protocol checks them from single shots. For each amplitude in
+``probe_amplitude``, it acquires the shots with the pump off, and with the pump at each
+of the ``pump_power`` values, at the configured pump frequency or at ``pump_frequency``.
+The default amplitudes are the calibrated readout and ``0``, i.e. the probe off,
+measuring the noise alone. The whole sequence is repeated ``repetitions`` times.
+
+For each state, the report shows the single shots of the first target, and a table of the
+average across the targets of:
+
+- the **power gain**, i.e. the power of the probe net of the noise, with respect to the
+  pump off: it is the amplification;
+- the **coherent gain**, i.e. the ratio of the averaged shots, with respect to the pump
+  off: it is the gain measured by the scans with an averaged reference;
+- the **coherent fraction**, i.e. the magnitude of the averaged shots over their root
+  mean square: ``1`` for a stable signal, ``0`` for a signal of random phase;
+- the **SNR** of the single shots;
+- the **noise rise** with the probe off, with respect to the pump off: an amplifier
+  with gain :math:`G` raises it by a significant fraction of :math:`G`.
+
+Typical diagnoses:
+
+- coherent gain without power gain: the pump restores the coherence of the readout,
+  rather than amplifying it, and the scans' gain is not the amplification;
+- power gain without noise rise, or a probe loss with noise rise: the chain following
+  the TWPA is compressed by the pump, or the TWPA is dissipative at that power. Moving the
+  pump outside the TWPA band, at the same power (e.g. overriding the frequency of the
+  pump and of its LO), tells the two apart;
+- power gain decreasing with the probe amplitude: the probe saturates the chain.
+
+With ``raw_target``, the raw traces of the input of the controller of that target are
+also acquired, with the probe and the pump off and on: their spectra show every tone
+reaching the input, and their peak how close it gets to its full scale.
+
+Parameters
+^^^^^^^^^^
+
+.. autoclass:: qibocal.protocols.twpa.noise.TwpaNoiseParameters
+  :noindex:
+
+Example
+^^^^^^^
+
+.. code-block:: yaml
+
+    - id: twpa_noise
+      operation: twpa_noise
+      parameters:
+        pump_power: [-26, -23, -21, -19]
+        probe_amplitude: [null, 0.02, 0]
+        nshots: 5000
+        raw_target: 0
+
+
+TWPA Spectrum
+-------------
+
+The ``twpa_spectrum`` protocol characterizes the TWPA over a dense probe frequency
+sweep, performed on the controller, around the readout frequency of each target. It
+acquires the single shots of four states, the probe on and off, each with the pump off
+and on, and reduces them to their average and power for each frequency. The pump is
+played as a continuous tone, at the configured point, or at ``pump_power`` and
+``pump_frequency``.
+
+The report shows, over the probe frequency:
+
+- the **noise rise**, i.e. the ratio of the noise power with and without pump, with the
+  probe off: also known as noise visibility ratio, it maps the band amplified by the
+  pump, without requiring a phase coherent readout, nor a reference;
+- the **power gain** of the probe, net of the noise;
+- the **coherent gain**, i.e. the ratio of the averaged shots, as measured by a vector
+  network analyzer;
+- the **SNR improvement** of the single shots;
+- the **coherent fraction** of the probe, with and without pump.
+
+The table reports them at the readout frequency. Where the TWPA amplifies, the noise
+rise, the power gain and the coherent gain agree; a coherent gain without the others
+reveals a pump changing the coherence of the readout, rather than amplifying it.
+
+Parameters
+^^^^^^^^^^
+
+.. autoclass:: qibocal.protocols.twpa.spectrum.TwpaSpectrumParameters
+  :noindex:
+
+Example
+^^^^^^^
+
+.. code-block:: yaml
+
+    - id: twpa_spectrum
+      operation: twpa_spectrum
+      parameters:
+        frequency: ["center", 200000000, 1000000]
+        nshots: 1000
