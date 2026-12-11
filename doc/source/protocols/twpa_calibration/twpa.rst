@@ -62,26 +62,72 @@ For instruments supporting hardware sweepers, the ``twpa_frequency_offset`` prot
 (aliased as ``twpa_sweep``) sweeps the TWPA pump frequency and amplitude (offset)
 concurrently using an on-board 2D hardware sweep. Because hardware sweepers enforce
 linear steps, the amplitude/power sweep is replaced by a linear offset sweep.
-Offset values must lie in the inclusive interval [-1, 1].
+Offset values must lie in the inclusive interval [-1, 1]. A null offset leaves the
+pump off, thus it is never selected as the operating point.
+
+The probe is a rectangular pulse of ``probe_duration``, with the amplitude of the
+calibrated readout of each target, unless ``probe_amplitude`` is given. A much stronger
+probe may saturate the readout chain, especially with several targets multiplexed.
 
 Before sweeping the pump parameters, a reference scan measures the readout signal
-with the TWPA pump off (its power set to zero). The reference uses the same probe
+with the TWPA pump off (its power lowered to ``PUMP_OFF_POWER``, or to the
+``off_power`` parameter). The reference uses the same probe
 frequencies, pulse duration, amplitude, and acquisition settings as the subsequent
 pump sweep: one reference measurement per target at its calibrated readout frequency
 by default, or one per target for each frequency listed in ``probes``.
-The acquired I/Q magnitudes are averaged over the evaluated probe frequencies,
-separately for the reference and for each pump working point. The gain displayed
-in the heatmap is then
+Since its signal is unamplified, and any fluctuation would shift the whole gain map,
+the reference is acquired with ``reference_nshots`` shots (2000 by default), usually
+more than the ``nshots`` of the sweep, at a small cost, being a single point per probe.
+Its single shots are acquired, and normalized by their power, i.e. by their root mean
+square :math:`|IQ_{\mathrm{off}, p}| = \langle |IQ|^2 \rangle^{1/2}`, rather than by the
+magnitude of their average. The gain of each probe :math:`p` is computed with respect to
+its own reference
 
 .. math::
 
-    G(f, o) = 20 \log_{10} \left(
-        \frac{\langle |IQ_{\mathrm{on}}(f, o)| \rangle_{\mathrm{probes}}}
-             {\langle |IQ_{\mathrm{off}}| \rangle_{\mathrm{probes}}}
-    \right),
+    G_p(f, o) = 20 \log_{10} \frac{|IQ_{\mathrm{on}, p}(f, o)|}{|IQ_{\mathrm{off}, p}|},
 
 where :math:`f` and :math:`o` are the pump frequency and offset. This reference
 normalizes the amplified signal to the unamplified readout signal.
+
+The two references coincide if the pump-off readout is phase coherent across the shots,
+as expected for a phase-insensitive amplifier. Otherwise, the average of the shots
+underestimates the signal, and it fluctuates widely from one scan to the next, shifting
+the whole gain map: the pump may then increase the coherence of the readout rather than
+its power, and the map measures the former. The coherent fraction of the reference,
+i.e. the magnitude of the average of the shots over their root mean square, is checked,
+and a value below ``MIN_REFERENCE_COHERENCE`` is reported, since the gain then is not
+the amplification. The map still locates the pump point improving the readout, but the
+improvement is to be quantified by the signal-to-noise ratio of the single shots.
+
+The probes' gains are then aggregated in a single map, as selected by the
+``objective`` fit parameter:
+
+- ``minimum`` (default): the minimum gain across the probes,
+  :math:`\min_p G_p(f, o)`, i.e. the gain of the worst probe, which is the one limiting
+  a multiplexed readout;
+- ``average``: the ratio of the probe-averaged magnitudes,
+
+  .. math::
+
+      G(f, o) = 20 \log_{10} \left(
+          \frac{\langle |IQ_{\mathrm{on}}(f, o)| \rangle_{\mathrm{probes}}}
+               {\langle |IQ_{\mathrm{off}}| \rangle_{\mathrm{probes}}}
+      \right),
+
+  which is not the average of the probes' gains, and it is dominated by the probes
+  with the largest signal.
+
+With a single probe, the two coincide. The operating point maximizes the selected
+map, over a neighbourhood of each point (cf. the ``neighbourhood`` fit parameter).
+The report shows the selected map, and with several probes also the other aggregated
+one, and the maps of each probe.
+
+The probes aggregated are all the ones amplified by the same TWPA pump, i.e. those of
+all the targets sharing it. This is the case also when ``probes`` is omitted: the
+readout frequencies of the targets on a pump are aggregated together, and a single
+operating point is selected for the pump, and applied to all of them. The gain maps
+and the results are reported for the first of those targets only.
 
 By default, when the ``probes`` parameter is omitted, the protocol performs only a
 **single acquisition run** (a single execution for the reference scan, and a further
@@ -92,10 +138,9 @@ multiplexed characterization at the operational frequencies of all selected targ
 
 When a discrete list of probe frequencies is provided in ``probes``, the protocol
 instead evaluates each probe frequency in a loop, applying each frequency across all
-target probe lines and averaging the resulting gain over the evaluated probes to find
-the pump parameters that maximize average gain.
-Gain computation raises an error if a target's mean TWPA-off reference magnitude
-is non-finite or close to zero, since it cannot provide a reliable normalization.
+target probe lines.
+Gain computation raises an error if a target's TWPA-off reference magnitudes are
+non-finite or close to zero, since they cannot provide a reliable normalization.
 
 .. note::
 
@@ -115,6 +160,11 @@ Parameters
 .. autoclass:: qibocal.protocols.twpa.frequency_offset.TwpaFrequencyOffsetParameters
   :noindex:
 
+Fit parameters, provided under ``fit_parameters`` in the runcard:
+
+.. autoclass:: qibocal.protocols.twpa.frequency_offset.TwpaFrequencyOffsetFitParameters
+  :noindex:
+
 
 Example
 ^^^^^^^
@@ -128,3 +178,7 @@ Example
         frequency: ["center", 300000000, 50000000]
         amplitude: [0.1, 0.5, 0.05]
         nshots: 300
+        reference_nshots: 2000
+      fit_parameters:
+        objective: minimum
+        neighbourhood: 1

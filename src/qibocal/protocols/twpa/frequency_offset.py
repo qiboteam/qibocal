@@ -1,11 +1,12 @@
 """Protocol to sweep TWPA signal control parameters (frequency and offset) using sweepers."""
 
 from dataclasses import dataclass, field, fields
-from typing import cast
+from typing import Literal, cast, get_args
 
 import numpy as np
 import numpy.typing as npt
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from qibolab import (
     Acquisition,
     AcquisitionType,
@@ -57,8 +58,12 @@ class TwpaFrequencyOffsetParameters(Parameters):
     """
     probe_duration: float = 4e3
     """Probe wave duration."""
-    probe_amplitude: float = 1.0
-    """Probe wave amplitude."""
+    probe_amplitude: float | None = None
+    """Probe wave amplitude.
+
+    By default, the amplitude of the calibrated readout of each target: a stronger
+    probe may saturate the readout chain, especially when multiplexed.
+    """
     off_power: float = PUMP_OFF_POWER
     """Pump power [dB] of the TWPA-off reference.
 
@@ -66,6 +71,22 @@ class TwpaFrequencyOffsetParameters(Parameters):
     :data:`PUMP_OFF_POWER` has been tuned on. It should be low enough to leave the TWPA unpumped, and to suppress the
     LO leakage.
     """
+    reference_nshots: int = 2000
+    """Number of shots of the TWPA-off reference.
+
+    The reference is a single point per probe, thus its shots have little impact on
+    the runtime, while its unamplified signal is weak. Its fluctuations would shift
+    the whole gain landscape, hence it is acquired with more shots than the scan.
+    """
+
+
+GainObjective = Literal["minimum", "average"]
+"""Aggregation of the probes' gains optimized by the fit.
+
+- ``minimum``: the minimum gain across the probes, i.e. the gain of the worst probe.
+- ``average``: the ratio of the probe-averaged magnitudes, with and without pump,
+  dominated by the probes with the largest signal.
+"""
 
 
 @dataclass
@@ -79,6 +100,18 @@ class TwpaFrequencyOffsetFitParameters:
     it lies within the gain plateau, away from the over-pumping region, where small
     drifts of the pump cause large gain losses. ``0`` selects the plain maximum.
     """
+    objective: GainObjective = "minimum"
+    """Gain optimized across the probes, cf. :data:`GainObjective`.
+
+    With a single probe, the two coincide.
+    """
+
+    def __post_init__(self):
+        if self.objective not in get_args(GainObjective):
+            raise ValueError(
+                f"Unknown gain objective '{self.objective}', expected one of "
+                f"{get_args(GainObjective)}."
+            )
 
 
 @dataclass
@@ -88,7 +121,7 @@ class TwpaFrequencyOffsetResults(Results):
     offset: dict[QubitId, float]
     """Pump offset [a.u.]."""
     gain: dict[QubitId, float]
-    """TWPA gain [dB]."""
+    """TWPA gain [dB], aggregated across the probes as optimized by the fit."""
     power: dict[QubitId, float] = field(default_factory=dict)
     """Pump power [dB], corresponding to the optimal offset."""
     candidate: dict[QubitId, bool] = field(default_factory=dict)
@@ -101,6 +134,11 @@ class TwpaFrequencyOffsetResults(Results):
     """Neighbourhood of the selection.
 
     As in :class:`TwpaFrequencyOffsetFitParameters`.
+    """
+    objective: GainObjective = "average"
+    """Gain optimized by the fit, cf. :attr:`TwpaFrequencyOffsetFitParameters.objective`.
+
+    The default is the one of the results of previous versions.
     """
 
     def __contains__(self, key: QubitId) -> bool:
@@ -130,7 +168,17 @@ class TwpaFrequencyOffsetData(Data):
     reference_value: dict[QubitId, list[list[float]]] = field(default_factory=dict)
     """Reference values with TWPA off for each probe frequency.
 
-    Reference measurements are I/Q points themselves, as the acquired data.
+    Reference measurements are I/Q points themselves, as the acquired data, averaged
+    over the shots.
+    """
+    reference_power: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Power of the single shots with TWPA off, :math:`\\langle |IQ|^2 \\rangle`, for each
+    probe frequency.
+
+    When the pump-off readout is not phase coherent across the shots, the magnitude of
+    their average underestimates the signal, and it fluctuates widely, while their power
+    does not. Missing in data of previous versions, which are normalized by
+    :attr:`reference_value`.
     """
     probes: list[float] | None = None
     """List of probe frequencies evaluated.
@@ -139,6 +187,67 @@ class TwpaFrequencyOffsetData(Data):
     """
     power: dict[QubitId, float] = field(default_factory=dict)
     """Configured base pump power [dB] for each target."""
+    pump: dict[QubitId, str] = field(default_factory=dict)
+    """TWPA pump channel amplifying the readout of each target.
+
+    Missing in data of previous versions, whose targets are then treated as
+    amplified by distinct pumps.
+    """
+
+    def group(self, qubit: QubitId) -> list[QubitId]:
+        """Targets amplified by the same pump as `qubit`, in acquisition order.
+
+        Their probes are all amplified by the same pump working point, thus the gain
+        is aggregated over all of them, and a single point is selected for the pump.
+        """
+        pump = self.pump.get(qubit)
+        if pump is None:
+            return [qubit]
+        return [q for q in self.qubits if self.pump.get(q) == pump]
+
+    def group_probes(self, qubit: QubitId) -> list[tuple[QubitId, int]]:
+        """Probes amplified by the pump of `qubit`, as ``(target, probe index)``.
+
+        They are ordered as the last axis of :meth:`probe_gain`.
+        """
+        return [
+            (q, p)
+            for q in self.group(qubit)
+            for p in range(self.reference_value_array(q).shape[0])
+        ]
+
+    def _group_magnitudes(self, qubit: QubitId) -> tuple[npt.NDArray, npt.NDArray]:
+        """Pump on and off magnitudes of all the probes on the pump of `qubit`.
+
+        The shapes are ``(noffsets, nfrequencies, nprobes)`` and ``(nprobes,)``.
+        """
+        group = self.group(qubit)
+        signal = np.concatenate([magnitude(self[q]) for q in group], axis=2)
+        reference = np.concatenate([self.reference_magnitude(q) for q in group])
+        return signal, reference
+
+    def reference_magnitude(self, qubit: QubitId) -> npt.NDArray:
+        """Magnitude of the TWPA-off signal of each probe of `qubit`.
+
+        It is the root mean square of the single shots, if available, which the
+        averaged pumped signal equals when it is phase coherent across the shots.
+        """
+        if qubit in self.reference_power:
+            return np.sqrt(np.array(self.reference_power[qubit]))
+        return magnitude(self.reference_value_array(qubit))
+
+    def reference_coherence(self, qubit: QubitId) -> npt.NDArray | None:
+        """Coherent fraction of the TWPA-off signal of each probe of `qubit`.
+
+        The magnitude of the averaged shots over their root mean square: ``1`` for a
+        stable signal, ``0`` for a signal of random phase. ``None`` for data of previous
+        versions.
+        """
+        if qubit not in self.reference_power:
+            return None
+        return magnitude(self.reference_value_array(qubit)) / self.reference_magnitude(
+            qubit
+        )
 
     def reference_value_array(self, qubit: QubitId) -> npt.NDArray:
         """Return reference value as a numpy array.
@@ -149,13 +258,41 @@ class TwpaFrequencyOffsetData(Data):
         return np.array(self.reference_value[qubit]).reshape(-1, 2)
 
     def averaged_gain(self, qubit: QubitId) -> npt.NDArray:
-        reference = np.mean(magnitude(self.reference_value_array(qubit)), axis=0)
+        """Ratio of the probe-averaged magnitudes [dB], with and without pump.
+
+        The average runs over all the probes amplified by the pump of `qubit`, cf.
+        :meth:`group_probes`.
+        """
+        signal, reference = self._group_magnitudes(qubit)
+        reference = np.mean(reference)
         if not np.isfinite(reference) or np.isclose(reference, 0):
             raise ValueError(
                 f"TWPA-off reference magnitude for qubit {qubit} must be finite "
                 "and nonzero."
             )
-        return 20 * np.log10(np.mean(magnitude(self[qubit]), axis=2) / reference)
+        return 20 * np.log10(np.mean(signal, axis=2) / reference)
+
+    def probe_gain(self, qubit: QubitId) -> npt.NDArray:
+        """TWPA gain [dB] of each probe, with respect to its own reference.
+
+        Unlike :meth:`averaged_gain`, it is not dominated by the probes with the
+        largest signal. The probes are all the ones amplified by the pump of `qubit`,
+        i.e. those of all the targets sharing it, as listed by :meth:`group_probes`.
+        The shape is ``(noffsets, nfrequencies, nprobes)``.
+        """
+        signal, reference = self._group_magnitudes(qubit)
+        if not np.all(np.isfinite(reference)) or np.any(np.isclose(reference, 0)):
+            raise ValueError(
+                f"TWPA-off reference magnitude for qubit {qubit} must be finite "
+                "and nonzero, for every probe."
+            )
+        return 20 * np.log10(signal / reference)
+
+    def gain(self, qubit: QubitId, objective: GainObjective) -> npt.NDArray:
+        """TWPA gain [dB] map, aggregated across the probes as in `objective`."""
+        if objective == "minimum":
+            return np.min(self.probe_gain(qubit), axis=2)
+        return self.averaged_gain(qubit)
 
 
 def _acquisition(
@@ -194,7 +331,11 @@ def _acquisition(
     readouts = {
         q: Readout(
             probe=Pulse(
-                amplitude=params.probe_amplitude,
+                amplitude=(
+                    params.probe_amplitude
+                    if params.probe_amplitude is not None
+                    else platform.natives.single_qubit[q].MZ()[0][1].probe.amplitude
+                ),
                 duration=params.probe_duration,
                 envelope=Rectangular(),
             ),
@@ -271,6 +412,7 @@ def _acquisition(
 
     # Reference value acquisition (TWPA off)
     reference_data: dict[QubitId, list[list[float]]] = {q: [] for q in targets}
+    reference_power: dict[QubitId, list[float]] = {q: [] for q in targets}
     raw_data: dict[QubitId, list[npt.NDArray]] = {q: [] for q in targets}
 
     # 1. Reference measurements with TWPA off
@@ -280,19 +422,20 @@ def _acquisition(
         _power_config(platform, ch): {"power": params.off_power}
         for ch in unique_twpa_channels
     }
+    # The single shots are acquired, to measure their power as well as their average
     for probe_updates in probe_updates_list:
         ref_results = platform.execute(
             [sequence],
-            nshots=params.nshots,
+            nshots=params.reference_nshots,
             relaxation_time=params.relaxation_time,
             acquisition_type=AcquisitionType.INTEGRATION,
-            averaging_mode=AveragingMode.CYCLIC,
+            averaging_mode=AveragingMode.SINGLESHOT,
             updates=[probe_updates, off_updates],
         )
         for qubit in targets:
-            reference_data[qubit].append(
-                ref_results[acquisition_handles[qubit]].tolist()
-            )
+            shots = np.asarray(ref_results[acquisition_handles[qubit]]).reshape(-1, 2)
+            reference_data[qubit].append(shots.mean(axis=0).tolist())
+            reference_power[qubit].append(float(np.mean(np.sum(shots**2, axis=1))))
 
     # 2. 2D TWPA sweeps (amplitude and frequency)
     for probe_updates in probe_updates_list:
@@ -313,8 +456,10 @@ def _acquisition(
         offset={q: offset_values.tolist() for q in targets},
         frequency={q: np.arange(*freq_ranges[q]).tolist() for q in targets},
         reference_value=reference_data,
+        reference_power=reference_power,
         probes=params.probes,
         power=twpa_powers,
+        pump=twpa_channels,
     )
     for qubit in targets:
         data.data[qubit] = np.stack(raw_data[qubit], axis=2)
@@ -403,11 +548,15 @@ def _fit(
 ) -> TwpaFrequencyOffsetResults:
     """Select a robust operating point, within the gain plateau.
 
-    After computing the averaged gain across evaluated probes, select the TWPA
-    frequency and offset as in :func:`_select`. The maximum gain may be just below the
-    over-pumping region, where the gain drops sharply, and small drifts of the pump
-    cause large gain losses: maximizing the gain over a neighbourhood trades a fraction
-    of the gain for stability.
+    After aggregating the gain across the evaluated probes, as in the `objective` fit
+    parameter (by default, their minimum), select the TWPA frequency and offset as in
+    :func:`_select`. The maximum gain may be just below the over-pumping region, where
+    the gain drops sharply, and small drifts of the pump cause large gain losses:
+    maximizing the gain over a neighbourhood trades a fraction of the gain for
+    stability.
+
+    Targets sharing a pump are amplified by the same working point: the gain is
+    aggregated over all their probes, and the same point is selected for all of them.
     """
     fitpars = TwpaFrequencyOffsetFitParameters() if fitpars is None else fitpars
     frequency = {}
@@ -416,12 +565,22 @@ def _fit(
     power = {}
     candidate = {}
     for qubit in data.qubits:
-        averaged_gain = data.averaged_gain(qubit)
-        i, j, candidate[qubit] = _select(averaged_gain, fitpars.neighbourhood)
-        frequency[qubit] = data.frequency[qubit][j]
-        offset[qubit] = data.offset[qubit][i]
-        gain[qubit] = averaged_gain[i, j]
-        power[qubit] = data.power.get(qubit, 0.0) + 20 * np.log10(abs(offset[qubit]))
+        if qubit in frequency:
+            # already selected, together with a target sharing its pump
+            continue
+        gain_map = data.gain(qubit, fitpars.objective)
+        # a null offset leaves the pump off, thus it is no operating point
+        unpumped = np.array(data.offset[qubit])[:, None] == 0
+        i, j, is_candidate = _select(
+            np.where(unpumped, -np.inf, gain_map), fitpars.neighbourhood
+        )
+        is_candidate = is_candidate or bool(unpumped[i, 0])
+        for q in data.group(qubit):
+            candidate[q] = is_candidate
+            frequency[q] = data.frequency[q][j]
+            offset[q] = data.offset[q][i]
+            gain[q] = gain_map[i, j]
+            power[q] = data.power.get(q, 0.0) + 20 * np.log10(abs(offset[q]))
     return TwpaFrequencyOffsetResults(
         frequency=frequency,
         offset=offset,
@@ -429,20 +588,71 @@ def _fit(
         power=power,
         candidate=candidate,
         neighbourhood=fitpars.neighbourhood,
+        objective=fitpars.objective,
     )
 
 
-def _plot(
+OBJECTIVE_LABELS = {
+    "minimum": "Minimum TWPA Gain across probes [dB]",
+    "average": "Average TWPA Gain [dB]",
+}
+"""Labels of the gain maps aggregated across the probes."""
+
+
+def _probe_labels(data: TwpaFrequencyOffsetData, target: QubitId) -> list[str]:
+    """Labels of the probes amplified by the pump of `target`.
+
+    With several targets on the pump, they are prefixed by the target.
+    """
+    probes = data.group_probes(target)
+    if data.probes is None:
+        return [f"Qubit {q} readout" for q, _ in probes]
+    prefix = len(data.group(target)) > 1
+    return [
+        (f"Qubit {q} " if prefix else "") + f"Probe {data.probes[p] * nano:.4f} GHz"
+        for q, p in probes
+    ]
+
+
+MIN_REFERENCE_COHERENCE = 0.9
+"""Smallest coherent fraction of the pump-off readout, cf.
+:meth:`TwpaFrequencyOffsetData.reference_coherence`, for which the gain is reported as
+the amplification.
+
+A pump-off readout of random phase across the shots, at constant power, is not a
+property of a phase-insensitive amplifier, but of the setup: the pump may then increase
+the coherence of the readout, rather than its power, and the gain measures the former.
+"""
+
+POWER_AXIS_WIDTH = 70
+"""Width [px] of the pump power axis, ticks and title, on the right of the heatmap."""
+
+
+def _colorbar(title: str, xpad: int = 10) -> dict:
+    """Colorbar of a gain map, as narrow as possible.
+
+    The title runs vertically along the bar, instead of on top of it, where its length
+    would reserve a wide margin, shrinking the heatmap. The bar is placed `xpad` pixels
+    past the plot area, independently of the figure width.
+    """
+    return {
+        "title": {"text": title, "side": "right"},
+        "x": 1,
+        "xref": "paper",
+        "xanchor": "left",
+        "xpad": xpad,
+        "thickness": 20,
+    }
+
+
+def _gain_figure(
     data: TwpaFrequencyOffsetData,
     fit: TwpaFrequencyOffsetResults | None,
     target: QubitId,
-):
-    """Plot average gain, and report fit results - if any.
-
-    The visualization displays the averaged TWPA gain across evaluated probe frequencies
-    as a 2D heatmap versus pump frequency (horizontal axis) and pump amplitude/offset
-    (primary vertical axis). If fit results are available, the optimal working point is
-    highlighted with a marker in the plot and legend.
+    gain: npt.NDArray,
+    title: str,
+) -> go.Figure:
+    """Heatmap of a gain map, with the points of maximum gain and of the fit.
 
     To relate the dimensionless amplitude offset to the effective pump power
     in dB, a secondary vertical axis is rendered on the right edge. Its tick positions
@@ -450,11 +660,9 @@ def _plot(
     offset scaling. Because Plotly requires an associated trace to render secondary layout
     axes, an invisible dummy scatter trace is attached to this secondary scale.
     """
-    figures = []
     fig = go.Figure()
     base_power = data.power.get(target, 0.0)
 
-    averaged_gain = data.averaged_gain(target)
     offsets = np.array(data.offset[target])
     frequencies = np.array(data.frequency[target]) * nano
     valid_mask = np.abs(offsets) > 1e-12
@@ -469,10 +677,10 @@ def _plot(
         go.Heatmap(
             x=frequencies,
             y=data.offset[target],
-            z=averaged_gain,
+            z=gain,
             colorscale="inferno",
-            colorbar_x=1.15,
-            colorbar_title_text="TWPA Gain [dB]",
+            # past the pump power axis, on its right
+            colorbar=_colorbar(title, xpad=POWER_AXIS_WIDTH),
         ),
     )
     # Invisible trace required for Plotly to render the secondary y-axis (yaxis2).
@@ -487,7 +695,7 @@ def _plot(
             yaxis="y2",
         )
     )
-    i, j = np.unravel_index(np.argmax(averaged_gain), averaged_gain.shape)
+    i, j = np.unravel_index(np.argmax(gain), gain.shape)
     fig.add_trace(
         go.Scatter(
             x=[frequencies[j]],
@@ -534,7 +742,9 @@ def _plot(
         fig.update_yaxes(range=[np.min(offsets) - doff, np.max(offsets) + doff])
     fig.update_layout(
         showlegend=True,
-        legend={"orientation": "h", "y": -0.25},
+        # above the plot, not to add a further band below the axis title
+        legend={"orientation": "h", "x": 0, "y": 1, "yanchor": "bottom"},
+        margin={"t": 40, "b": 50},
         yaxis2={
             "title_text": "Pump power [dB]",
             "overlaying": "y",
@@ -546,42 +756,138 @@ def _plot(
             "showgrid": False,
         },
     )
+    return fig
 
-    figures.append(fig)
 
-    if fit is not None and target in fit and fit.is_candidate(target):
-        i = data.offset[target].index(fit.offset[target])
-        j = data.frequency[target].index(fit.frequency[target])
-        edges = " and ".join(
-            f"pump {edge}" for edge in _edges(averaged_gain, i, j, fit.neighbourhood)
+PROBE_COLUMNS = 3
+"""Maximum number of columns of the per-probe gain maps."""
+
+PROBE_ROW_HEIGHT = 260
+"""Height [px] of each row of the per-probe gain maps, subplot title included."""
+
+PROBE_TITLE_HEIGHT = 25
+"""Height [px] reserved to the title of each per-probe gain map."""
+
+
+def _probes_figure(
+    data: TwpaFrequencyOffsetData,
+    fit: TwpaFrequencyOffsetResults | None,
+    target: QubitId,
+) -> go.Figure:
+    """Gain maps of each probe, on a common color scale, with the point of the fit."""
+    gain = data.probe_gain(target)
+    nprobes = gain.shape[2]
+    cols = min(nprobes, PROBE_COLUMNS)
+    rows = -(-nprobes // cols)
+    margin = {"t": PROBE_TITLE_HEIGHT, "b": 50, "l": 60}
+    height = PROBE_ROW_HEIGHT * rows + margin["t"] + margin["b"]
+    fig = make_subplots(
+        rows=rows,
+        cols=cols,
+        shared_xaxes=True,
+        shared_yaxes=True,
+        subplot_titles=_probe_labels(data, target),
+        x_title="Pump Frequency [GHz]",
+        y_title="Pump Amplitude",
+        horizontal_spacing=0.015,
+        vertical_spacing=PROBE_TITLE_HEIGHT / height,
+    )
+    frequencies = np.array(data.frequency[target]) * nano
+    for p in range(nprobes):
+        row, col = p // cols + 1, p % cols + 1
+        fig.add_trace(
+            go.Heatmap(
+                x=frequencies,
+                y=data.offset[target],
+                z=gain[:, :, p],
+                coloraxis="coloraxis",
+            ),
+            row=row,
+            col=col,
         )
-        fitting_report = (
-            f"<p><b>Fit failed</b>: the operating point lies at the edge of the scanned "
-            f"{edges} range, or within its neighbourhood, thus the optimum may lie "
-            f"outside of it. Extend the scan "
-            f"(e.g. changing the base pump power) and repeat it. The candidate point "
-            f"is marked in the plot, and it is not applied.</p>"
-        )
-    elif fit is not None and target in fit:
-        opt_offset = fit.offset[target]
-        opt_power = fit.power[target]
-        labels = [
-            "Pump Frequency [Hz]",
-            "Pump Amplitude",
-            "Pump power [dB]",
-            "TWPA Gain [dB]",
-        ]
-        values = [
-            np.round(fit.frequency[target], 4),
-            np.round(opt_offset, 4),
-            np.round(opt_power, 4),
-            np.round(fit.gain[target], 4),
-        ]
-        fitting_report = table_html(table_dict([target] * len(labels), labels, values))
-    else:
-        fitting_report = ""
+        if fit is not None and target in fit:
+            fig.add_trace(
+                go.Scatter(
+                    x=[fit.frequency[target] * nano],
+                    y=[fit.offset[target]],
+                    mode="markers",
+                    marker={"size": 8, "color": "black", "symbol": "cross"},
+                    name="Selected Point",
+                    showlegend=False,
+                ),
+                row=row,
+                col=col,
+            )
+    fig.update_layout(
+        coloraxis={"colorscale": "inferno", "colorbar": _colorbar("TWPA Gain [dB]")},
+        margin=margin,
+        height=height,
+    )
+    # subplot titles, preceding the axes titles among the annotations
+    for title in fig.layout.annotations[:nprobes]:
+        title.font.size = 13
+    return fig
 
-    return figures, fitting_report
+
+def _plot(
+    data: TwpaFrequencyOffsetData,
+    fit: TwpaFrequencyOffsetResults | None,
+    target: QubitId,
+):
+    """Plot the TWPA gain, and report fit results - if any.
+
+    The first figure is the gain map optimized by the fit, with the selected point.
+    With several probes, the other aggregated map and the maps of each probe follow,
+    since the aggregated maps alone hide how the gain is distributed among the probes.
+
+    Targets sharing a pump share the maps and the fit, thus they are only reported for
+    the first of them.
+    """
+    group = data.group(target)
+    if target != group[0]:
+        return [], ""
+
+    objective = fit.objective if fit is not None else "minimum"
+    objectives = [objective]
+    if data.probe_gain(target).shape[2] > 1:
+        # with a single probe the aggregated maps coincide
+        objectives += [obj for obj in OBJECTIVE_LABELS if obj != objective]
+    figures = [
+        _gain_figure(data, fit, target, data.gain(target, obj), OBJECTIVE_LABELS[obj])
+        for obj in objectives
+    ]
+    if len(objectives) > 1:
+        figures.append(_probes_figure(data, fit, target))
+
+    coherence = [data.reference_coherence(q) for q in group]
+    note = ""
+    if all(c is not None for c in coherence):
+        worst = float(np.min(np.concatenate(coherence)))
+        if worst < MIN_REFERENCE_COHERENCE:
+            note = (
+                f"<p><b>Incoherent pump-off readout</b> (coherent fraction {worst:.2f}):"
+                " the gain is not the amplification.</p>"
+            )
+    if fit is None or target not in fit:
+        return figures, note
+    if fit.is_candidate(target):
+        return figures, note + (
+            "<p><b>Fit failed</b>: optimum at the edge of the scan.</p>"
+        )
+    labels = [
+        "Pump Frequency [Hz]",
+        "Pump Amplitude",
+        "Pump power [dB]",
+        OBJECTIVE_LABELS[fit.objective],
+    ]
+    values = [
+        np.round(fit.frequency[target], 4),
+        np.round(fit.offset[target], 4),
+        np.round(fit.power[target], 4),
+        np.round(fit.gain[target], 4),
+    ]
+    qubits = ", ".join(str(q) for q in group)
+    return figures, note + table_html(table_dict(qubits, labels, values))
 
 
 def _update(
@@ -598,8 +904,8 @@ def _update(
     it would also move the LO leakage and the sideband image, which alter the pumping
     conditions, and thus the gain, of the selected point.
 
-    Targets sharing the same pump overwrite each other's update, thus the last one
-    prevails.
+    Targets sharing the same pump are assigned the same point by the fit, thus their
+    updates coincide.
 
     Candidate points are not results, thus there is nothing to apply.
     """
