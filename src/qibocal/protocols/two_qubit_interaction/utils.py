@@ -58,18 +58,21 @@ def fit_flux_amplitude(matrix, amps, times):
     return amplitude, index, delta
 
 
-def smooth_phase(angles, sigma=1):
-    """Gaussian-smooth a 2D map of phases wrapped in [0, 2*pi).
+def pi_contour_z(angles, sigma=1):
+    """Prepare a 2D map of phases wrapped in [0, 2*pi) for drawing the pi contour.
 
-    ``cos`` and ``sin`` are smoothed separately and recombined, so averaging across the
-    2*pi -> 0 wrap is correct. ``sigma`` is in grid points.
+    The map is Gaussian-smoothed (``sigma`` in grid points) by smoothing ``cos`` and
+    ``sin`` separately and recombining, so averaging across the 2*pi -> 0 wrap is
+    correct. Values more than pi/2 away from pi are then masked with NaN, so no
+    contour is drawn where the phase wraps 2*pi -> 0.
 
-    This is purely cosmetic. It is only used to draw a less jagged pi contour, while
-    the plotted heatmap and the fit results use the raw angles.
+    This is only used for the contour; the plotted heatmap and the fit results use
+    the raw angles.
     """
     c = gaussian_filter(np.cos(angles), sigma, mode="nearest")
     s = gaussian_filter(np.sin(angles), sigma, mode="nearest")
-    return np.mod(np.arctan2(s, c), 2 * np.pi)
+    smoothed = np.mod(np.arctan2(s, c), 2 * np.pi)
+    return np.where(np.abs(smoothed - np.pi) < np.pi / 2, smoothed, np.nan)
 
 
 def phase_diff(phase_1, phase_2):

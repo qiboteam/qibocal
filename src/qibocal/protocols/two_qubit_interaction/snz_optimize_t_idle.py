@@ -16,7 +16,7 @@ from ..utils import table_dict, table_html
 from .snz_optimize import (
     SNZFinetuningResults,
 )
-from .utils import best_snz_point, fit_virtualz, order_pair, smooth_phase
+from .utils import best_snz_point, fit_virtualz, order_pair, pi_contour_z
 from .virtual_z_phases import create_sequence
 
 
@@ -347,7 +347,7 @@ def _plot(
             col=2,
         )
 
-        smoothed = smooth_phase(angles)
+        contour_z = pi_contour_z(angles)
         for i in range(2):
             if target in fit.best_amplitude:
                 fig.add_trace(
@@ -365,9 +365,7 @@ def _plot(
                 )
             fig.add_trace(
                 go.Contour(
-                    # mask values far from pi so no contour is drawn where the phase
-                    # wraps 2*pi -> 0
-                    z=np.where(np.abs(smoothed - np.pi) < np.pi / 2, smoothed, np.nan),
+                    z=contour_z,
                     x=data.amplitudes,
                     y=data.t_idles,
                     contours={
