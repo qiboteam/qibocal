@@ -69,65 +69,33 @@ The probe is a rectangular pulse of ``probe_duration``, with the amplitude of th
 calibrated readout of each target, unless ``probe_amplitude`` is given. A much stronger
 probe may saturate the readout chain, especially with several targets multiplexed.
 
-Before sweeping the pump parameters, a reference scan measures the readout signal
-with the TWPA pump off (its power lowered to ``PUMP_OFF_POWER``, or to the
-``off_power`` parameter). The reference uses the same probe
-frequencies, pulse duration, amplitude, and acquisition settings as the subsequent
-pump sweep: one reference measurement per target at its calibrated readout frequency
-by default, or one per target for each frequency listed in ``probes``.
-Since its signal is unamplified, and any fluctuation would shift the whole gain map,
-the reference is acquired with ``reference_nshots`` shots (2000 by default), usually
-more than the ``nshots`` of the sweep, at a small cost, being a single point per probe.
-Its single shots are acquired, and normalized by their power, i.e. by their root mean
-square :math:`|IQ_{\mathrm{off}, p}| = \langle |IQ|^2 \rangle^{1/2}`, rather than by the
-magnitude of their average. The gain of each probe :math:`p` is computed with respect to
-its own reference
+Before sweeping the pump parameters, a reference measures the readout signal with the
+TWPA pump off (its power lowered to ``off_power``), with the same probes and
+acquisition settings, and ``reference_nshots`` single shots. The gain of each probe
+:math:`p` is computed with respect to its own reference, i.e. the root mean square of
+those shots,
 
 .. math::
 
-    G_p(f, o) = 20 \log_{10} \frac{|IQ_{\mathrm{on}, p}(f, o)|}{|IQ_{\mathrm{off}, p}|},
+    G_p(f, o) = 20 \log_{10} \frac{|IQ_{\mathrm{on}, p}(f, o)|}
+                                  {\langle |IQ_{\mathrm{off}, p}|^2 \rangle^{1/2}},
 
-where :math:`f` and :math:`o` are the pump frequency and offset. This reference
-normalizes the amplified signal to the unamplified readout signal.
+where :math:`f` and :math:`o` are the pump frequency and offset. For a phase-coherent
+pump-off readout, this is the magnitude of the averaged shots. Otherwise, the gain is
+not the amplification, as reported, and the improvement of the readout is to be
+quantified by the signal-to-noise ratio of the single shots.
 
-The two references coincide if the pump-off readout is phase coherent across the shots,
-as expected for a phase-insensitive amplifier. Otherwise, the average of the shots
-underestimates the signal, and it fluctuates widely from one scan to the next, shifting
-the whole gain map: the pump may then increase the coherence of the readout rather than
-its power, and the map measures the former. The coherent fraction of the reference,
-i.e. the magnitude of the average of the shots over their root mean square, is checked,
-and a value below ``MIN_REFERENCE_COHERENCE`` is reported, since the gain then is not
-the amplification. The map still locates the pump point improving the readout, but the
-improvement is to be quantified by the signal-to-noise ratio of the single shots.
-
-The probes' gains are then aggregated in a single map, as selected by the
-``objective`` fit parameter:
-
-- ``minimum`` (default): the minimum gain across the probes,
-  :math:`\min_p G_p(f, o)`, i.e. the gain of the worst probe, which is the one limiting
-  a multiplexed readout;
-- ``average``: the ratio of the probe-averaged magnitudes,
-
-  .. math::
-
-      G(f, o) = 20 \log_{10} \left(
-          \frac{\langle |IQ_{\mathrm{on}}(f, o)| \rangle_{\mathrm{probes}}}
-               {\langle |IQ_{\mathrm{off}}| \rangle_{\mathrm{probes}}}
-      \right),
-
-  which is not the average of the probes' gains, and it is dominated by the probes
-  with the largest signal.
-
-With a single probe, the two coincide. The operating point maximizes the selected
-map, over a neighbourhood of each point (cf. the ``neighbourhood`` fit parameter).
-The report shows the selected map, and with several probes also the other aggregated
-one, and the maps of each probe.
+The probes' gains are aggregated in a single map, as selected by the ``objective`` fit
+parameter: by default their minimum, :math:`\min_p G_p(f, o)`, i.e. the gain of the
+worst probe, which limits a multiplexed readout, or ``average``, the ratio of the
+probe-averaged magnitudes with and without pump, dominated by the probes with the
+largest signal. The operating point maximizes this map over a neighbourhood of each
+point (cf. the ``neighbourhood`` fit parameter). With several probes, the report also
+shows the map of each of them.
 
 The probes aggregated are all the ones amplified by the same TWPA pump, i.e. those of
-all the targets sharing it. This is the case also when ``probes`` is omitted: the
-readout frequencies of the targets on a pump are aggregated together, and a single
-operating point is selected for the pump, and applied to all of them. The gain maps
-and the results are reported for the first of those targets only.
+all the targets sharing it: a single operating point is selected for the pump, and
+applied to all of them.
 
 By default, when the ``probes`` parameter is omitted, the protocol performs only a
 **single acquisition run** (a single execution for the reference scan, and a further
@@ -139,8 +107,6 @@ multiplexed characterization at the operational frequencies of all selected targ
 When a discrete list of probe frequencies is provided in ``probes``, the protocol
 instead evaluates each probe frequency in a loop, applying each frequency across all
 target probe lines.
-Gain computation raises an error if a target's TWPA-off reference magnitudes are
-non-finite or close to zero, since they cannot provide a reliable normalization.
 
 .. note::
 
