@@ -373,7 +373,7 @@ def _plot(
                         "end": np.pi,
                         "coloring": "none",
                         "showlines": True,
-                        "showlabels": True,
+                        "showlabels": False,
                     },
                     line={"color": "yellow", "width": 1},
                     name="Pi contour",
