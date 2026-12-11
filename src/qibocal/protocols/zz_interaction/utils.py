@@ -115,17 +115,18 @@ def coupling_strength(
         term1 = 1 / (detuning - anharmonicity2)
         term2 = 1 / (detuning + anharmonicity1)
         denominator = term1 - term2
-        # an infinite term gives g = 0, which the final finiteness check would accept
-        if np.isinf(denominator):
-            raise ValueError("Detuning at a resonance with the anharmonicities")
 
         # here we compute coupling as a frequency and do error propagation
         coupling = np.sqrt(np.abs(zz_value / (2 * denominator)))
         error = np.abs(zz_error) / (2 * np.sqrt(2 * np.abs(denominator * zz_value)))
 
-    # the error of sqrt(|zz|) diverges at zz = 0, where it cannot be propagated
-    if not np.isfinite(coupling) or not np.isfinite(error):
-        raise ValueError("Coupling strength or its error is not finite.")
+    # g vanishes at a resonance (a diverging term), it is not finite for a vanishing
+    # denominator or non-finite inputs, and its error diverges at zz = 0
+    if not np.isfinite(coupling) or coupling <= 0 or not np.isfinite(error):
+        raise ValueError(
+            "Coupling strength or its error is not finite, or the coupling vanishes "
+            "at a resonance with the anharmonicities."
+        )
 
     return [float(coupling), float(error)]
 
