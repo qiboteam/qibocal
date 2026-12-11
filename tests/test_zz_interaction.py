@@ -123,7 +123,7 @@ def test_coupling_strength_vanishing_zz(zz):
     ],
 )
 def test_coupling_strength_resonances(omega1, omega2, alpha1, alpha2):
-    """At a resonance the coupling is undefined, and a ValueError is raised."""
+    """At a resonance a term diverges and g vanishes: a ValueError is raised."""
     with pytest.raises(ValueError, match="resonance"):
         coupling_strength(omega1, omega2, alpha1, alpha2, [50e3, 1e3])
 
