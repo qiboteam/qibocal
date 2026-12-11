@@ -16,6 +16,14 @@ from qibolab import (
 from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
+from qibocal.protocols.plotting import (
+    FREQUENCY_GHZ,
+    PHASE_RAD,
+    REFERENCE_LINE,
+    SIGNAL,
+    data_trace,
+    fit_trace,
+)
 from qibocal.protocols.utils import (
     Range,
     RangeLike,
@@ -228,10 +236,6 @@ def _fit(data: DispersiveShiftData) -> DispersiveShiftResults:
 def _plot(data: DispersiveShiftData, target: QubitId, fit: DispersiveShiftResults):
     """Plotting function for dispersive shift."""
     figures = []
-    color_map = {
-        0: "blue",
-        1: "red",
-    }
     fig = make_subplots(
         rows=1,
         cols=2,
@@ -239,7 +243,7 @@ def _plot(data: DispersiveShiftData, target: QubitId, fit: DispersiveShiftResult
         vertical_spacing=0.1,
         subplot_titles=(
             "Signal [a.u.]",
-            "phase [rad]",
+            "Phase [rad]",
         ),
     )
 
@@ -252,18 +256,13 @@ def _plot(data: DispersiveShiftData, target: QubitId, fit: DispersiveShiftResult
         frequencies = q_data.freq
         for col, y in enumerate([q_data.signal, q_data.phase], start=1):
             fig.add_trace(
-                go.Scatter(
-                    x=frequencies * scipy.constants.nano,
-                    y=y,
+                data_trace(
+                    frequencies * scipy.constants.nano,
+                    y,
+                    index=state,
                     name=f"{label} data",
                     showlegend=(col == 1),
                     legendgroup=data_group,
-                    mode="markers",
-                    marker={
-                        "color": color_map[state],
-                        "size": 5,
-                        "symbol": "circle",
-                    },
                 ),
                 row=1,
                 col=col,
@@ -276,14 +275,12 @@ def _plot(data: DispersiveShiftData, target: QubitId, fit: DispersiveShiftResult
             )
             params = fit.fitted_parameters[target][state]
             fig.add_trace(
-                go.Scatter(
-                    x=freqrange * scipy.constants.nano,
-                    y=lorentzian_with_linear_background(freqrange, *params),
+                fit_trace(
+                    freqrange * scipy.constants.nano,
+                    lorentzian_with_linear_background(freqrange, *params),
+                    index=state,
                     name=f"{label} fit",
-                    showlegend=True,
                     legendgroup=fit_group,
-                    line=go.scatter.Line(color=color_map[state]),
-                    mode="lines",
                 ),
                 row=1,
                 col=1,
@@ -298,7 +295,7 @@ def _plot(data: DispersiveShiftData, target: QubitId, fit: DispersiveShiftResult
                 x=[fit.best_freq[target] * scipy.constants.nano] * 2,
                 y=[all_signals.min(), all_signals.max()],
                 mode="lines",
-                line=go.scatter.Line(color="black", width=3, dash="dash"),
+                line=REFERENCE_LINE,
                 name="Best frequency",
                 legendgroup=bestfit_group,
                 showlegend=True,
@@ -312,7 +309,7 @@ def _plot(data: DispersiveShiftData, target: QubitId, fit: DispersiveShiftResult
                 x=[fit.best_freq[target] * scipy.constants.nano] * 2,
                 y=[all_phases.min(), all_phases.max()],
                 mode="lines",
-                line=go.scatter.Line(color="black", width=3, dash="dash"),
+                line=REFERENCE_LINE,
                 legendgroup=bestfit_group,
                 showlegend=False,
             ),
@@ -343,10 +340,10 @@ def _plot(data: DispersiveShiftData, target: QubitId, fit: DispersiveShiftResult
 
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Frequency [GHz]",
-        yaxis_title="Signal [a.u.]",
-        xaxis2_title="Frequency [GHz]",
-        yaxis2_title="Phase [rad]",
+        xaxis_title=FREQUENCY_GHZ,
+        yaxis_title=SIGNAL,
+        xaxis2_title=FREQUENCY_GHZ,
+        yaxis2_title=PHASE_RAD,
     )
 
     figures.append(fig)

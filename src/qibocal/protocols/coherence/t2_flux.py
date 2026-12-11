@@ -10,7 +10,8 @@ from qibocal.config import log
 from qibocal.protocols.ramsey.acquisition import ramsey_and_acquisition_sequence
 from qibocal.protocols.ramsey.processing import fitting
 
-from ..utils import COLORBAND, COLORBAND_LINE, HZ_TO_GHZ
+from ..plotting import FREQUENCY_GHZ, data_trace
+from ..utils import HZ_TO_GHZ
 from .t1_flux import T1FluxData, T1FluxParameters
 
 
@@ -117,34 +118,12 @@ def _plot(data: T2FluxData, target: QubitId, fit: T2FluxResults = None):
         t2s = np.array([fit.t2[target][i][0] for i in indices])
         error = np.array([fit.t2[target][i][1] for i in indices])
         detuning = np.array(data.detuning[target])[indices]
-        fig.add_traces(
-            [
-                go.Scatter(
-                    x=detuning,
-                    y=t2s,
-                    opacity=1,
-                    name="T2",
-                    showlegend=True,
-                    legendgroup="T2",
-                    mode="markers",
-                ),
-                go.Scatter(
-                    x=np.concatenate((detuning, detuning[::-1])),
-                    y=np.concatenate((t2s + error, (t2s - error)[::-1])),
-                    fill="toself",
-                    fillcolor=COLORBAND,
-                    line={"color": COLORBAND_LINE},
-                    showlegend=True,
-                    name="Errors",
-                ),
-            ]
-        )
+        fig.add_trace(data_trace(detuning, t2s, error, showlegend=True))
         fig.update_layout(
-            xaxis_title="Frequency [GHz]",
-            yaxis_title="T1 [ns]",
             yaxis={"range": [0, max(t2s) * 1.2]},
             xaxis={"range": [min(data.detuning[target]), max(data.detuning[target])]},
         )
+    fig.update_layout(xaxis_title=FREQUENCY_GHZ, yaxis_title="T2 [ns]")
     return [fig], ""
 
 

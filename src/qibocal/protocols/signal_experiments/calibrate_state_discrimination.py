@@ -9,6 +9,7 @@ from scipy.signal import butter, sosfiltfilt
 from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
+from qibocal.protocols.plotting import SIGNAL, TIME_NS, series_color
 from qibocal.protocols.utils import table_dict, table_html
 
 from .utils import _get_lo_frequency
@@ -177,12 +178,16 @@ def _plot(
                     y=data[target, state][:, path],
                     name=f"State {state} {name}",
                     mode="lines",
+                    line={
+                        "color": series_color(state),
+                        "dash": "solid" if name == "I" else "dot",
+                    },
                 )
             )
     fig.update_layout(
         title="Readout traces",
-        xaxis_title="Time (ns)",
-        yaxis_title="Signal [a.u.]",
+        xaxis_title=TIME_NS,
+        yaxis_title=SIGNAL,
     )
     figures.append(fig)
 
@@ -192,10 +197,10 @@ def _plot(
             go.Scatter(
                 x=t,
                 y=fit.data[target].real,
-                opacity=1,
                 name="Real",
                 showlegend=True,
                 mode="lines",
+                line={"color": series_color(0)},
             )
         )
 
@@ -203,17 +208,17 @@ def _plot(
             go.Scatter(
                 x=t,
                 y=fit.data[target].imag,
-                opacity=1,
                 name="Imaginary",
                 showlegend=True,
                 mode="lines",
+                line={"color": series_color(1)},
             )
         )
 
         fig.update_layout(
             showlegend=True,
             title="Optimal integration kernel",
-            xaxis_title="Time (ns)",
+            xaxis_title=TIME_NS,
             yaxis_title="Normalized weight",
         )
 

@@ -27,6 +27,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.config import log
 
+from ..plotting import PROB_EXCITED, data_trace, fit_trace
 from ..utils import table_dict, table_html
 
 __all__ = ["qubit_vz"]
@@ -195,22 +196,11 @@ def _plot(data: QubitVzData, target: QubitId, fit: QubitVzResults = None):
     phi = data[target].phi
     prob = data[target].prob
 
-    fig = go.Figure(
-        [
-            go.Scatter(
-                x=phi,
-                y=prob,
-                opacity=1,
-                name="Raw data",
-                showlegend=True,
-                mode="markers",
-            ),
-        ]
-    )
+    fig = go.Figure([data_trace(phi, prob)])
     fig.update_layout(
         showlegend=True,
         xaxis_title="Phi [rad]",
-        yaxis_title="Excited state probability",
+        yaxis_title=PROB_EXCITED,
     )
 
     figures.append(fig)
@@ -218,15 +208,7 @@ def _plot(data: QubitVzData, target: QubitId, fit: QubitVzResults = None):
     if fit is not None:
         phi = data[target].phi
         params = fit.fitted_parameters[target]
-        fig.add_trace(
-            go.Scatter(
-                x=phi,
-                y=_fit_function(phi, *params),
-                name="Fit",
-                mode="lines",
-                marker_color="rgb(255, 130, 67)",
-            ),
-        )
+        fig.add_trace(fit_trace(phi, _fit_function(phi, *params)))
 
         fitting_report = table_html(
             table_dict(

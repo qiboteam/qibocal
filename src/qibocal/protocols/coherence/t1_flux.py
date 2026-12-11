@@ -10,7 +10,8 @@ from qibocal.calibration import CalibrationPlatform
 from qibocal.result import probability
 
 from ...config import log
-from ..utils import COLORBAND, COLORBAND_LINE, HZ_TO_GHZ
+from ..plotting import FREQUENCY_GHZ, data_trace
+from ..utils import HZ_TO_GHZ
 from .t1_signal import t1_sequence
 from .utils import single_exponential_fit
 
@@ -165,34 +166,12 @@ def _plot(data: T1FluxData, target: QubitId, fit: T1FluxResults | None = None):
         error = np.array([fit.t1[target][i][1] for i in indices])
         detuning = np.array(data.detuning[target])[indices]
 
-        fig.add_traces(
-            [
-                go.Scatter(
-                    x=detuning,
-                    y=t1s,
-                    opacity=1,
-                    name="T1",
-                    showlegend=True,
-                    legendgroup="T1",
-                    mode="markers",
-                ),
-                go.Scatter(
-                    x=np.concatenate((detuning, detuning[::-1])),
-                    y=np.concatenate((t1s + error, (t1s - error)[::-1])),
-                    fill="toself",
-                    fillcolor=COLORBAND,
-                    line={"color": COLORBAND_LINE},
-                    showlegend=True,
-                    name="Errors",
-                ),
-            ]
-        )
+        fig.add_trace(data_trace(detuning, t1s, error, showlegend=True))
         fig.update_layout(
-            xaxis_title="Frequency [GHz]",
-            yaxis_title="T1 [ns]",
             yaxis={"range": [0, max(t1s) * 1.2]},
             xaxis={"range": [min(data.detuning[target]), max(data.detuning[target])]},
         )
+    fig.update_layout(xaxis_title=FREQUENCY_GHZ, yaxis_title="T1 [ns]")
     return [fig], ""
 
 

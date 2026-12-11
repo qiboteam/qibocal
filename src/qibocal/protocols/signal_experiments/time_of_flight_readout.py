@@ -7,6 +7,7 @@ from qibolab import AcquisitionType, AveragingMode, Pulse, PulseSequence, Rectan
 
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
+from qibocal.protocols.plotting import REFERENCE_LINE, SIGNAL, TIME_NS, data_trace
 from qibocal.protocols.utils import table_dict, table_html
 from qibocal.result import magnitude
 from qibocal.update import replace
@@ -164,21 +165,10 @@ def _plot(
     fig = go.Figure()
     time = np.arange(len(data.data[target])) / data.sampling_rate + MINIMUM_TOF
 
-    fig.add_trace(
-        go.Scatter(
-            x=time,
-            y=magnitude(data.data[target]),
-            mode="markers",
-        ),
-    )
+    fig.add_trace(data_trace(time, magnitude(data.data[target])))
 
     if fit is not None:
-        fig.add_vline(
-            x=fit.time_of_flights[target],
-            line_width=2,
-            line_dash="dash",
-            line_color="grey",
-        )
+        fig.add_vline(x=fit.time_of_flights[target], line=REFERENCE_LINE)
         fitting_report = table_html(
             table_dict(
                 target,
@@ -195,8 +185,8 @@ def _plot(
             )
         )
     fig.update_layout(
-        xaxis_title="Time [ns]",
-        yaxis_title="Signal [a.u.]",
+        xaxis_title=TIME_NS,
+        yaxis_title=SIGNAL,
     )
 
     figures.append(fig)

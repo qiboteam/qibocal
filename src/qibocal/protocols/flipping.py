@@ -17,6 +17,7 @@ from qibocal.protocols.utils import (
     table_html,
 )
 
+from .plotting import PROB_EXCITED, data_trace, fit_trace
 from .utils import chi2_reduced
 
 __all__ = ["flipping"]
@@ -292,13 +293,8 @@ def _plot(data: FlippingData, target: QubitId, fit: FlippingResults | None = Non
     error_bars = qubit_data["error"]
 
     fig.add_trace(
-        go.Scatter(
-            x=qubit_data["flips"],
-            y=qubit_data["prob"],
-            error_y={"type": "data", "array": error_bars},
-            name="Data",
-            showlegend=True,
-            mode="markers",
+        data_trace(
+            qubit_data["flips"], qubit_data["prob"], error_bars, showlegend=True
         ),
     )
 
@@ -310,9 +306,9 @@ def _plot(data: FlippingData, target: QubitId, fit: FlippingResults | None = Non
         )
 
         fig.add_trace(
-            go.Scatter(
-                x=flips_range,
-                y=flipping_fit(
+            fit_trace(
+                flips_range,
+                flipping_fit(
                     flips_range,
                     float(fit.fitted_parameters[target][0]),
                     float(fit.fitted_parameters[target][1]),
@@ -320,8 +316,6 @@ def _plot(data: FlippingData, target: QubitId, fit: FlippingResults | None = Non
                     float(fit.fitted_parameters[target][3]),
                     float(fit.fitted_parameters[target][4]),
                 ),
-                name="Fit",
-                mode="lines",
             ),
         )
         fitting_report = table_html(
@@ -347,7 +341,7 @@ def _plot(data: FlippingData, target: QubitId, fit: FlippingResults | None = Non
     fig.update_layout(
         showlegend=True,
         xaxis_title="Flips",
-        yaxis_title="Excited State Probability",
+        yaxis_title=PROB_EXCITED,
     )
 
     figures.append(fig)

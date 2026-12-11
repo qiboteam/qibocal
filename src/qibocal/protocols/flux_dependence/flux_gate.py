@@ -18,10 +18,9 @@ from qibolab import (
 )
 
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
+from qibocal.protocols.plotting import PROB_EXCITED, TIME_NS, data_trace, fit_trace
 from qibocal.protocols.ramsey.processing import fitting, ramsey_fit
 from qibocal.protocols.utils import (
-    COLORBAND,
-    COLORBAND_LINE,
     GHZ_TO_HZ,
     table_dict,
     table_html,
@@ -168,39 +167,13 @@ def _plot(data: FluxGateData, fit: FluxGateResults, target: QubitId):
     fig = go.Figure()
     fitting_report = ""
     qubit_data = data[target]
-    duration = qubit_data.duration
-    prob = qubit_data.prob_1
-    error = qubit_data.error
     fig.add_trace(
-        go.Scatter(
-            x=qubit_data.duration,
-            y=qubit_data.prob_1,
-            name="Data",
-            mode="markers",
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=np.concatenate((duration, duration[::-1])),
-            y=np.concatenate((prob + error, (prob - error)[::-1])),
-            fill="toself",
-            fillcolor=COLORBAND,
-            line={"color": COLORBAND_LINE},
-            showlegend=True,
-            name="Errors",
-        )
+        data_trace(qubit_data.duration, qubit_data.prob_1, error=qubit_data.error)
     )
 
     if fit is not None:
         x = np.linspace(np.min(qubit_data.duration), np.max(qubit_data.duration), 100)
-        fig.add_trace(
-            go.Scatter(
-                x=x,
-                y=ramsey_fit(x, *fit.fitted_parameters[target]),
-                name="Fit",
-                mode="lines",
-            )
-        )
+        fig.add_trace(fit_trace(x, ramsey_fit(x, *fit.fitted_parameters[target])))
         fitting_report = table_html(
             table_dict(
                 target,
@@ -211,8 +184,8 @@ def _plot(data: FluxGateData, fit: FluxGateResults, target: QubitId):
 
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Time [ns]",
-        yaxis_title="Excited state probability",
+        xaxis_title=TIME_NS,
+        yaxis_title=PROB_EXCITED,
     )
 
     return [fig], fitting_report

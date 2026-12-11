@@ -1,7 +1,6 @@
 from dataclasses import asdict, dataclass
 
 import numpy as np
-import plotly.graph_objects as go
 import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import AcquisitionType, AveragingMode, Parameter, PulseSequence, Sweeper
@@ -9,6 +8,13 @@ from qibolab import AcquisitionType, AveragingMode, Parameter, PulseSequence, Sw
 from qibocal import update
 from qibocal.auto.operation import Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
+from qibocal.protocols.plotting import (
+    FREQUENCY_GHZ,
+    PHASE_RAD,
+    SIGNAL,
+    data_trace,
+    fit_trace,
+)
 from qibocal.protocols.utils import (
     GHZ_TO_HZ,
     lorentzian_fit,
@@ -197,7 +203,7 @@ def _plot(
         vertical_spacing=0.1,
         subplot_titles=(
             "Signal [a.u.]",
-            "phase [rad]",
+            "Phase [rad]",
         ),
     )
     # iterate over multiple data folders
@@ -218,29 +224,26 @@ def _plot(
             (fit_data_0, fit_data_1, fit_data_2),
         )
     ):
-        opacity = 1
         frequencies = q_data.freq
         fig.add_trace(
-            go.Scatter(
-                x=frequencies * scipy.constants.nano,
-                y=q_data.signal,
-                opacity=opacity,
-                name=f"{label}",
-                showlegend=True,
-                legendgroup=f"{label}",
-                mode="markers",
+            data_trace(
+                frequencies * scipy.constants.nano,
+                q_data.signal,
+                index=i,
+                name=label,
+                legendgroup=label,
             ),
             row=1,
             col=1,
         )
         fig.add_trace(
-            go.Scatter(
-                x=frequencies * scipy.constants.nano,
-                y=q_data.phase,
-                opacity=opacity,
+            data_trace(
+                frequencies * scipy.constants.nano,
+                q_data.phase,
+                index=i,
+                name=label,
                 showlegend=False,
-                legendgroup=f"{label}",
-                mode="markers",
+                legendgroup=label,
             ),
             row=1,
             col=2,
@@ -264,11 +267,12 @@ def _plot(
                 )
             ][target]
             fig.add_trace(
-                go.Scatter(
-                    x=freqrange * scipy.constants.nano,
-                    y=lorentzian_with_linear_background(freqrange, *params),
-                    name=f"{label} Fit",
-                    mode="lines",
+                fit_trace(
+                    freqrange * scipy.constants.nano,
+                    lorentzian_with_linear_background(freqrange, *params),
+                    index=i,
+                    name=f"{label} fit",
+                    legendgroup=f"{label} fit",
                 ),
                 row=1,
                 col=1,
@@ -294,10 +298,10 @@ def _plot(
         )
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Frequency [GHz]",
-        yaxis_title="Signal [a.u.]",
-        xaxis2_title="Frequency [GHz]",
-        yaxis2_title="Phase [rad]",
+        xaxis_title=FREQUENCY_GHZ,
+        yaxis_title=SIGNAL,
+        xaxis2_title=FREQUENCY_GHZ,
+        yaxis2_title=PHASE_RAD,
     )
 
     figures.append(fig)

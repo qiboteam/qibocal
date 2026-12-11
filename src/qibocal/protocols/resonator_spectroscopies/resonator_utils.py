@@ -1,7 +1,6 @@
 import logging
 
 import numpy as np
-import plotly.graph_objects as go
 import scipy.constants
 from numpy.typing import NDArray
 from plotly.subplots import make_subplots
@@ -11,6 +10,7 @@ from scipy.optimize import leastsq, minimize
 
 from qibocal.auto.operation import Results
 
+from ..plotting import FREQUENCY_GHZ, PHASE_RAD, SIGNAL, data_trace, fit_trace
 from ..utils import (
     DELAY_FIT_PERCENTAGE,
     DISTANCE_XY,
@@ -143,28 +143,24 @@ def spectroscopy_plot(data, qubit, fit: Results = None):
 
     phase = qubit_data.phase
     fig.add_trace(
-        go.Scatter(
-            x=frequencies * scipy.constants.nano,
-            y=signal,
-            opacity=1,
-            name="Frequency",
-            showlegend=True,
-            legendgroup="Frequency",
-            mode="markers",
+        data_trace(
+            frequencies * scipy.constants.nano,
+            signal,
+            index=0,
+            name="Signal",
+            legendgroup="Signal",
         ),
         row=1,
         col=1,
     )
 
     fig.add_trace(
-        go.Scatter(
-            x=frequencies * scipy.constants.nano,
-            y=phase,
-            opacity=1,
+        data_trace(
+            frequencies * scipy.constants.nano,
+            phase,
+            index=1,
             name="Phase",
-            showlegend=True,
             legendgroup="Phase",
-            mode="markers",
         ),
         row=1,
         col=2,
@@ -179,11 +175,12 @@ def spectroscopy_plot(data, qubit, fit: Results = None):
     if fit is not None:
         params = fit.fitted_parameters[qubit]
         fig.add_trace(
-            go.Scatter(
-                x=freqrange * scipy.constants.nano,
-                y=lorentzian_with_linear_background(freqrange, *params),
-                name="Fit",
-                mode="lines",
+            fit_trace(
+                freqrange * scipy.constants.nano,
+                lorentzian_with_linear_background(freqrange, *params),
+                index=0,
+                name="Signal fit",
+                legendgroup="Signal",
             ),
             row=1,
             col=1,
@@ -210,10 +207,10 @@ def spectroscopy_plot(data, qubit, fit: Results = None):
 
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Frequency [GHz]",
-        yaxis_title="Signal [a.u.]",
-        xaxis2_title="Frequency [GHz]",
-        yaxis2_title="Phase [rad]",
+        xaxis_title=FREQUENCY_GHZ,
+        yaxis_title=SIGNAL,
+        xaxis2_title=FREQUENCY_GHZ,
+        yaxis2_title=PHASE_RAD,
     )
     figures.append(fig)
 
@@ -243,16 +240,11 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
     phase = np.unwrap(phase)  # TODO: move phase unwrapping in qibolab
     s21_raw = np.abs(signal) * np.exp(1j * phase)
     fig_raw.add_trace(
-        go.Scatter(
-            x=np.real(s21_raw),
-            y=np.imag(s21_raw),
-            mode="markers",
-            marker={
-                "size": 4,
-            },
-            opacity=1,
+        data_trace(
+            np.real(s21_raw),
+            np.imag(s21_raw),
+            index=0,
             name="S21",
-            showlegend=True,
             legendgroup="S21",
         ),
         row=1,
@@ -260,16 +252,11 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
     )
 
     fig_raw.add_trace(
-        go.Scatter(
-            x=frequencies * scipy.constants.nano,
-            y=signal,
-            mode="markers",
-            marker={
-                "size": 4,
-            },
-            opacity=1,
+        data_trace(
+            frequencies * scipy.constants.nano,
+            signal,
+            index=1,
             name="Magnitude",
-            showlegend=True,
             legendgroup="Magnitude",
         ),
         row=1,
@@ -277,16 +264,11 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
     )
 
     fig_raw.add_trace(
-        go.Scatter(
-            x=frequencies * scipy.constants.nano,
-            y=phase,
-            mode="markers",
-            marker={
-                "size": 4,
-            },
-            opacity=1,
+        data_trace(
+            frequencies * scipy.constants.nano,
+            phase,
+            index=2,
             name="Phase",
-            showlegend=True,
             legendgroup="Phase",
         ),
         row=2,
@@ -304,32 +286,34 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
         s21_fitted = s21(freqrange, *params)
 
         fig_raw.add_trace(
-            go.Scatter(
-                x=np.real(s21_fitted),
-                y=np.imag(s21_fitted),
-                opacity=1,
-                name="S21 Fit",
-                mode="lines",
+            fit_trace(
+                np.real(s21_fitted),
+                np.imag(s21_fitted),
+                index=0,
+                name="S21 fit",
+                legendgroup="S21",
             ),
             row=1,
             col=1,
         )
         fig_raw.add_trace(
-            go.Scatter(
-                x=freqrange * scipy.constants.nano,
-                y=np.abs(s21_fitted),
-                name="Magnitude Fit",
-                mode="lines",
+            fit_trace(
+                freqrange * scipy.constants.nano,
+                np.abs(s21_fitted),
+                index=1,
+                name="Magnitude fit",
+                legendgroup="Magnitude",
             ),
             row=1,
             col=2,
         )
         fig_raw.add_trace(
-            go.Scatter(
-                x=freqrange * scipy.constants.nano,
-                y=np.unwrap(np.angle(s21_fitted)),
-                name="Phase Fit",
-                mode="lines",
+            fit_trace(
+                freqrange * scipy.constants.nano,
+                np.unwrap(np.angle(s21_fitted)),
+                index=2,
+                name="Phase fit",
+                legendgroup="Phase",
             ),
             row=2,
             col=2,
@@ -388,16 +372,11 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
         )
 
         fig_calibrated.add_trace(
-            go.Scatter(
-                x=np.real(s21_calibrated),
-                y=np.imag(s21_calibrated),
-                mode="markers",
-                marker={
-                    "size": 4,
-                },
-                opacity=1,
+            data_trace(
+                np.real(s21_calibrated),
+                np.imag(s21_calibrated),
+                index=0,
                 name="S21",
-                showlegend=True,
                 legendgroup="S21",
             ),
             row=1,
@@ -405,16 +384,11 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
         )
 
         fig_calibrated.add_trace(
-            go.Scatter(
-                x=frequencies * scipy.constants.nano,
-                y=np.abs(s21_calibrated),
-                mode="markers",
-                marker={
-                    "size": 4,
-                },
-                opacity=1,
+            data_trace(
+                frequencies * scipy.constants.nano,
+                np.abs(s21_calibrated),
+                index=1,
                 name="Transmission",
-                showlegend=True,
                 legendgroup="Transmission",
             ),
             row=1,
@@ -422,16 +396,11 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
         )
 
         fig_calibrated.add_trace(
-            go.Scatter(
-                x=frequencies * scipy.constants.nano,
-                y=np.unwrap(np.angle(s21_calibrated)),
-                mode="markers",
-                marker={
-                    "size": 4,
-                },
-                opacity=1,
+            data_trace(
+                frequencies * scipy.constants.nano,
+                np.unwrap(np.angle(s21_calibrated)),
+                index=2,
                 name="Phase",
-                showlegend=True,
                 legendgroup="Phase",
             ),
             row=2,
@@ -447,32 +416,34 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
             freqrange, params[0], params[1], params[2], params[3]
         )
         fig_calibrated.add_trace(
-            go.Scatter(
-                x=np.real(s21_calibrated_fitted),
-                y=np.imag(s21_calibrated_fitted),
-                opacity=1,
-                name="S21 Fit",
-                mode="lines",
+            fit_trace(
+                np.real(s21_calibrated_fitted),
+                np.imag(s21_calibrated_fitted),
+                index=0,
+                name="S21 fit",
+                legendgroup="S21",
             ),
             row=1,
             col=1,
         )
         fig_calibrated.add_trace(
-            go.Scatter(
-                x=freqrange * scipy.constants.nano,
-                y=np.abs(s21_calibrated_fitted),
-                name="Transmission Fit",
-                mode="lines",
+            fit_trace(
+                freqrange * scipy.constants.nano,
+                np.abs(s21_calibrated_fitted),
+                index=1,
+                name="Transmission fit",
+                legendgroup="Transmission",
             ),
             row=1,
             col=2,
         )
         fig_calibrated.add_trace(
-            go.Scatter(
-                x=freqrange * scipy.constants.nano,
-                y=np.unwrap(np.angle(s21_calibrated_fitted)),
-                name="Phase Fit",
-                mode="lines",
+            fit_trace(
+                freqrange * scipy.constants.nano,
+                np.unwrap(np.angle(s21_calibrated_fitted)),
+                index=2,
+                name="Phase fit",
+                legendgroup="Phase",
             ),
             row=2,
             col=2,
@@ -485,10 +456,10 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
             showlegend=True,
             xaxis_title="Real [a.u.]",
             yaxis_title="Imaginary [a.u.]",
-            xaxis2_title="",
+            xaxis2_title=FREQUENCY_GHZ,
             yaxis2_title="Transmission [a.u.]",
-            xaxis3_title="Frequency [GHz]",
-            yaxis3_title="Phase [rad]",
+            xaxis3_title=FREQUENCY_GHZ,
+            yaxis3_title=PHASE_RAD,
         )
         figures.append(fig_calibrated)
 
@@ -499,10 +470,10 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
         showlegend=True,
         xaxis_title="Real [a.u.]",
         yaxis_title="Imaginary [a.u.]",
-        xaxis2_title="",
+        xaxis2_title=FREQUENCY_GHZ,
         yaxis2_title="Magnitude [a.u.]",
-        xaxis3_title="Frequency [GHz]",
-        yaxis3_title="Phase [rad]",
+        xaxis3_title=FREQUENCY_GHZ,
+        yaxis3_title=PHASE_RAD,
     )
     figures.append(fig_raw)
     figures.reverse()

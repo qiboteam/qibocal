@@ -9,6 +9,7 @@ from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 from qibocal.result import collect, magnitude, unpack
 
+from ..plotting import SIGNAL
 from .acquisition import (
     RamseyData,
     RamseyParameters,
@@ -141,7 +142,7 @@ def _plot(
         signal=data.qubit_signal(target),
         target=target,
         fit=fit,
-        yaxis_title="Signal [a.u.]",
+        yaxis_title=SIGNAL,
     )
 
 

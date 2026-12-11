@@ -85,7 +85,11 @@ def _acquisition(
 
 def _plot(data: ReadoutData, fit: ReadoutResults, target: QubitId):
     """Plotting function for Optimization RO frequency"""
-    return readout_plot(data, fit, target, "Frequency [Hz]")
+    figures, fitting_report = readout_plot(data, fit, target, "frequency [Hz]")
+    # data are in Hz: SI ticks (e.g. 7.4G) instead of plotly's default (7.4B)
+    for fig in figures:
+        fig.update_xaxes(exponentformat="SI")
+    return figures, fitting_report
 
 
 def _update(results: ReadoutResults, platform: CalibrationPlatform, target: QubitId):
