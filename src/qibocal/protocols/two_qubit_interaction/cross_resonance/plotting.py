@@ -11,6 +11,7 @@ from qibocal.protocols.utils import (
     table_html,
 )
 
+from ...plotting import REFERENCE_LINE, data_trace, fit_trace
 from . import fitting
 from .cr_parent_classes import (
     Basis,
@@ -51,38 +52,29 @@ def tomography_cr_plot(
     for i, basis in enumerate(Basis):
         for setup in SetControl:
             pair_data = data.data[target[0], target[1], basis, setup]
+            index = 0 if setup is SetControl.Id else 1
             fig.add_trace(
-                go.Scatter(
-                    x=pair_data.x,
-                    y=pair_data.prob_target,
-                    name=f"Target when Control at {0 if setup is SetControl.Id else 1}",
+                data_trace(
+                    pair_data.x,
+                    pair_data.prob_target,
+                    pair_data.error_target,
+                    index=index,
+                    name=f"Target when Control at {index}",
                     showlegend=basis is Basis.Z,
-                    legendgroup=f"Target when Control at {0 if setup is SetControl.Id else 1}",
-                    mode="markers",
-                    marker={"color": "blue" if setup is SetControl.Id else "red"},
-                    error_y={
-                        "type": "data",
-                        "array": pair_data.error_target,
-                        "visible": True,
-                    },
+                    legendgroup=f"Target when Control at {index}",
                 ),
                 row=i + 1,
                 col=1,
             )
             fig.add_trace(
-                go.Scatter(
-                    x=pair_data.x,
-                    y=pair_data.prob_control,
-                    name=f"Control in {0 if setup is SetControl.Id else 1}",
+                data_trace(
+                    pair_data.x,
+                    pair_data.prob_control,
+                    pair_data.error_control,
+                    index=index,
+                    name=f"Control in {index}",
                     showlegend=basis is Basis.Z,
-                    legendgroup=f"Control in {0 if setup is SetControl.Id else 1}",
-                    mode="markers",
-                    marker={"color": "blue" if setup is SetControl.Id else "red"},
-                    error_y={
-                        "type": "data",
-                        "array": pair_data.error_control,
-                        "visible": True,
-                    },
+                    legendgroup=f"Control in {index}",
                 ),
                 row=i + 1,
                 col=2,
@@ -92,22 +84,19 @@ def tomography_cr_plot(
                     pair_data.x.min(), pair_data.x.max(), 50 * len(pair_data.x)
                 )
                 fig.add_trace(
-                    go.Scatter(
-                        x=x,
-                        y=getattr(fitting, f"pauli_{basis.name.lower()}_expectation")(
+                    fit_trace(
+                        x,
+                        getattr(fitting, f"pauli_{basis.name.lower()}_expectation")(
                             x,
                             wx=fit.fitted_parameters[target[0], target[1], setup][0],
                             wy=fit.fitted_parameters[target[0], target[1], setup][1],
                             wz=fit.fitted_parameters[target[0], target[1], setup][2],
                             gamma=fit.fitted_parameters[target[0], target[1], setup][3],
                         ),
-                        name=f"Simultaneous Fit of target when control at {0 if setup is SetControl.Id else 1}",
+                        index=index,
+                        name=f"Simultaneous Fit of target when control at {index}",
                         showlegend=basis is Basis.Z,
-                        legendgroup=f"Simultaneous Fit target when control at {0 if setup is SetControl.Id else 1}",
-                        mode="lines",
-                        line={
-                            "color": "green" if setup is SetControl.Id else "orange",
-                        },
+                        legendgroup=f"Simultaneous Fit target when control at {index}",
                     ),
                     row=i + 1,
                     col=1,
@@ -127,7 +116,7 @@ def tomography_cr_plot(
                                 1.2,
                             ],
                             mode="lines",
-                            line=go.scatter.Line(color="orange", width=3, dash="dash"),
+                            line=REFERENCE_LINE,
                             name=annotation,
                             showlegend=False,
                             legendgroup=annotation,
@@ -142,20 +131,17 @@ def tomography_cr_plot(
         )
         fig.add_traces(
             [
-                go.Scatter(
-                    x=pair_data.x,
-                    y=y,
+                data_trace(
+                    pair_data.x,
+                    y,
+                    index=index,
                     name=f"{label} Bloch vector |R(t)|",
                     legendgroup=f"{label} Bloch vector |R(t)|",
                     showlegend=True,
-                    mode="markers",
-                    marker={
-                        "color": "green",
-                    },
                 )
-                for y, label in [
-                    (bloch_vect_targ, "Target"),
-                    (bloch_vect_ctrl, "Control"),
+                for y, label, index in [
+                    (bloch_vect_targ, "Target", 2),
+                    (bloch_vect_ctrl, "Control", 3),
                 ]
             ],
             rows=[4, 4],
@@ -165,13 +151,13 @@ def tomography_cr_plot(
         if bloch_fit_targ is not None:
             x = np.linspace(pair_data.x.min(), pair_data.x.max(), len(bloch_fit_targ))
             fig.add_trace(
-                go.Scatter(
-                    x=x,
-                    y=bloch_fit_targ,
+                fit_trace(
+                    x,
+                    bloch_fit_targ,
+                    index=2,
                     name="Fitted Bloch vector |R(t)|",
                     showlegend=True,
                     legendgroup="Fitted Bloch vector |R(t)|",
-                    mode="lines",
                 ),
                 row=4,
                 col=1,
@@ -191,7 +177,7 @@ def tomography_cr_plot(
                         1.2,
                     ],
                     mode="lines",
-                    line=go.scatter.Line(color="orange", width=3, dash="dash"),
+                    line=REFERENCE_LINE,
                     name=annotation,
                     showlegend=True,
                     legendgroup=annotation,
@@ -234,8 +220,8 @@ def cancellation_calibration_plot(
             x_title = "amplitude [a.u.]"
             tunable_params = fit.cancellation_pulse_amplitudes[target]
             plotting_line = {
-                HamiltonianTerm.IX: ["ampl_ix", "red"],
-                HamiltonianTerm.IY: ["ampl_iy", "blue"],
+                HamiltonianTerm.IX: "ampl_ix",
+                HamiltonianTerm.IY: "ampl_iy",
             }
             plotting_terms = list(plotting_line.keys())
             fig_title = "Ham terms vs Cancellation pulse " + x_title
@@ -250,8 +236,8 @@ def cancellation_calibration_plot(
                 - fit.cancellation_pulse_phases[target]["target"]
             )
             plotting_line = {
-                HamiltonianTerm.ZY: ["phi0", "red"],
-                HamiltonianTerm.IY: ["phi1", "blue"],
+                HamiltonianTerm.ZY: "phi0",
+                HamiltonianTerm.IY: "phi1",
             }
             plotting_terms = list(plotting_line.keys()) + [
                 HamiltonianTerm.IX,
@@ -268,7 +254,7 @@ def cancellation_calibration_plot(
             column_titles=[fig_title],
         )
 
-        for t in plotting_terms:
+        for index, t in enumerate(plotting_terms):
             eff_ham_term = []
             exp_sweeper = []
             for f in fit.hamiltonian_terms[target]:
@@ -277,14 +263,13 @@ def cancellation_calibration_plot(
 
             plot_row = 1 if "I" in t.name else 2
             fig.append_trace(
-                go.Scatter(
-                    x=exp_sweeper,
-                    y=eff_ham_term,
-                    opacity=1,
+                data_trace(
+                    exp_sweeper,
+                    eff_ham_term,
+                    index=index,
                     name=f"{t.name}",
                     showlegend=True,
                     legendgroup="Probability",
-                    mode="markers",
                 ),
                 row=plot_row,
                 col=1,
@@ -298,18 +283,18 @@ def cancellation_calibration_plot(
                 )
                 fit_y = fit_func(sweep_range, **fit.fitted_parameters[target][t])
                 fig.add_trace(
-                    go.Scatter(
-                        x=sweep_range,
-                        y=fit_y,
+                    fit_trace(
+                        sweep_range,
+                        fit_y,
+                        index=index,
                         name=f"{t.name} Fit",
-                        mode="lines",
                     ),
                     row=plot_row,
                     col=1,
                 )
 
                 if t in plotting_line:
-                    params_name = plotting_line[t][0]
+                    params_name = plotting_line[t]
                     fig.add_trace(
                         go.Scatter(
                             x=[tunable_params[params_name]] * 2,
@@ -318,9 +303,7 @@ def cancellation_calibration_plot(
                                 max(fit_y) + 0.1 * (max(fit_y) - min(fit_y)),
                             ],
                             mode="lines",
-                            line=go.scatter.Line(
-                                color=plotting_line[t][1], width=3, dash="dash"
-                            ),
+                            line=REFERENCE_LINE,
                             name=f"{params_name}",
                             showlegend=True,
                             legendgroup=f"{params_name}",

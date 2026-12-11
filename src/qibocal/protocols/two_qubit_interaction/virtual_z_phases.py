@@ -5,7 +5,6 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
@@ -32,6 +31,7 @@ from qibocal.protocols.utils import table_dict, table_html
 
 from ... import update
 from ...update import replace
+from ..plotting import PROB_EXCITED, data_trace, fit_trace
 from .utils import fit_sinusoid, fit_virtualz, order_pair, phase_diff, sinusoid
 
 __all__ = ["correct_virtual_z_phases", "create_sequence", "fit_sinusoid", "phase_diff"]
@@ -328,11 +328,12 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
         target_prob = pair_data[target_q, control_q, setup][0]
         control_prob = pair_data[target_q, control_q, setup][1]
         fig = fig1 if (target_q, control_q) == qubits else fig2
+        index = 0 if setup == "I" else 1
         fig.add_trace(
-            go.Scatter(
-                x=np.array(thetas),
-                y=target_prob,
-                mode="markers",
+            data_trace(
+                np.array(thetas),
+                target_prob,
+                index=index,
                 name=f"{setup} sequence",
                 legendgroup=setup,
             ),
@@ -341,12 +342,13 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
         )
 
         fig.add_trace(
-            go.Scatter(
-                x=np.array(thetas),
-                y=control_prob,
-                mode="markers",
+            data_trace(
+                np.array(thetas),
+                control_prob,
+                index=index,
                 name=f"{setup} sequence",
                 legendgroup=setup,
+                showlegend=False,
             ),
             row=1,
             col=2 if fig == fig1 else 1,
@@ -355,13 +357,15 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
             angle_range = np.linspace(thetas[0], thetas[-1], 100)
             fitted_parameters = fit.fitted_parameters[(target_q, control_q), setup]
             fig.add_trace(
-                go.Scatter(
-                    x=angle_range,
-                    y=sinusoid(
+                fit_trace(
+                    angle_range,
+                    sinusoid(
                         angle_range,
                         *fitted_parameters,
                     ),
+                    index=index,
                     name="Fit",
+                    legendgroup=setup,
                 ),
                 row=1,
                 col=1 if fig == fig1 else 2,
@@ -390,19 +394,19 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
     fig1.update_layout(
         title_text=f"Phase correction Qubit {qubits[0]}",
         showlegend=True,
-        xaxis1_title="Virtual phase[rad]",
+        xaxis1_title="Virtual phase [rad]",
         xaxis2_title="Virtual phase [rad]",
-        yaxis2={"range": [0, 1], "title": "State 1 Probability"},
-        yaxis_title="State 1 Probability",
+        yaxis2={"range": [0, 1], "title": PROB_EXCITED},
+        yaxis_title=PROB_EXCITED,
     )
 
     fig2.update_layout(
         title_text=f"Phase correction Qubit {qubits[1]}",
         showlegend=True,
-        xaxis1_title="Virtual phase[rad]",
-        xaxis2_title="Virtual phase[rad]",
-        yaxis1={"range": [0, 1], "title": "State 1 Probability"},
-        yaxis_title="State 1 Probability",
+        xaxis1_title="Virtual phase [rad]",
+        xaxis2_title="Virtual phase [rad]",
+        yaxis1={"range": [0, 1], "title": PROB_EXCITED},
+        yaxis_title=PROB_EXCITED,
     )
 
     return [fig1, fig2], "".join(fitting_report)  # target and control qubit

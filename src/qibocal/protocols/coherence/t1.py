@@ -9,7 +9,8 @@ from qibocal.auto.operation import Data, Protocol, QubitId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.result import probability
 
-from ..utils import COLORBAND, COLORBAND_LINE, table_dict, table_html
+from ..plotting import PROB_EXCITED, TIME_NS, data_trace, fit_trace
+from ..utils import table_dict, table_html
 from . import utils
 from .t1_signal import T1SignalParameters, T1SignalResults, t1_sequence, update_t1
 
@@ -110,28 +111,7 @@ def _plot(data: T1Data, target: QubitId, fit: T1Results = None):
     probs = qubit_data.prob
     error_bars = qubit_data.error
 
-    fig = go.Figure(
-        [
-            go.Scatter(
-                x=waits,
-                y=probs,
-                opacity=1,
-                name="Probability of 1",
-                showlegend=True,
-                legendgroup="Probability of 1",
-                mode="markers",
-            ),
-            go.Scatter(
-                x=np.concatenate((waits, waits[::-1])),
-                y=np.concatenate((probs + error_bars, (probs - error_bars)[::-1])),
-                fill="toself",
-                fillcolor=COLORBAND,
-                line={"color": COLORBAND_LINE},
-                showlegend=True,
-                name="Errors",
-            ),
-        ]
-    )
+    fig = go.Figure([data_trace(waits, probs, error_bars)])
 
     if fit is not None:
         waitrange = np.linspace(
@@ -141,14 +121,7 @@ def _plot(data: T1Data, target: QubitId, fit: T1Results = None):
         )
 
         params = fit.fitted_parameters[target]
-        fig.add_trace(
-            go.Scatter(
-                x=waitrange,
-                y=utils.exp_decay(waitrange, *params),
-                name="Fit",
-                mode="lines",
-            )
-        )
+        fig.add_trace(fit_trace(waitrange, utils.exp_decay(waitrange, *params)))
         fitting_report = table_html(
             table_dict(
                 target,
@@ -163,8 +136,8 @@ def _plot(data: T1Data, target: QubitId, fit: T1Results = None):
     # last part
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Time [ns]",
-        yaxis_title="Probability of State 1",
+        xaxis_title=TIME_NS,
+        yaxis_title=PROB_EXCITED,
     )
 
     figures.append(fig)

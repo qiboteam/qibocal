@@ -20,6 +20,7 @@ from qibocal.auto.transpile import (
     execute_circuits,
 )
 
+from ...plotting import REFERENCE_LINE, data_trace
 from .circuits import create_chsh_circuits
 from .utils import READOUT_BASIS, compute_chsh
 
@@ -29,6 +30,8 @@ CLASSICAL_BOUND = 2
 """Classical limit of CHSH,"""
 QUANTUM_BOUND = 2 * np.sqrt(2)
 """Quantum limit of CHSH."""
+QUANTUM_LINE = {**REFERENCE_LINE, "dash": "dot"}
+"""Reference line of the quantum limit, dotted to tell it from the classical one."""
 
 DataType = dict[QubitId, QubitId, int, tuple, str]
 FreqType = dict[int, list[dict[str, list[int]]]]
@@ -209,20 +212,20 @@ def _plot(data: CHSHData, fit: CHSHResults, target: QubitPairId):
         fig = go.Figure(layout_yaxis_range=[-3, 3])
         if fit is not None:
             fig.add_trace(
-                go.Scatter(
-                    x=data.thetas,
-                    y=fit.chsh[target[0], target[1], bell_state],
+                data_trace(
+                    data.thetas,
+                    fit.chsh[target[0], target[1], bell_state],
+                    index=0,
                     name="Bare",
-                    mode="lines",
                 )
             )
             if fit.chsh_mitigated:
                 fig.add_trace(
-                    go.Scatter(
-                        x=data.thetas,
-                        y=fit.chsh_mitigated[target[0], target[1], bell_state],
+                    data_trace(
+                        data.thetas,
+                        fit.chsh_mitigated[target[0], target[1], bell_state],
+                        index=1,
                         name="Mitigated",
-                        mode="lines",
                     )
                 )
 
@@ -231,9 +234,8 @@ def _plot(data: CHSHData, fit: CHSHResults, target: QubitPairId):
                 mode="lines",
                 x=data.thetas,
                 y=[+CLASSICAL_BOUND] * len(data.thetas),
-                line_color="gray",
+                line=REFERENCE_LINE,
                 name="Classical limit",
-                line_dash="dash",
                 legendgroup="classic",
             )
         )
@@ -243,10 +245,9 @@ def _plot(data: CHSHData, fit: CHSHResults, target: QubitPairId):
                 mode="lines",
                 x=data.thetas,
                 y=[-CLASSICAL_BOUND] * len(data.thetas),
-                line_color="gray",
+                line=REFERENCE_LINE,
                 name="Classical limit",
                 legendgroup="classic",
-                line_dash="dash",
                 showlegend=False,
             )
         )
@@ -256,7 +257,7 @@ def _plot(data: CHSHData, fit: CHSHResults, target: QubitPairId):
                 mode="lines",
                 x=data.thetas,
                 y=[+QUANTUM_BOUND] * len(data.thetas),
-                line_color="gray",
+                line=QUANTUM_LINE,
                 name="Quantum limit",
                 legendgroup="quantum",
             )
@@ -267,7 +268,7 @@ def _plot(data: CHSHData, fit: CHSHResults, target: QubitPairId):
                 mode="lines",
                 x=data.thetas,
                 y=[-QUANTUM_BOUND] * len(data.thetas),
-                line_color="gray",
+                line=QUANTUM_LINE,
                 name="Quantum limit",
                 legendgroup="quantum",
                 showlegend=False,

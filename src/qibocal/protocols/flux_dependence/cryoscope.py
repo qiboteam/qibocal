@@ -5,7 +5,6 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-import plotly.graph_objects as go
 import scipy.linalg
 import scipy.optimize
 import scipy.signal
@@ -27,6 +26,7 @@ from qibolab import (
 
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
+from qibocal.protocols.plotting import data_trace, fit_trace
 from qibocal.protocols.ramsey.processing import fitting
 from qibocal.protocols.utils import table_dict, table_html
 
@@ -688,22 +688,12 @@ def _plot(data: CryoscopeData, fit: CryoscopeResults, target: QubitId):
     duration = data.flux_pulse_durations
 
     fig.add_trace(
-        go.Scatter(
-            x=duration,
-            y=2 * data[(target, "MX")] - 1,
-            name="X",
-            mode="markers",
-        ),
+        data_trace(duration, 2 * data[(target, "MX")] - 1, index=0, name="X"),
         row=1,
         col=1,
     )
     fig.add_trace(
-        go.Scatter(
-            x=duration,
-            y=1 - 2 * data[(target, "MY")],
-            name="Y",
-            mode="markers",
-        ),
+        data_trace(duration, 1 - 2 * data[(target, "MY")], index=1, name="Y"),
         row=1,
         col=1,
     )
@@ -711,16 +701,16 @@ def _plot(data: CryoscopeData, fit: CryoscopeResults, target: QubitId):
     fitting_report = ""
     if fit is not None:
         fig.add_trace(
-            go.Scatter(
-                x=duration,
-                y=fit.step_response[target],
+            data_trace(
+                duration,
+                fit.step_response[target],
+                index=2,
                 name=(
                     "Waveform with filters applied"
                     if data.platform_filters_applied[target]
                     else "Uncorrected waveform"
                 ),
                 legendgroup="2",
-                mode="lines",
             ),
             row=2,
             col=1,
@@ -740,24 +730,24 @@ def _plot(data: CryoscopeData, fit: CryoscopeResults, target: QubitId):
                     fit.step_response[target],
                 )
                 fig.add_trace(
-                    go.Scatter(
-                        x=duration,
-                        y=iir_corrections,
+                    fit_trace(
+                        duration,
+                        iir_corrections,
+                        index=3,
                         name="IIR corrections",
                         legendgroup="2",
-                        mode="lines",
                     ),
                     row=2,
                     col=1,
                 )
 
             fig.add_trace(
-                go.Scatter(
-                    x=duration,
-                    y=all_corrections,
+                fit_trace(
+                    duration,
+                    all_corrections,
+                    index=4,
                     name="FIR + IIR corrections" if data.iir else "FIR corrections",
                     legendgroup="2",
-                    mode="lines",
                 ),
                 row=2,
                 col=1,
@@ -777,13 +767,14 @@ def _plot(data: CryoscopeData, fit: CryoscopeResults, target: QubitId):
                 )
             )
 
-        fig.update_layout(
-            showlegend=True,
-            legend_tracegroupgap=10,
-            xaxis2_title="Duration [ns]",
-            yaxis1_title="Expectation value",
-            yaxis2_title="Waveform",
-        )
+    fig.update_layout(
+        showlegend=True,
+        legend_tracegroupgap=10,
+        xaxis1_title="Duration [ns]",
+        xaxis2_title="Duration [ns]",
+        yaxis1_title="Expectation value",
+        yaxis2_title="Waveform",
+    )
 
     return [fig], fitting_report
 

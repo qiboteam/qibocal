@@ -22,6 +22,7 @@ from qibocal.protocols.ramsey.processing import fitting as ramsey_fitting
 from qibocal.protocols.ramsey.processing import ramsey_fit
 from qibocal.protocols.utils import GHZ_TO_HZ
 
+from ..plotting import PROB_EXCITED, TIME_NS
 from .utils import (
     ZZInteractionData,
     ZZInteractionParameters,
@@ -282,27 +283,28 @@ def _plot(
     )
     fitting_report = ""
 
-    if fit is not None and all(
-        term in fit.fitted_parameters[target] for term in ("I", "X")
-    ):
-        for s in ("I", "X"):
-            target_traces, spectator_trace = signal_plot(
-                signal=data.data[targ, spect, s],
-                module=ramsey_fit,
-                fit_params=fit.fitted_parameters[target][s],
-                label=s,
-            )
-            fig.add_traces(
-                target_traces + spectator_trace,
-                rows=1,
-                cols=[1] * len(target_traces) + [2],
-            )
-        fig.update_layout(showlegend=True)
-        fig.update_xaxes(title_text="Time [ns]", col=1)
-        fig.update_xaxes(title_text="Time [ns]", col=2)
-        fig.update_yaxes(title_text="Excited state probability", col=1)
-        fig.update_yaxes(title_text="Excited state probability", col=2)
+    fitted = fit is not None and all(
+        term in fit.fitted_parameters.get(target, {}) for term in ("I", "X")
+    )
+    for s in ("I", "X"):
+        target_traces, spectator_trace = signal_plot(
+            signal=data.data[targ, spect, s],
+            module=ramsey_fit,
+            fit_params=fit.fitted_parameters[target][s] if fitted else None,
+            label=s,
+        )
+        fig.add_traces(
+            target_traces + spectator_trace,
+            rows=1,
+            cols=[1] * len(target_traces) + [2],
+        )
+    fig.update_layout(showlegend=True)
+    fig.update_xaxes(title_text=TIME_NS, col=1)
+    fig.update_xaxes(title_text=TIME_NS, col=2)
+    fig.update_yaxes(title_text=PROB_EXCITED, col=1)
+    fig.update_yaxes(title_text=PROB_EXCITED, col=2)
 
+    if fitted:
         fitting_report = create_report_table(target, fit)
 
     return [fig], fitting_report

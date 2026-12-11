@@ -16,6 +16,8 @@ from qibocal.auto.operation import (
 )
 from qibocal.protocols.utils import table_dict, table_html
 
+from ..plotting import data_trace, fit_trace
+
 EPS = 1  # Hz
 """we add 1Hz when computing Delta frequency between the two qubit frequencies in order to avoid numerical error."""
 
@@ -112,51 +114,40 @@ def signal_plot(
 
     delays = np.unique(signal.delay)
 
-    signal_style = {"color": "red" if label == "I" else "blue"}
+    index = 1 if label == "X" else 0
 
     target_scatters.append(
-        go.Scatter(
-            x=delays,
-            y=signal.targ_prob,
-            error_y={
-                "type": "data",
-                "array": signal.targ_error,
-            },
-            opacity=1,
+        data_trace(
+            delays,
+            signal.targ_prob,
+            signal.targ_error,
+            index=index,
             name="Data " + label,
             showlegend=True,
             legendgroup="Data" + label,
-            mode="markers",
-            marker=signal_style,
         )
     )
 
     spectator_scatter.append(
-        go.Scatter(
-            x=delays,
-            y=signal.spect_prob,
-            error_y={
-                "type": "data",
-                "array": signal.spect_error,
-            },
-            opacity=1,
+        data_trace(
+            delays,
+            signal.spect_prob,
+            signal.spect_error,
+            index=index,
             name="Data " + label,
             showlegend=False,
             legendgroup="Data" + label,
-            mode="markers",
-            marker=signal_style,
         )
     )
 
     if fit_params is not None:
         fit_delays = np.linspace(min(delays), max(delays), 500)
         target_scatters.append(
-            go.Scatter(
-                x=fit_delays,
-                y=module(fit_delays, *fit_params),
+            fit_trace(
+                fit_delays,
+                module(fit_delays, *fit_params),
+                index=index,
                 name=f"Fit {label}",
-                mode="lines",
-                line=signal_style,
             ),
         )
 

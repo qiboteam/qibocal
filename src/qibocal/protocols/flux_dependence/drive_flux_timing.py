@@ -21,6 +21,12 @@ from scipy.special import erf
 
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
+from qibocal.protocols.plotting import (
+    PROB_EXCITED,
+    REFERENCE_LINE,
+    data_trace,
+    fit_trace,
+)
 from qibocal.protocols.utils import table_dict, table_html
 
 from .cryoscope import to_samples
@@ -262,32 +268,19 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
     fig = go.Figure()
     fitting_report = ""
     shift = data.shift
-    fig.add_trace(
-        go.Scatter(
-            x=shift,
-            y=data[target],
-            error_y={"type": "data", "array": data.error(target)},
-            name="Data",
-            mode="markers",
-        )
-    )
+    fig.add_trace(data_trace(shift, data[target], error=data.error(target)))
 
     if fit is not None and target in fit:
         x = np.linspace(min(shift), max(shift), 100)
         fig.add_trace(
-            go.Scatter(
-                x=x,
-                y=drive_flux_timing_fit(x, *fit.fitted_parameters[target]),
-                name="Fit",
-                mode="lines",
-            )
+            fit_trace(x, drive_flux_timing_fit(x, *fit.fitted_parameters[target]))
         )
         fig.add_trace(
             go.Scatter(
                 x=[fit.fitted_parameters[target][2]] * 2,
                 y=[np.min(data[target]), np.max(data[target])],
                 mode="lines",
-                line={"color": "black", "dash": "dash"},
+                line=REFERENCE_LINE,
                 name="Best alignment",
             )
         )
@@ -303,7 +296,7 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
     fig.update_layout(
         showlegend=True,
         xaxis_title="Scheduled flux pulse start relative to RX [ns]",
-        yaxis_title="Excited state probability",
+        yaxis_title=PROB_EXCITED,
     )
 
     return [fig], fitting_report

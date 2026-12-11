@@ -9,7 +9,8 @@ from qibocal.auto.operation import Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
 from ...result import probability
-from ..utils import COLORBAND, COLORBAND_LINE, table_dict, table_html
+from ..plotting import PROB_EXCITED, data_trace, fit_trace
+from ..utils import table_dict, table_html
 from . import utils
 from .t1 import CoherenceProbType, T1Data
 
@@ -135,28 +136,7 @@ def _plot(data: ZenoData, fit: ZenoResults, target: QubitId):
     error_bars = qubit_data.error
     readouts = qubit_data.wait
 
-    fig = go.Figure(
-        [
-            go.Scatter(
-                x=readouts,
-                y=probs,
-                opacity=1,
-                name="Probability of 1",
-                showlegend=True,
-                legendgroup="Probability of 1",
-                mode="markers",
-            ),
-            go.Scatter(
-                x=np.concatenate((readouts, readouts[::-1])),
-                y=np.concatenate((probs + error_bars, (probs - error_bars)[::-1])),
-                fill="toself",
-                fillcolor=COLORBAND,
-                line={"color": COLORBAND_LINE},
-                showlegend=True,
-                name="Errors",
-            ),
-        ]
-    )
+    fig = go.Figure([data_trace(readouts, probs, error_bars)])
 
     if fit is not None:
         fitting_report = ""
@@ -166,14 +146,7 @@ def _plot(data: ZenoData, fit: ZenoResults, target: QubitId):
             2 * len(qubit_data),
         )
         params = fit.fitted_parameters[target]
-        fig.add_trace(
-            go.Scatter(
-                x=waitrange,
-                y=utils.exp_decay(waitrange, *params),
-                name="Fit",
-                mode="lines",
-            )
-        )
+        fig.add_trace(fit_trace(waitrange, utils.exp_decay(waitrange, *params)))
         fitting_report = table_html(
             table_dict(
                 target,
@@ -192,7 +165,7 @@ def _plot(data: ZenoData, fit: ZenoResults, target: QubitId):
     fig.update_layout(
         showlegend=True,
         xaxis_title="Number of readouts",
-        yaxis_title="Probability of State 1",
+        yaxis_title=PROB_EXCITED,
     )
 
     figures.append(fig)

@@ -8,6 +8,7 @@ from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.randomized_benchmarking.utils import rb_acquisition
 from qibocal.protocols.utils import table_dict, table_html
 
+from ..plotting import data_trace, series_color
 from .standard_rb import RBData, StandardRBParameters
 
 __all__ = ["filtered_rb"]
@@ -88,22 +89,13 @@ def _plot(
         go.Scatter(
             x=np.hstack(raw_depths),
             y=np.hstack(raw_data),
-            line={"color": "#6597aa"},
             mode="markers",
-            marker={"opacity": 0.2, "symbol": "square"},
-            name="iterations",
+            marker={"color": series_color(0), "opacity": 0.2, "size": 4},
+            name="Iterations",
         )
     )
 
-    fig.add_trace(
-        go.Scatter(
-            x=x,
-            y=y,
-            line={"color": "#aa6464"},
-            mode="markers",
-            name="average",
-        )
-    )
+    fig.add_trace(data_trace(x, y, name="Average"))
 
     if fit is not None:
         fitting_report = table_html(
@@ -120,7 +112,7 @@ def _plot(
     fig.update_layout(
         showlegend=True,
         xaxis_title="Circuit depth",
-        yaxis_title="Survival Probability",
+        yaxis_title="Survival probability",
     )
 
     return [fig], fitting_report

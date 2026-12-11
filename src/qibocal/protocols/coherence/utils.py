@@ -6,6 +6,7 @@ from scipy.optimize import curve_fit
 from qibocal.auto.operation import QubitId
 from qibocal.config import log
 
+from ..plotting import PROB_EXCITED, TIME_NS, data_trace, fit_trace
 from ..utils import chi2_reduced, table_dict, table_html
 
 CoherenceType = np.dtype(
@@ -216,19 +217,7 @@ def plot(data, target: QubitId, fit=None) -> tuple[list[go.Figure], str]:
     probs = qubit_data.prob
     error_bars = qubit_data.error
 
-    fig = go.Figure(
-        [
-            go.Scatter(
-                x=waits,
-                y=probs,
-                error_y={"type": "data", "array": error_bars},
-                opacity=1,
-                name="Data",
-                showlegend=True,
-                mode="markers",
-            ),
-        ]
-    )
+    fig = go.Figure([data_trace(waits, probs, error_bars, showlegend=True)])
 
     if fit is not None:
         waitrange = np.linspace(
@@ -239,12 +228,7 @@ def plot(data, target: QubitId, fit=None) -> tuple[list[go.Figure], str]:
         params = fit.fitted_parameters[target]
 
         fig.add_trace(
-            go.Scatter(
-                x=waitrange,
-                y=exp_decay(waitrange, *params),
-                name="Fit",
-                mode="lines",
-            ),
+            fit_trace(waitrange, exp_decay(waitrange, *params)),
         )
         fitting_report = table_html(
             table_dict(
@@ -257,8 +241,8 @@ def plot(data, target: QubitId, fit=None) -> tuple[list[go.Figure], str]:
 
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Time [ns]",
-        yaxis_title="Excited state probability",
+        xaxis_title=TIME_NS,
+        yaxis_title=PROB_EXCITED,
     )
 
     figures.append(fig)

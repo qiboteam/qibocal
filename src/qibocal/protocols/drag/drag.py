@@ -19,6 +19,7 @@ from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 
+from ..plotting import PROB_EXCITED, data_trace, fit_trace
 from ..utils import (
     chi2_reduced,
     fallback_period,
@@ -284,16 +285,10 @@ def _plot(
     betas = qubit_data["beta"]
     fig = go.Figure(
         [
-            go.Scatter(
-                x=qubit_data["beta"],
-                y=qubit_data["prob"],
-                error_y={
-                    "type": "data",
-                    "array": qubit_data["error"],
-                    "visible": True,
-                },
-                mode="markers",
-                name="Data",
+            data_trace(
+                qubit_data["beta"],
+                qubit_data["prob"],
+                qubit_data["error"],
                 showlegend=True,
                 legendgroup="Probability",
             ),
@@ -309,12 +304,7 @@ def _plot(
         )
 
         fig.add_trace(
-            go.Scatter(
-                x=beta_range,
-                y=drag_fit(beta_range, *fit.fitted_parameters[target]),
-                name="Fit",
-                mode="lines",
-            ),
+            fit_trace(beta_range, drag_fit(beta_range, *fit.fitted_parameters[target])),
         )
         fitting_report = table_html(
             table_dict(
@@ -327,7 +317,7 @@ def _plot(
     fig.update_layout(
         showlegend=True,
         xaxis_title="Beta parameter",
-        yaxis_title="Excited state probability",
+        yaxis_title=PROB_EXCITED,
     )
 
     figures.append(fig)

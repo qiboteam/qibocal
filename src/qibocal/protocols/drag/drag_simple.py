@@ -17,6 +17,7 @@ from qibocal import update
 from qibocal.auto.operation import Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
+from ..plotting import PROB_EXCITED, data_trace, fit_trace
 from ..utils import table_dict, table_html
 from .drag import (
     DragTuningData,
@@ -207,32 +208,24 @@ def _plot(
     figures = []
     fitting_report = ""
 
-    setup_colors = {SEQUENCES[0]: "red", SEQUENCES[1]: "blue"}
-
     fig = go.Figure()
-    for setup in SEQUENCES:
+    for index, setup in enumerate(SEQUENCES):
         qubit_data = data[target, setup]
         fig.add_trace(
-            go.Scatter(
-                x=qubit_data["beta"],
-                y=qubit_data["prob"],
-                error_y={
-                    "type": "data",
-                    "array": qubit_data["error"],
-                    "visible": True,
-                    "color": setup_colors[setup],
-                },
-                mode="markers",
+            data_trace(
+                qubit_data["beta"],
+                qubit_data["prob"],
+                qubit_data["error"],
+                index=index,
                 name=f"{setup} data",
                 showlegend=True,
                 legendgroup=f"{setup} data",
-                marker={"color": setup_colors[setup]},
             )
         )
 
     # add fitting traces
     if fit is not None:
-        for setup in SEQUENCES:
+        for index, setup in enumerate(SEQUENCES):
             qubit_data = data[target, setup]
             betas = qubit_data["beta"]
             beta_range = np.linspace(
@@ -241,13 +234,12 @@ def _plot(
                 2,
             )
             fig.add_trace(
-                go.Scatter(
-                    x=beta_range,
-                    y=fit.fitted_parameters[target, setup][0] * beta_range
+                fit_trace(
+                    beta_range,
+                    fit.fitted_parameters[target, setup][0] * beta_range
                     + fit.fitted_parameters[target, setup][1],
+                    index=index,
                     name=f"{setup} fit",
-                    mode="lines",
-                    line={"color": setup_colors[setup]},
                     showlegend=True,
                     legendgroup=f"{setup} fit",
                 ),
@@ -263,7 +255,7 @@ def _plot(
     fig.update_layout(
         showlegend=True,
         xaxis_title="Beta parameter",
-        yaxis_title="Excited state probability",
+        yaxis_title=PROB_EXCITED,
     )
 
     figures.append(fig)

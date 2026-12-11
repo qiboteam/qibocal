@@ -8,6 +8,7 @@ from qibocal.auto.operation import Protocol, QubitId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 
+from ..plotting import PROB_EXCITED
 from .acquisition import (
     RamseyData,
     RamseyParameters,
@@ -134,7 +135,7 @@ def _plot(
         signal=data.data[target]["prob"],
         target=target,
         fit=fit,
-        yaxis_title="Excited state probability",
+        yaxis_title=PROB_EXCITED,
         error_bar=data.data[target]["error"],
     )
 

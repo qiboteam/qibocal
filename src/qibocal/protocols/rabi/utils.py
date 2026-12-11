@@ -6,9 +6,8 @@ from scipy.optimize import curve_fit
 from sklearn.decomposition import PCA
 
 from qibocal.auto.operation import Parameters, QubitId
+from qibocal.protocols.plotting import PROB_EXCITED, data_trace, fit_trace
 from qibocal.protocols.utils import (
-    COLORBAND,
-    COLORBAND_LINE,
     guess_period,
     plot_iq_pca,
     table_dict,
@@ -133,14 +132,13 @@ def plot(data, qubit, fit, rx90):
 
     # row 2: PCA projection along the principal axis
     fig.add_trace(
-        go.Scatter(
-            x=rabi_parameters,
-            y=pca_signal[:, 0],
-            opacity=1,
+        data_trace(
+            rabi_parameters,
+            pca_signal[:, 0],
+            index=2,
             name="First Principal Component",
             showlegend=True,
             legendgroup="PCA",
-            mode="markers",
         ),
         row=2,
         col=1,
@@ -154,12 +152,10 @@ def plot(data, qubit, fit, rx90):
         )
         params = fit.fitted_parameters[qubit]
         fig.add_trace(
-            go.Scatter(
-                x=rabi_parameter_range,
-                y=fitting(rabi_parameter_range, *params),
-                name="Fit",
-                mode="lines",
-                marker_color="rgb(255, 130, 67)",
+            fit_trace(
+                rabi_parameter_range,
+                fitting(rabi_parameter_range, *params),
+                index=2,
             ),
             row=2,
             col=1,
@@ -174,15 +170,12 @@ def plot(data, qubit, fit, rx90):
             )
         )
 
-        fig.update_layout(
-            showlegend=True,
-            xaxis_title="I [a.u.]",
-            yaxis_title="Q [a.u.]",
-            yaxis2_title="Principal Axis Signal [a.u.]",
-            xaxis2_title=title,
-        )
-
     fig.update_layout(
+        showlegend=True,
+        xaxis_title="I [a.u.]",
+        yaxis_title="Q [a.u.]",
+        yaxis2_title="Principal Axis Signal [a.u.]",
+        xaxis2_title=title,
         height=800,
     )
 
@@ -197,28 +190,7 @@ def plot_probabilities(data, qubit, fit, rx90):
     probs = qubit_data.prob
     error_bars = qubit_data.error
     rabi_parameters = getattr(qubit_data, quantity)
-    fig = go.Figure(
-        [
-            go.Scatter(
-                x=rabi_parameters,
-                y=qubit_data.prob,
-                opacity=1,
-                name="Probability",
-                showlegend=True,
-                legendgroup="Probability",
-                mode="markers",
-            ),
-            go.Scatter(
-                x=np.concatenate((rabi_parameters, rabi_parameters[::-1])),
-                y=np.concatenate((probs + error_bars, (probs - error_bars)[::-1])),
-                fill="toself",
-                fillcolor=COLORBAND,
-                line={"color": COLORBAND_LINE},
-                showlegend=True,
-                name="Errors",
-            ),
-        ]
-    )
+    fig = go.Figure([data_trace(rabi_parameters, probs, error_bars)])
 
     if fit is not None:
         rabi_parameter_range = np.linspace(
@@ -228,13 +200,7 @@ def plot_probabilities(data, qubit, fit, rx90):
         )
         params = fit.fitted_parameters[qubit]
         fig.add_trace(
-            go.Scatter(
-                x=rabi_parameter_range,
-                y=fitting(rabi_parameter_range, *params),
-                name="Fit",
-                mode="lines",
-                marker_color="rgb(255, 130, 67)",
-            ),
+            fit_trace(rabi_parameter_range, fitting(rabi_parameter_range, *params))
         )
         pulse_name = "Pi-half pulse" if rx90 else "Pi pulse"
 
@@ -250,11 +216,11 @@ def plot_probabilities(data, qubit, fit, rx90):
             )
         )
 
-        fig.update_layout(
-            showlegend=True,
-            xaxis_title=title,
-            yaxis_title="Excited state probability",
-        )
+    fig.update_layout(
+        showlegend=True,
+        xaxis_title=title,
+        yaxis_title=PROB_EXCITED,
+    )
 
     return [fig], fitting_report
 
