@@ -709,8 +709,11 @@ def _gain_figure(
     target: QubitId,
     gain: npt.NDArray,
     title: str,
+    colorscale: str = "inferno",
 ) -> go.Figure:
     """Heatmap of a gain map, with the points of maximum gain and of the fit.
+
+    `colorscale` is a Plotly one, e.g. a cyclic one for phases.
 
     To relate the dimensionless amplitude offset to the effective pump power
     in dB, a secondary vertical axis is rendered on the right edge. Its tick positions
@@ -736,7 +739,7 @@ def _gain_figure(
             x=frequencies,
             y=data.offset[target],
             z=gain,
-            colorscale="inferno",
+            colorscale=colorscale,
             # past the pump power axis, on its right
             colorbar=_colorbar(title, xpad=POWER_AXIS_WIDTH),
         ),

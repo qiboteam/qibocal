@@ -64,7 +64,10 @@ QUANTILES = (0.1, 0.5, 0.9)
 
 STATISTICS_LABELS = {
     "coherence": "Minimum coherent fraction across probes",
+    "phase_coherence": "Minimum phase coherence across probes",
     "phase_spread": "Maximum phase spread across probes [deg]",
+    "mean_phase": "Mean phase of the first probe [deg]",
+    "contrast": "Minimum radial contrast q10/q90 across probes [dB]",
     **{
         f"level_{round(100 * q)}": (
             f"Minimum {round(100 * q)}% magnitude across probes,"
@@ -73,7 +76,17 @@ STATISTICS_LABELS = {
         for q in QUANTILES
     },
 }
-"""Labels of the single shots statistics maps, aggregated across the probes."""
+"""Labels of the single shots statistics maps, aggregated across the probes.
+
+The phase coherence is the mean resultant length of the phases of the shots, which
+only drops for a random phase, unlike the coherent fraction. The mean phase shows how
+the locked state rotates across the pump landscape. The radial contrast is the ratio
+of the 10% and 90% magnitude quantiles: low for partly blocked shots, as with the pump
+off, and close to 0 dB for shots all transmitting, even with a random phase.
+"""
+
+CYCLIC_STATISTICS = {"mean_phase"}
+"""Statistics maps plotted with a cyclic colorscale."""
 
 
 @dataclass
@@ -226,15 +239,35 @@ class TwpaSnrData(TwpaFrequencyOffsetData):
         )
         return 20 * np.log10(quantiles / self.transmitting_level(qubit)[:, None])
 
+    def probe_phase_coherence(self, qubit: QubitId) -> npt.NDArray:
+        """Mean resultant length of the phases of each probe, with the pump on."""
+        return np.concatenate(
+            [np.array(self.phase_coherence[q]) for q in self.group(qubit)], axis=2
+        )
+
+    def probe_mean_phase(self, qubit: QubitId) -> npt.NDArray:
+        """Phase [deg] of the averaged shots of each probe, with the pump on."""
+        iq = np.concatenate([np.asarray(self[q]) for q in self.group(qubit)], axis=2)
+        return np.degrees(np.arctan2(iq[..., 1], iq[..., 0]))
+
+    def probe_contrast(self, qubit: QubitId) -> npt.NDArray:
+        """Ratio [dB] of the 10% and 90% magnitude quantiles of each probe."""
+        levels = self.magnitude_level(qubit)
+        return levels[..., 0] - levels[..., -1]
+
     def statistics(self, qubit: QubitId) -> dict[str, npt.NDArray]:
         """Single shots statistics maps, aggregated across the probes by the worst one.
 
-        The keys are the ones of :data:`STATISTICS_LABELS`.
+        The keys are the ones of :data:`STATISTICS_LABELS`. The mean phase is the one
+        of the first probe, since the phases of different probes are unrelated.
         """
         levels = np.min(self.magnitude_level(qubit), axis=2)
         return {
             "coherence": np.min(self.probe_coherence(qubit), axis=2),
+            "phase_coherence": np.min(self.probe_phase_coherence(qubit), axis=2),
             "phase_spread": np.max(self.probe_phase_spread(qubit), axis=2),
+            "mean_phase": self.probe_mean_phase(qubit)[..., 0],
+            "contrast": np.min(self.probe_contrast(qubit), axis=2),
             **{
                 f"level_{round(100 * q)}": levels[..., k]
                 for k, q in enumerate(QUANTILES)
@@ -393,7 +426,14 @@ def _plot(data: TwpaSnrData, fit: TwpaSnrResults | None, target: QubitId):
         )
     statistics = data.statistics(target) if data.has_statistics(target) else {}
     figures.extend(
-        _gain_figure(data, fit, target, value, STATISTICS_LABELS[key])
+        _gain_figure(
+            data,
+            fit,
+            target,
+            value,
+            STATISTICS_LABELS[key],
+            colorscale="twilight" if key in CYCLIC_STATISTICS else "inferno",
+        )
         for key, value in statistics.items()
     )
     if fit is None or target not in fit:
