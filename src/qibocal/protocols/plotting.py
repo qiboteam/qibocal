@@ -11,15 +11,6 @@ import plotly.graph_objects as go
 from numpy.typing import ArrayLike
 from plotly.colors import hex_to_rgb
 
-__all__ = [
-    "PALETTE",
-    "REFERENCE_LINE",
-    "data_trace",
-    "fit_color",
-    "fit_trace",
-    "series_color",
-]
-
 PALETTE = px.colors.qualitative.Plotly
 """Colours of data series, indexed by series (or prepared state)."""
 MARKER_SIZE = 6
