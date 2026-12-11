@@ -80,19 +80,29 @@ def phase_diff(phase_1, phase_2):
     return np.mod(phase_2 - phase_1, 2 * np.pi)
 
 
-def best_snz_point(angles, leakages, x, y):
-    """Return ``(x, y, angle, leakage)`` of the lowest-leakage grid point with an
-    angle within 10% of pi, or ``None`` if there is no such point."""
-    mask = (angles > np.pi * 0.9) & (angles < np.pi * 1.1)
-    if not mask.any():
+def best_snz_point(angles, leakages, x, y, sigma=1):
+    """Return ``(x, y, angle, leakage)`` of the grid point with the lowest estimated
+    CZ error among points with an angle within 10% of pi, or ``None`` if there is no
+    such point.
+
+    The error is the average gate infidelity of a CZ with conditional-phase error
+    ``delta = angle - pi`` and leakage ``L``, ``0.3 * (1 - cos(delta)) + L`` (both in
+    the same unit, hence weight 1). Angles (via ``cos`` and ``sin``) and leakages are
+    Gaussian-smoothed first (``sigma`` in grid points) so single noisy pixels do not
+    win. The returned angle and leakage are the raw values at that point.
+    """
+    c = gaussian_filter(np.cos(angles), sigma, mode="nearest")
+    s = gaussian_filter(np.sin(angles), sigma, mode="nearest")
+    # 1 - cos(delta) of the smoothed angle, since cos(delta) = -cos(angle)
+    error = 0.3 * (1 + c / np.hypot(c, s))
+    error += gaussian_filter(leakages, sigma, mode="nearest")
+    # smoothing can point near pi where neighbouring phases just cancel out, so the raw
+    # angle must be near pi too
+    error[np.abs(angles - np.pi) >= 0.1 * np.pi] = np.nan
+    if np.isnan(error).all():
         return None
-    i = leakages[mask].argmin()
-    return (
-        x[mask][i].item(),
-        y[mask][i].item(),
-        angles[mask][i].item(),
-        leakages[mask][i].item(),
-    )
+    i = np.unravel_index(np.nanargmin(error), error.shape)
+    return x[i].item(), y[i].item(), angles[i].item(), leakages[i].item()
 
 
 def fit_sinusoid(thetas, data):
