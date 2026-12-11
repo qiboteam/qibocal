@@ -392,7 +392,12 @@ def _plot(
                         legendgroup="Best SNZ",
                         showlegend=i == 0,
                         mode="markers",
-                        marker={"color": "#00e5ff", "size": 8},
+                        marker={
+                            "symbol": "star",
+                            "color": "#00e5ff",
+                            "size": 15,
+                            "line": {"color": "black", "width": 1.5},
+                        },
                     ),
                     row=1,
                     col=i + 1,
