@@ -75,7 +75,7 @@ def readout_frequency(
         try:
             state_frequency = platform.calibration.single_qubits[
                 target
-            ].readout.qudits_frequency[state]
+            ].resonator.qudits_frequency[state]
             if state_frequency is not None:
                 return state_frequency
         except KeyError:
