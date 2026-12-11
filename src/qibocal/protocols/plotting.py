@@ -85,8 +85,8 @@ def fit_trace(
 ) -> go.Scatter:
     """Fitted curve as a solid line, in a darker shade of the series it fits.
 
-    ``x`` should be a dense grid, so that the curve looks smooth. Add the fit after
-    its data, so that it is drawn on top of the markers. ``line`` entries override the
+    ``x`` should be a dense grid, so that the curve looks smooth. Add the fit after its
+    data, so that it is drawn on top of the markers. ``line`` entries override the
     default line style. Extra keyword arguments are passed to
     :class:`plotly.graph_objects.Scatter`.
     """
