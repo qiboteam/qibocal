@@ -187,17 +187,16 @@ def test_acquisition_and_fit(platform, tmp_path):
 
     # Test Plot with and without fit
     figs, report = _plot(data, fit_res, targets[0])
-    # minimum and average maps, and per-probe maps, since there are two probes
-    assert len(figs) == 3
+    # the optimized map, and per-probe maps, since there are two probes
+    assert len(figs) == 2
     fig = figs[0]
     assert fig.data[0].colorbar.title.text == "Minimum TWPA Gain across probes [dB]"
-    assert figs[1].data[0].colorbar.title.text == "Average TWPA Gain [dB]"
     # the targets share the pump: the probes of both are aggregated
     assert data.group(targets[0]) == targets
     assert fit_res.frequency[0] == fit_res.frequency[1]
     assert fit_res.offset[0] == fit_res.offset[1]
     labels = [f"Qubit {q} Probe {p} GHz" for q in targets for p in ("7.0000", "7.2000")]
-    assert [t.text for t in figs[2].layout.annotations][:-2] == labels
+    assert [t.text for t in figs[1].layout.annotations][:-2] == labels
     assert _plot(data, fit_res, targets[1])[0] == []
     assert fig.layout.yaxis2 is not None
     assert fig.layout.yaxis2.title.text == "Pump power [dB]"
@@ -230,7 +229,7 @@ def test_acquisition_and_fit(platform, tmp_path):
         assert "Probe" not in report
 
     figs_no_fit, report_no_fit = _plot(data, None, targets[0])
-    assert len(figs_no_fit) == 3
+    assert len(figs_no_fit) == 2
     assert (
         figs_no_fit[0].data[0].colorbar.title.text
         == "Minimum TWPA Gain across probes [dB]"
@@ -565,6 +564,7 @@ def test_null_offset_not_selected(platform):
     only_null = landscape_data(np.array([0.0]), FREQUENCIES)
     fit = _fit(only_null, TwpaFrequencyOffsetFitParameters(neighbourhood=0))
     assert fit.offset[0] == 0.0 and fit.is_candidate(0)
+    assert fit.power[0] == -np.inf
     pump = platform.channels[platform.qubits[0].acquisition].twpa_pump
     before = platform.config(pump)
     _update(fit, platform, 0)
@@ -806,8 +806,8 @@ def test_fit_minimum_across_probes():
     assert minimum.gain[0] == pytest.approx(point(minimum).min())
 
     figures, report = _plot(data, minimum, 0)
-    assert len(figures) == 3
-    assert [t.text for t in figures[2].layout.annotations][:-2] == [
+    assert len(figures) == 2
+    assert [t.text for t in figures[1].layout.annotations][:-2] == [
         "Probe 7.0000 GHz",
         "Probe 7.2000 GHz",
     ]
@@ -917,13 +917,12 @@ def test_shared_pump_fit_and_plot():
     )
 
     figures, report = _plot(data, fit, 0)
-    # minimum and average maps, and per-probe maps, across the targets on the pump
-    assert len(figures) == 3
+    # the optimized map, and per-probe maps, across the targets on the pump
+    assert len(figures) == 2
     assert figures[0].data[0].colorbar.title.text == (
         "Minimum TWPA Gain across probes [dB]"
     )
-    assert figures[1].data[0].colorbar.title.text == "Average TWPA Gain [dB]"
-    assert [t.text for t in figures[2].layout.annotations][:-2] == [
+    assert [t.text for t in figures[1].layout.annotations][:-2] == [
         "Qubit 0 readout",
         "Qubit 1 readout",
     ]
