@@ -255,8 +255,8 @@ def _fit(data: StateTomographyData) -> StateTomographyResults:
 def plot_measurements(data: StateTomographyData, target: QubitPairId):
     """Plot histogram of measurements in the 9 different basis."""
     qubit1, qubit2 = target
-    color1 = "rgba(0.1, 0.34, 0.7, 0.8)"
-    color2 = "rgba(0.7, 0.4, 0.1, 0.6)"
+    color1 = "rgba(26, 87, 179, 0.8)"
+    color2 = "rgba(179, 102, 26, 0.6)"
 
     fig = make_subplots(
         rows=3,

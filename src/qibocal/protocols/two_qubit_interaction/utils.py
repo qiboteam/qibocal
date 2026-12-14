@@ -1,5 +1,6 @@
 import numpy as np
 from qibolab import Platform
+from scipy.ndimage import gaussian_filter
 from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import QubitId, QubitPairId
@@ -55,6 +56,23 @@ def fit_flux_amplitude(matrix, amps, times):
     delta = fs[np.argmax(std)]
     index = int(np.where(np.unique(amps) == amplitude)[0][0])
     return amplitude, index, delta
+
+
+def pi_contour_z(angles, sigma=1):
+    """Prepare a 2D map of phases wrapped in [0, 2*pi) for drawing the pi contour.
+
+    The map is Gaussian-smoothed (``sigma`` in grid points) by smoothing ``cos`` and
+    ``sin`` separately and recombining, so averaging across the 2*pi -> 0 wrap is
+    correct. Values more than pi/2 away from pi are then masked with NaN, so no
+    contour is drawn where the phase wraps 2*pi -> 0.
+
+    This is only used for the contour; the plotted heatmap and the fit results use
+    the raw angles.
+    """
+    c = gaussian_filter(np.cos(angles), sigma, mode="nearest")
+    s = gaussian_filter(np.sin(angles), sigma, mode="nearest")
+    smoothed = np.mod(np.arctan2(s, c), 2 * np.pi)
+    return np.where(np.abs(smoothed - np.pi) < np.pi / 2, smoothed, np.nan)
 
 
 def phase_diff(phase_1, phase_2):

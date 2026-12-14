@@ -10,6 +10,7 @@ from typing import Any, NewType, get_args
 
 import numpy as np
 import numpy.typing as npt
+import plotly.graph_objects as go
 from qibolab import Platform, Qubit
 
 from qibocal.calibration.calibration import QubitId, QubitPairId
@@ -22,7 +23,8 @@ OperationId = NewType("OperationId", str)
 """Identifier for a calibration routine."""
 Qubits = dict[QubitId, Qubit]
 """Convenient way of passing qubit pairs in the routines."""
-
+ReportOutcome = tuple[list[go.Figure], str]
+"""Output of a protocol report, made of its figures and an HTML fitting report."""
 
 DATAFILE = "data"
 """Name of the file where data are dumped."""
@@ -254,8 +256,8 @@ class Protocol[ParametersT, FitParsT, ReportParsT, DataT, ResultsT]:
     fit: Callable[..., ResultsT] | None = None
     """Process data and produce results. Takes data and optional fit params."""
 
-    report: Callable[..., Any] | None = None
-    """Generate reports/visualizations and return their output."""
+    report: Callable[..., ReportOutcome] | None = None
+    """Generate figures and a fitting report, see :data:`ReportOutcome`."""
 
     update: Callable[..., None] | None = None
     """Update platform with results."""

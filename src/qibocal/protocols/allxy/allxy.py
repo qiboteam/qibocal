@@ -16,6 +16,8 @@ from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.update import replace
 
+from ..plotting import REFERENCE_LINE, data_trace
+
 __all__ = ["AllXYType", "allxy", "allxy_sequence", "gatelist"]
 
 
@@ -214,46 +216,24 @@ def _plot(data: AllXYData, target: QubitId, fit: AllXYResults = None):
     gates = qubit_data.gate
 
     fig.add_trace(
-        go.Scatter(
-            x=gates,
-            y=probs,
-            error_y={
-                "type": "data",
-                "array": error_bars,
-                "visible": True,
-            },
-            mode="markers",
+        data_trace(
+            gates,
+            probs,
+            error_bars,
             text=gatelist,
             textposition="bottom center",
-            name="Expectation value",
             showlegend=True,
             legendgroup="group1",
         ),
     )
 
-    fig.add_hline(
-        y=0,
-        line_width=2,
-        line_dash="dash",
-        line_color="grey",
-    )
-    fig.add_hline(
-        y=1,
-        line_width=2,
-        line_dash="dash",
-        line_color="grey",
-    )
-
-    fig.add_hline(
-        y=-1,
-        line_width=2,
-        line_dash="dash",
-        line_color="grey",
-    )
+    for y in (0, 1, -1):
+        fig.add_hline(y=y, line=REFERENCE_LINE)
 
     fig.update_layout(
         showlegend=True,
         xaxis_title="Gate sequence number",
+        xaxis_tickangle=30,
         yaxis_title="Expectation value of Z",
     )
 

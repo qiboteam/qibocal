@@ -14,6 +14,7 @@ from qibolab import (
 from qibocal.auto.operation import Data, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.fitting.classifier.qubit_fit import QubitFit
+from qibocal.protocols.plotting import data_trace
 from qibocal.protocols.utils import table_dict, table_html
 
 
@@ -190,30 +191,24 @@ def readout_plot(
     """Create an assignment-fidelity plot for a target qubit."""
 
     figures = []
-    opacity = 1
     fitting_report = None
     fig = make_subplots(
         rows=1,
         cols=1,
     )
-    if fit is not None:
-        fig.add_trace(
-            go.Scatter(
-                x=data.swept_parameter[target],
-                y=fit.measured_fidelities[target],
-                opacity=opacity,
-                showlegend=True,
-                name="Assignment Fidelities",
-                mode="markers+lines",
-            ),
-            row=1,
-            col=1,
-        )
+    # fidelities are computed at acquisition time, so they can be shown without a fit
+    fidelities = np.asarray(data.classification_info[target])[:, 0]
+    fig.add_trace(
+        data_trace(data.swept_parameter[target], fidelities),
+        row=1,
+        col=1,
+    )
 
+    if fit is not None:
         fitting_report = table_html(
             table_dict(
                 [target],
-                ["Best Readout " + label],
+                ["Best readout " + label],
                 [np.round(fit.best_swept_param[target], 4)],
             )
         )
@@ -221,7 +216,7 @@ def readout_plot(
     fig.update_layout(
         showlegend=True,
         xaxis_title="Readout " + label,
-        yaxis_title="Assignment Fidelities",
+        yaxis_title="Assignment fidelity",
     )
     figures.append(fig)
 

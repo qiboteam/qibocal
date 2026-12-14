@@ -8,6 +8,7 @@ from qibolab import AveragingMode, PulseSequence
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
+from ..plotting import REFERENCE_LINE, data_trace
 from .allxy import AllXYType, allxy_sequence, gatelist
 
 
@@ -122,10 +123,11 @@ def _plot(data: AllXYResonatorData, target: QubitId, fit: AllXYResonatorResults 
     for j, delay_param in enumerate(delay_params):
         delay_param_data = data[target, delay_param]
         fig.add_trace(
-            go.Scatter(
-                x=delay_param_data.gate,
-                y=delay_param_data.prob,
-                mode="markers",
+            data_trace(
+                delay_param_data.gate,
+                delay_param_data.prob,
+                delay_param_data.errors,
+                index=j,
                 opacity=0.5,
                 name=f"Delay {delay_param}",
                 showlegend=True,
@@ -135,25 +137,8 @@ def _plot(data: AllXYResonatorData, target: QubitId, fit: AllXYResonatorResults 
             ),
         )
 
-    fig.add_hline(
-        y=0,
-        line_width=2,
-        line_dash="dash",
-        line_color="grey",
-    )
-    fig.add_hline(
-        y=1,
-        line_width=2,
-        line_dash="dash",
-        line_color="grey",
-    )
-
-    fig.add_hline(
-        y=-1,
-        line_width=2,
-        line_dash="dash",
-        line_color="grey",
-    )
+    for y in (0, 1, -1):
+        fig.add_hline(y=y, line=REFERENCE_LINE)
 
     fig.update_layout(
         showlegend=True,

@@ -12,6 +12,7 @@ from scipy.optimize import curve_fit
 from qibocal import update
 from qibocal.auto.operation import QubitId
 from qibocal.calibration import CalibrationPlatform
+from qibocal.protocols.plotting import TIME_NS, data_trace, fit_trace
 from qibocal.protocols.utils import (
     GHZ_TO_HZ,
     angle_wrap,
@@ -168,12 +169,7 @@ def fit_plot(
 
     fit_waits = np.linspace(min(waits), max(waits), 500)
     fig.add_trace(
-        go.Scatter(
-            x=fit_waits,
-            y=ramsey_fit(fit_waits, *fit.fitted_parameters[target]),
-            name="Fit",
-            mode="lines",
-        )
+        fit_trace(fit_waits, ramsey_fit(fit_waits, *fit.fitted_parameters[target]))
     )
 
     return table_html(
@@ -206,29 +202,8 @@ def signal_plot(
 ) -> tuple[list[go.Figure], str]:
     """Create a signal scatter plot and optional fit report."""
 
-    error_y = (
-        {
-            "type": "data",
-            "array": error_bar,
-        }
-        if error_bar is not None
-        else None
-    )
-
     fitting_report = ""
-    fig = go.Figure(
-        [
-            go.Scatter(
-                x=waits,
-                y=signal,
-                error_y=error_y,
-                opacity=1,
-                name="Data",
-                showlegend=True,
-                mode="markers",
-            ),
-        ]
-    )
+    fig = go.Figure([data_trace(waits, signal, error_bar, showlegend=True)])
 
     if fit is not None:
         fitting_report = fit_plot(
@@ -240,7 +215,7 @@ def signal_plot(
 
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Time [ns]",
+        xaxis_title=TIME_NS,
         yaxis_title=yaxis_title,
     )
 

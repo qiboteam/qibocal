@@ -13,7 +13,7 @@ from qibocal.calibration import CalibrationPlatform
 
 from ..flux_dependence.cryoscope import to_samples
 from ..utils import table_dict, table_html
-from .utils import best_snz_point, fit_virtualz, order_pair
+from .utils import best_snz_point, fit_virtualz, order_pair, pi_contour_z
 from .virtual_z_phases import create_sequence
 
 
@@ -381,6 +381,7 @@ def _plot(
             col=2,
         )
 
+        contour_z = pi_contour_z(angles)
         for i in range(2):
             if target in fit.best_amplitude:
                 fig.add_trace(
@@ -391,14 +392,14 @@ def _plot(
                         legendgroup="Best SNZ",
                         showlegend=i == 0,
                         mode="markers",
-                        marker={"color": "yellow", "size": 8},
+                        marker={"color": "#00e5ff", "size": 8},
                     ),
                     row=1,
                     col=i + 1,
                 )
             fig.add_trace(
                 go.Contour(
-                    z=angles,
+                    z=contour_z,
                     x=data.amplitudes,
                     y=data.rel_amplitudes,
                     contours={
@@ -406,9 +407,9 @@ def _plot(
                         "end": np.pi,
                         "coloring": "none",
                         "showlines": True,
-                        "showlabels": True,
+                        "showlabels": False,
                     },
-                    line={"color": "yellow", "width": 1},
+                    line={"color": "#00e5ff", "width": 3},
                     name="Pi contour",
                     legendgroup="Pi contour",
                     showlegend=i == 0,
