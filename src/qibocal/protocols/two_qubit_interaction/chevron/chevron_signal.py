@@ -5,12 +5,13 @@ from dataclasses import dataclass
 import numpy as np
 from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
 
-from qibocal.auto.operation import Protocol, QubitPairId, QubitId
+from qibocal.auto.operation import Protocol, QubitId, QubitPairId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.result import magnitude
 
 from ...utils import minmax_scaling, readout_frequency
 from ..utils import order_pair
+from . import interaction_analysis as interaction
 from .chevron import (
     ChevronData,
     ChevronParameters,
@@ -19,7 +20,6 @@ from .chevron import (
     _plot,
     _update,
 )
-from . import interaction_analysis as interaction
 from .utils import chevron_sequence
 
 __all__ = ["chevron_signal"]

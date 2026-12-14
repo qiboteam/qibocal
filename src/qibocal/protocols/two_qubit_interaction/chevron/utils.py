@@ -21,11 +21,6 @@ from .interaction_analysis import (
     iswap_resonances,
 )
 
-COUPLER_PULSE_START = 0
-"""Start of coupler pulse."""
-COUPLER_PULSE_DURATION = 100
-"""Duration of coupler pulse."""
-
 
 def chevron_sequence(
     platform: CalibrationPlatform,
@@ -87,7 +82,6 @@ def chevron_sequence(
     )
     ro_low_delay = ro_high_delay = Delay(duration=flux_duration)
     dt_delay = Delay(duration=dt)
-
 
     sequence += [
         (ro_low_channel, Delay(duration=drive_duration)),
@@ -362,7 +356,9 @@ def plot_two_qubits_state_energies(
 
     def high_frequency(x):
         # detuning is fitted in GHz, hence it is converted to Hz
-        return high_f01 + np.polyval(model["flux_coefficients"], x) * scipy.constants.giga
+        return (
+            high_f01 + np.polyval(model["flux_coefficients"], x) * scipy.constants.giga
+        )
 
     if native == "iSWAP":
         resonances = iswap_resonances(model)

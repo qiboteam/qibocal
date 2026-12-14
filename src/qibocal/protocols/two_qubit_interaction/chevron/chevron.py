@@ -6,10 +6,10 @@ from typing import ClassVar, Literal
 
 import numpy as np
 import plotly.graph_objects as go
+import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
 from scipy.optimize import curve_fit
-import scipy.constants
 
 from qibocal.auto.operation import (
     DATAFILE,
