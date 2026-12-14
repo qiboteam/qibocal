@@ -1,17 +1,25 @@
 from typing import Literal
+
 import numpy as np
 from numpy.typing import NDArray
+import plotly.graph_objects as go
+import scipy.constants as const
 from qibolab import Delay, PulseSequence, VirtualZ
 from scipy.ndimage import uniform_filter
 from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
 
-from qibocal.protocols.two_qubit_interaction.utils import order_pair
 from qibocal.auto.operation import QubitId, QubitPairId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.natives import two_qubit_native
 from qibocal.protocols.utils import Range, minmax_scaling
 from qibocal.update import replace
+
+from .interaction_analysis import (
+    cz_optimal_operating_point,
+    cz_resonances,
+    iswap_resonances,
+)
 
 COUPLER_PULSE_START = 0
 """Start of coupler pulse."""
@@ -40,7 +48,9 @@ def chevron_sequence(
     high_natives = platform.natives.single_qubit[ordered_pair[1]]
     if native == "CZ":
         if state2_qubit is None:
-            raise ValueError("Must be known which qubit to rotate at the end of the pulse sequence.")
+            raise ValueError(
+                "Must be known which qubit to rotate at the end of the pulse sequence."
+            )
         sequence += low_natives.RX()
     sequence += high_natives.RX()
 
@@ -319,55 +329,134 @@ def fit_gate_parameters(
     return resonance_amplitude, t0 + periods * period
 
 
-def two_qubit_interaction_model(
-    calibration_platform: CalibrationPlatform, 
-    pair: QubitPairId, 
-    native:Literal["iSWAP", "CZ"]
-) -> dict:
-    """Energy model of the iSWAP interaction, with its interaction points.
+def plot_two_qubits_state_energies(
+    model: dict,
+    native: Literal["iSWAP", "CZ"],
+    gate_amplitude: float | None = None,
+) -> go.Figure:
+    """Plot the energies of the 01 and 10 states as a function of flux amplitude.
 
-    Qubits are ordered by frequency, and only the high frequency qubit is
-    assumed to be flux pulsed. Returns the calibration values describing the
-    energies of the iSWAP relevant states, with frequencies in Hz and the flux
-    coefficients in the GHz units of their fit, together with the
-    ``"interaction_points"`` of the 01-10 resonance and the ``"operating_point"``,
-    the one with the smallest amplitude modulus.
+    ``model`` is the energy model returned by :func:`iswap_interaction`: only
+    the high frequency qubit is flux pulsed. States are labelled as
+    |low, high⟩, with qubits ordered by frequency, and energies are shown as
+    frequencies (E / h) in GHz.
+
+    The plot does not depend on the swept amplitudes: it is centred on the sweet
+    spot of the high frequency qubit and extends past the interaction points by a
+    ``margin`` fraction of their distance. Both 01-10 interaction points are
+    shown, and the one with the smallest amplitude is marked as the optimal
+    operating point. If given, ``iswap_amplitude`` is marked as well, e.g. to
+    compare the fitted chevron amplitude with the suggested one.
     """
-    calibration = calibration_platform.calibration
-    if calibration is None:
-        raise ValueError("Calibration data not available.")
-    # pairs may be stored in either order, independently of the frequency ordering
-    if pair not in calibration.two_qubits and pair[::-1] not in calibration.two_qubits:
-        raise ValueError(f"Qubit pair {pair} not found in the two-qubit system.")
+    low_f01, low_eta = model["low_f01"], model["low_eta"]
+    high_f01, high_eta = model["high_f01"], model["high_eta"]
+    a, b, _ = model["flux_coefficients"]
 
-    low_qubit, high_qubit = order_pair(pair, calibration_platform)
-    low = calibration.single_qubits[low_qubit].qubit
-    high = calibration.single_qubits[high_qubit].qubit
+    def high_frequency(x):
+        # detuning is fitted in GHz, hence it is converted to Hz
+        return high_f01 + np.polyval(model["flux_coefficients"], x) * const.giga
 
-    high_freq = high.frequency_01
-    low_freq = low.frequency_01
+    if native == "iSWAP":
+        resonances = iswap_resonances(model)
+        optimal = min(resonances, key=abs)
 
-    if not (high_freq and low_freq):
-        raise ValueError("Qubits must have frequency 01 defined.")
+        def energy_01(x):
+            return high_frequency(np.asarray(x))
 
-    if not high.flux_coefficients or len(high.flux_coefficients) != 3:
-        raise ValueError(
-            f"Qubit {high_qubit} must be flux tunable, with quadratic flux coefficients."
-        )
+        energy_func = energy_01
 
-    model = {
-        "low_qubit": low_qubit,
-        "high_qubit": high_qubit,
-        "low_f01": low_freq,
-        "high_f01": high_freq,
-        "detuning": high_freq - low_freq,
-        "flux_coefficients": list(high.flux_coefficients),
-    }
+    else:
+        resonances_dict = cz_resonances(model)
+        resonances = [root for roots in resonances_dict.values() for root in roots]
+        optimal = cz_optimal_operating_point(resonances_dict)
 
-    if native == "CZ":
-        model |= {
-            "high_eta": high.anharmonicity,
-            "low_eta": low.anharmonicity
+        def energy_11(x):
+            return high_frequency(np.asarray(x)) + low_f01
+
+        energy_func = energy_11
+
+    sweet_spot = -b / (2 * a) if a != 0 else 0.0
+    margin = 0.1  # adding a margin in the plot
+    half_width = max(abs(r - sweet_spot) for r in resonances) * (1 + margin)
+    amplitudes = np.linspace(sweet_spot - half_width, sweet_spot + half_width, 501)
+
+    if native == "iSWAP":
+        energies = {
+            "01": energy_func(amplitudes),
+            "10": np.full_like(amplitudes, low_f01),
+        }
+    else:
+        energies = {
+            "11": energy_func(amplitudes),
+            "02": 2 * high_frequency(amplitudes) + high_eta,
+            "20": np.full_like(amplitudes, 2 * low_f01 + low_eta),
         }
 
-    return model
+    fig = go.Figure()
+    for state, energy in energies.items():
+        fig.add_trace(
+            go.Scatter(
+                x=amplitudes,
+                y=energy * const.nano,
+                mode="lines",
+                name=f"|{state}⟩",
+            )
+        )
+    fig.add_vline(
+        x=sweet_spot,
+        line_dash="dot",
+        line_color="gray",
+        annotation_text="Sweet spot",
+        annotation_position="top left",
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=resonances,
+            y=energy_func(resonances),
+            mode="markers",
+            marker={"size": 10, "symbol": "x"},
+            name="01-10 interaction points",
+            hovertemplate=(
+                "|01⟩-|10⟩<br>amplitude: %{x:.4f}<br>E / h: %{y:.4f} GHz<extra></extra>"
+            ),
+        )
+    )
+    fig.add_vline(x=optimal, line_dash="dash", line_color="black")
+    fig.add_trace(
+        go.Scatter(
+            x=[optimal],
+            y=energy_func([optimal]),
+            mode="markers",
+            marker={
+                "size": 18,
+                "symbol": "circle-open",
+                "line": {"width": 3},
+                "color": "black",
+            },
+            name="Optimal operating point",
+            hovertemplate=(
+                "Optimal operating point, |01⟩-|10⟩<br>"
+                "amplitude: %{x:.4f}<br>E / h: %{y:.4f} GHz<extra></extra>"
+            ),
+        )
+    )
+    if gate_amplitude is not None:
+        fig.add_vline(
+            x=gate_amplitude,
+            line_dash="dashdot",
+            line_color="purple",
+            annotation_text=f"Fitted {native} amplitude",
+            annotation_position="bottom right",
+        )
+
+    fig.update_layout(
+        title=(
+            "State energies for qubits (low, high) = "
+            f"({model['low_qubit']}, {model['high_qubit']})"
+        ),
+        xaxis_title="Flux pulse amplitude [a.u.]",
+        yaxis_title="Energy / h [GHz]",
+        showlegend=True,
+        margin={"b": 130},
+    )
+    return fig
