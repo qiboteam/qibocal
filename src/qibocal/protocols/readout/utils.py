@@ -45,8 +45,8 @@ class ReadoutData(Data):
     )
     """Measured data for each qubit, with shape (Nshots, N_freq_sweep, 2)."""
     classification_info: dict[QubitId, list[list[float]]] = field(default_factory=dict)
-    """Classification information for each qubit (Assignment Fidelity, Angle and
-    Threshold of the classifier)."""
+    """Classification information for each qubit (Assignment Fidelity, Angle,
+    Threshold of the classifier and binomial error of the Assignment Fidelity)."""
     save_iq: bool = False
     """Whether to save the IQ data during the acquisition."""
 
@@ -135,12 +135,21 @@ def fit_readout_classification_models(
                 data[qubit, 1, param] = sweep_state_1
 
             fitted_result = fit_classification_model(sweep_state_0, sweep_state_1)
+            # binomial error of the fidelity, computed here rather than in the plot
+            # because the IQ shots are dropped unless save_iq
+            error_0 = np.mean(fitted_result.predict(sweep_state_0))
+            error_1 = 1 - np.mean(fitted_result.predict(sweep_state_1))
+            fidelity_error = 0.5 * np.sqrt(
+                error_0 * (1 - error_0) / len(sweep_state_0)
+                + error_1 * (1 - error_1) / len(sweep_state_1)
+            )
 
             fit_res.setdefault(qubit, []).append(
                 [
                     fitted_result.assignment_fidelity,
                     fitted_result.angle,
                     fitted_result.threshold,
+                    fidelity_error,
                 ]
             )
 
@@ -197,9 +206,9 @@ def readout_plot(
         cols=1,
     )
     # fidelities are computed at acquisition time, so they can be shown without a fit
-    fidelities = np.asarray(data.classification_info[target])[:, 0]
+    info = np.asarray(data.classification_info[target])
     fig.add_trace(
-        data_trace(data.swept_parameter[target], fidelities),
+        data_trace(data.swept_parameter[target], info[:, 0], info[:, 3]),
         row=1,
         col=1,
     )

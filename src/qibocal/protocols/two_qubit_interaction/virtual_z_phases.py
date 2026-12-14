@@ -82,6 +82,8 @@ class VirtualZPhasesData(Data):
 
     data: dict[tuple[QubitId, QubitId, Literal["I", "X"]], npt.NDArray[np.float64]]
     thetas: list[float]
+    nshots: int
+    """Number of shots per point, for the binomial errors of the probabilities."""
     native: str = "CZ"
 
     def __getitem__(
@@ -264,6 +266,7 @@ def _acquisition(
     return VirtualZPhasesData(
         data=data,
         thetas=thetas.tolist(),
+        nshots=params.nshots,
         native=params.native,
     )
 
@@ -327,12 +330,18 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
     for target_q, control_q, setup in pair_data:
         target_prob = pair_data[target_q, control_q, setup][0]
         control_prob = pair_data[target_q, control_q, setup][1]
+        target_error, control_error = np.sqrt(
+            pair_data[target_q, control_q, setup]
+            * (1 - pair_data[target_q, control_q, setup])
+            / data.nshots
+        )
         fig = fig1 if (target_q, control_q) == qubits else fig2
         index = 0 if setup == "I" else 1
         fig.add_trace(
             data_trace(
                 np.array(thetas),
                 target_prob,
+                target_error,
                 index=index,
                 name=f"{setup} sequence",
                 legendgroup=setup,
@@ -345,6 +354,7 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
             data_trace(
                 np.array(thetas),
                 control_prob,
+                control_error,
                 index=index,
                 name=f"{setup} sequence",
                 legendgroup=setup,
