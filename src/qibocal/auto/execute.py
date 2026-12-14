@@ -28,6 +28,7 @@ from .operation import (
     DEFAULT_PARENT_PARAMETERS,
     BoundProtocol,
     Parameters,
+    ReportOutcome,
 )
 from .output import Metadata, Output
 from .task import Action, Completed, Targets, Task
@@ -508,12 +509,9 @@ class Executor:
             "reportpars": bound.reportpars,
         }
 
-        def styled(report):
-            # protocol reports are ``(figures, fitting_report)``, but the executor does
-            # not require it: any other output is passed through unchanged
-            if isinstance(report, tuple) and report and isinstance(report[0], list):
-                apply_template(report[0])
-            return report
+        def styled(report: ReportOutcome) -> ReportOutcome:
+            figures, fitting_report = report
+            return apply_template(figures), fitting_report
 
         if "target" in signature(bound.protocol.report).parameters:
             reports = {

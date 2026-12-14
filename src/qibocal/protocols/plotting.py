@@ -31,7 +31,7 @@ SIGNAL = "Signal [a.u.]"
 PHASE_RAD = "Phase [rad]"
 
 
-def apply_template(figures: list) -> list:
+def apply_template(figures: list[go.Figure]) -> list[go.Figure]:
     """Apply :data:`TEMPLATE` to the figures produced by a protocol report.
 
     Called where protocol figures are collected, instead of setting plotly's global
@@ -40,8 +40,7 @@ def apply_template(figures: list) -> list:
     template.
     """
     for figure in figures:
-        if isinstance(figure, go.Figure):
-            figure.update_layout(template=TEMPLATE)
+        figure.update_layout(template=TEMPLATE)
     return figures
 
 

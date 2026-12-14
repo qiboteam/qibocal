@@ -1,12 +1,11 @@
 import io
 import pathlib
 
-import plotly.graph_objects as go
 from jinja2 import Environment, FileSystemLoader
 from plotly.offline import get_plotlyjs_version
 
 from qibocal.auto.history import History
-from qibocal.auto.operation import QubitId, QubitPairId
+from qibocal.auto.operation import QubitId, QubitPairId, ReportOutcome
 from qibocal.auto.output import Output
 from qibocal.auto.task import Completed
 from qibocal.config import log
@@ -19,9 +18,6 @@ from qibocal.web.report import (
     report_css_styles,
     report_script,
 )
-
-ReportOutcome = tuple[list[go.Figure], str]
-"""Report produced by protocol."""
 
 
 def generate_figures_and_report(
