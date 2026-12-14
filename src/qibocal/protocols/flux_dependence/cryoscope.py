@@ -5,6 +5,7 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
+import plotly.graph_objects as go
 import scipy.linalg
 import scipy.optimize
 import scipy.signal
@@ -26,7 +27,7 @@ from qibolab import (
 
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
-from qibocal.protocols.plotting import data_trace, fit_trace
+from qibocal.protocols.plotting import data_trace, fit_trace, series_color
 from qibocal.protocols.ramsey.processing import fitting
 from qibocal.protocols.utils import table_dict, table_html
 
@@ -700,6 +701,26 @@ def _plot(data: CryoscopeData, fit: CryoscopeResults, target: QubitId):
 
     fitting_report = ""
     if fit is not None:
+        # light smooth line through the reconstructed points, as a visual guide
+        fig.add_trace(
+            go.Scatter(
+                x=duration,
+                y=fit.step_response[target],
+                mode="lines",
+                line={
+                    "color": series_color(2),
+                    "width": 1,
+                    "shape": "spline",
+                    "smoothing": 1,
+                },
+                opacity=0.4,
+                hoverinfo="skip",
+                showlegend=False,
+                legendgroup="2",
+            ),
+            row=2,
+            col=1,
+        )
         fig.add_trace(
             data_trace(
                 duration,
