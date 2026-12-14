@@ -5,11 +5,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
-<<<<<<< HEAD
-=======
 import plotly.graph_objects as go
-import scipy.constants as const
->>>>>>> d31cc3199 (Store flux coefficients in Hz)
+
+import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
@@ -27,12 +25,8 @@ from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
-<<<<<<< HEAD
 from ..plotting import data_trace, fit_trace
-from ..utils import HZ_TO_GHZ, table_dict, table_html
-=======
 from ..utils import table_dict, table_html
->>>>>>> d31cc3199 (Store flux coefficients in Hz)
 
 __all__ = ["flux_amplitude_frequency"]
 
@@ -288,10 +282,9 @@ def _fit(data: FluxAmplitudeFrequencyData) -> FluxAmplitudeFrequencyResults:
         # normalization required to avoid problems with arccos
         phase -= phase[0]
 
-        # the phase is accumulated over a duration in ns: work in GHz
-        # thart's why we are converting here each frequency from Hz to GHz
-        other_det = data.detuning[qubit] * const.nano
-        f = data.qubit_frequency[qubit] * const.nano
+        # the phase is accumulated over a duration in ns: convert frequencies to GHz
+        other_det = data.detuning[qubit] * scipy.constants.nano
+        f = data.qubit_frequency[qubit] * scipy.constants.nano
         det = phase / data.flux_pulse_duration / 2 / np.pi + other_det
 
         # clip to make sure that flux is invertible
@@ -303,10 +296,10 @@ def _fit(data: FluxAmplitudeFrequencyData) -> FluxAmplitudeFrequencyResults:
 
         # detuning and its coefficients are stored in Hz, as all platform frequencies
         fitted_parameters_detuning[qubit] = (
-            np.polyfit(amplitudes, det, 2) * const.giga
+            np.polyfit(amplitudes, det, 2) * scipy.constants.giga
         ).tolist()
         fitted_parameters_flux[qubit] = np.polyfit(amplitudes, derived_flux, 1).tolist()
-        detuning[qubit] = (det * const.giga).tolist()
+        detuning[qubit] = (det * scipy.constants.giga).tolist()
     return FluxAmplitudeFrequencyResults(
         crosstalk=crosstalk,
         detuning=detuning,
@@ -334,7 +327,7 @@ def _plot(
         fig.add_trace(
             data_trace(
                 amplitude, 
-                np.asarray(fit.detuning[target]) * const.nano, 
+                np.asarray(fit.detuning[target]) * scipy.constants.nano, 
                 index=0, 
                 name="Detuning"
             ),

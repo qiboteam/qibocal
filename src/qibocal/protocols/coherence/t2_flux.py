@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import plotly.graph_objects as go
-import scipy.constants as const
+import scipy.constants
 from qibolab import AcquisitionType, AveragingMode, Parameter, Pulse, Sweeper
 
 from qibocal.auto.operation import Protocol, QubitId, Results
@@ -117,7 +117,7 @@ def _plot(data: T2FluxData, target: QubitId, fit: T2FluxResults = None):
         indices = list(set(np.where(~np.isnan(np.array(fit.t2[target])))[0]))
         t2s = np.array([fit.t2[target][i][0] for i in indices])
         error = np.array([fit.t2[target][i][1] for i in indices])
-        detuning = np.array(data.detuning[target])[indices] * const.nano
+        detuning = np.array(data.detuning[target])[indices] * scipy.constants.nano
         fig.add_trace(data_trace(detuning, t2s, error, showlegend=True))
         fig.update_layout(
             yaxis={"range": [0, max(t2s) * 1.2]},

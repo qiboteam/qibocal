@@ -164,8 +164,8 @@ def _plot(data: T1FluxData, target: QubitId, fit: T1FluxResults | None = None):
         indices = list(set(np.where(~np.isnan(np.array(fit.t1[target])))[0]))
         t1s = np.array([fit.t1[target][i][0] for i in indices])
         error = np.array([fit.t1[target][i][1] for i in indices])
-        # converting detuning in GHz for fitting
-        detuning = np.array(data.detuning[target])[indices] * const.nano
+        # converting detuning in GHz for plotting
+        detuning = np.array(data.detuning[target])[indices] * scipy.constants.nano
 
         fig.add_trace(data_trace(detuning, t1s, error, showlegend=True))
         fig.update_layout(
