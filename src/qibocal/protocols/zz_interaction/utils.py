@@ -16,6 +16,8 @@ from qibocal.auto.operation import (
 )
 from qibocal.protocols.utils import Range, table_dict, table_html
 
+from ..plotting import data_trace, fit_trace
+
 
 @dataclass
 class ZZInteractionParameters(Parameters):
