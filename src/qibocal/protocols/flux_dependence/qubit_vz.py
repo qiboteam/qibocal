@@ -28,7 +28,7 @@ from qibocal.auto.operation import (
 from qibocal.config import log
 
 from ..plotting import PROB_STATE_1, data_trace, fit_trace
-from ..utils import table_dict, table_html
+from ..utils import binomial_error, table_dict, table_html
 
 __all__ = ["qubit_vz"]
 
@@ -198,7 +198,7 @@ def _plot(data: QubitVzData, target: QubitId, fit: QubitVzResults = None):
     phi = data[target].phi
     prob = data[target].prob
 
-    fig = go.Figure([data_trace(phi, prob, np.sqrt(prob * (1 - prob) / data.nshots))])
+    fig = go.Figure([data_trace(phi, prob, binomial_error(prob, data.nshots))])
     fig.update_layout(
         showlegend=True,
         xaxis_title="Phi [rad]",

@@ -15,7 +15,7 @@ from qibocal.auto.operation import Data, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.fitting.classifier.qubit_fit import QubitFit
 from qibocal.protocols.plotting import data_trace
-from qibocal.protocols.utils import table_dict, table_html
+from qibocal.protocols.utils import binomial_error, table_dict, table_html
 
 
 @dataclass
@@ -139,9 +139,9 @@ def fit_readout_classification_models(
             # because the IQ shots are dropped unless save_iq
             error_0 = np.mean(fitted_result.predict(sweep_state_0))
             error_1 = 1 - np.mean(fitted_result.predict(sweep_state_1))
-            fidelity_error = 0.5 * np.sqrt(
-                error_0 * (1 - error_0) / len(sweep_state_0)
-                + error_1 * (1 - error_1) / len(sweep_state_1)
+            fidelity_error = 0.5 * np.hypot(
+                binomial_error(error_0, len(sweep_state_0)),
+                binomial_error(error_1, len(sweep_state_1)),
             )
 
             fit_res.setdefault(qubit, []).append(

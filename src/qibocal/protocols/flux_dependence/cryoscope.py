@@ -30,7 +30,7 @@ from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
 from qibocal.protocols.plotting import data_trace, fit_trace, series_color
 from qibocal.protocols.ramsey.processing import fitting
-from qibocal.protocols.utils import table_dict, table_html
+from qibocal.protocols.utils import binomial_error, table_dict, table_html
 
 __all__ = ["CryoscopeData", "CryoscopeResults", "cryoscope"]
 
@@ -707,7 +707,7 @@ def _plot(data: CryoscopeData, fit: CryoscopeResults, target: QubitId):
             data_trace(
                 duration,
                 sign * (2 * prob - 1),
-                2 * np.sqrt(prob * (1 - prob) / data.nshots),
+                2 * binomial_error(prob, data.nshots),
                 index=index,
                 name=name,
             ),

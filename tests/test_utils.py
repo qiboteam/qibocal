@@ -2,7 +2,12 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from qibocal.protocols.utils import cumulative, eval_magnitude, to_range
+from qibocal.protocols.utils import (
+    binomial_error,
+    cumulative,
+    eval_magnitude,
+    to_range,
+)
 
 
 def test_cumulative():
@@ -40,3 +45,13 @@ def test_range_conversion():
         to_range(("center", 50, 10, 20))
     with pytest.raises(ValidationError):
         to_range(("asym", -10, 10, 20))
+
+
+def test_binomial_error():
+    nshots = 1000
+    edges = binomial_error(np.array([0.0, 1.0]), nshots)
+    # no shot in the counted outcome still leaves an error of order 1 / nshots
+    assert np.all(edges > 0)
+    assert edges == pytest.approx(np.sqrt((1 / 1002) * (1001 / 1002) / nshots))
+    # away from the edges, the plain binomial error
+    assert binomial_error(0.5, nshots) == pytest.approx(np.sqrt(0.25 / nshots))

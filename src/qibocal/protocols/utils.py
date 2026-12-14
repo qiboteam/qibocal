@@ -166,6 +166,17 @@ def lorentzian_fit(data, resonator_type=None, fit=None):
         log.warning(f"Lorentzian fit not successful due to {e}")
 
 
+def binomial_error(prob: ArrayLike, nshots: int) -> NDArray:
+    """Standard error of probabilities estimated from ``nshots`` shots each.
+
+    The probability is regularised as ``(k + 1) / (nshots + 2)``, with ``k = prob *
+    nshots`` the number of shots in the counted outcome, so that measured probabilities
+    of 0 and 1 get an error of order ``1 / nshots`` instead of none.
+    """
+    prob = (np.asarray(prob) * nshots + 1) / (nshots + 2)
+    return np.sqrt(prob * (1 - prob) / nshots)
+
+
 def effective_qubit_temperature(
     prob_0: NDArray, prob_1: NDArray, qubit_frequency: float, nshots: int
 ):

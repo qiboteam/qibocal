@@ -27,7 +27,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.calibration import CalibrationPlatform
 from qibocal.calibration.calibration import QubitId
-from qibocal.protocols.utils import table_dict, table_html
+from qibocal.protocols.utils import binomial_error, table_dict, table_html
 
 from ... import update
 from ...update import replace
@@ -330,10 +330,8 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
     for target_q, control_q, setup in pair_data:
         target_prob = pair_data[target_q, control_q, setup][0]
         control_prob = pair_data[target_q, control_q, setup][1]
-        target_error, control_error = np.sqrt(
-            pair_data[target_q, control_q, setup]
-            * (1 - pair_data[target_q, control_q, setup])
-            / data.nshots
+        target_error, control_error = binomial_error(
+            pair_data[target_q, control_q, setup], data.nshots
         )
         fig = fig1 if (target_q, control_q) == qubits else fig2
         index = 0 if setup == "I" else 1
