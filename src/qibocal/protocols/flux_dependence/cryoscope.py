@@ -609,11 +609,12 @@ def _fit(data: CryoscopeData) -> CryoscopeResults:
 
         # stored in Hz, as the flux coefficients and all platform frequencies
         detuning[qubit] = (detuning_wrt_drive_freq * scipy.constants.giga).tolist()
+        detuning_poly = np.poly1d(data.flux_coefficients[qubit])
         # invert frequency amplitude formula: flux coefficients are in Hz, while the
-        # measured detuning is in GHz
+        # measured detuning is in GHz, so we rescale by 1e9
         amplitude[qubit] = [
             _invert_arc(
-                np.poly1d(data.flux_coefficients[qubit]) * scipy.constants.nano,
+                detuning_poly * scipy.constants.nano,
                 freq,
                 data.flux_pulse_amplitude,
             )
