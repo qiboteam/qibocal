@@ -76,7 +76,7 @@ Example
       parameters:
         delay: [10, 2000, 50]
         detuning: 0.0
-      targets: [0, 1]
+      targets: [[0, 1]]
 
 .. image:: ramsey_zz.png
 
