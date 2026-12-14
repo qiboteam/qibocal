@@ -13,9 +13,9 @@
         "asymmetry": 0.0,
         "sweetspot": 0.0,
         "flux_coefficients": [
-          2.0,
-          0.1,
-          0.001
+          2000000000.0,
+          100000000.0,
+          1000000.0
         ]
       },
       "readout": {
@@ -44,9 +44,9 @@
         "asymmetry": 0.0,
         "sweetspot": 0.0,
         "flux_coefficients": [
-          2.0,
-          0.1,
-          0.001
+          2000000000.0,
+          100000000.0,
+          1000000.0
         ]
       },
       "readout": {

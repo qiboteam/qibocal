@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 import plotly.graph_objects as go
+import scipy.constants
 from qibolab import AcquisitionType, AveragingMode, Parameter, Pulse, Sweeper
 
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
@@ -11,7 +12,6 @@ from qibocal.result import probability
 
 from ...config import log
 from ..plotting import FREQUENCY_GHZ, data_trace
-from ..utils import HZ_TO_GHZ
 from .t1_signal import t1_sequence
 from .utils import single_exponential_fit
 
@@ -64,7 +64,7 @@ class T1FluxData(Data):
     wait_range: list[float] = field(default_factory=list)
     """Delay between pulses range [ns]."""
     detuning: dict[QubitId, float] = field(default_factory=dict)
-    """DETUNING of the qubit as a function of flux pulse amplitude."""
+    """DETUNING of the qubit as a function of flux pulse amplitude [Hz]."""
     data: dict[QubitId, npt.NDArray] = field(default_factory=dict)
     """Raw data acquired."""
 
@@ -124,7 +124,7 @@ def _acquisition(
         flux_range=params.flux_range.tolist(),
         detuning={
             qubit: (
-                platform.config(platform.qubits[qubit].drive).frequency * HZ_TO_GHZ
+                platform.config(platform.qubits[qubit].drive).frequency
                 + platform.calibration.single_qubits[qubit].qubit.detuning(
                     params.flux_range
                 )
@@ -164,12 +164,13 @@ def _plot(data: T1FluxData, target: QubitId, fit: T1FluxResults | None = None):
         indices = list(set(np.where(~np.isnan(np.array(fit.t1[target])))[0]))
         t1s = np.array([fit.t1[target][i][0] for i in indices])
         error = np.array([fit.t1[target][i][1] for i in indices])
-        detuning = np.array(data.detuning[target])[indices]
+        # converting detuning in GHz for plotting
+        detuning = np.array(data.detuning[target])[indices] * scipy.constants.nano
 
         fig.add_trace(data_trace(detuning, t1s, error, showlegend=True))
         fig.update_layout(
             yaxis={"range": [0, max(t1s) * 1.2]},
-            xaxis={"range": [min(data.detuning[target]), max(data.detuning[target])]},
+            xaxis={"range": [min(detuning), max(detuning)]},
         )
     fig.update_layout(xaxis_title=FREQUENCY_GHZ, yaxis_title="T1 [ns]")
     return [fig], ""

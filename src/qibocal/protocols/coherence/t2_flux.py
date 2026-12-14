@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import plotly.graph_objects as go
+import scipy.constants
 from qibolab import AcquisitionType, AveragingMode, Parameter, Pulse, Sweeper
 
 from qibocal.auto.operation import Protocol, QubitId, Results
@@ -11,7 +12,6 @@ from qibocal.protocols.ramsey.acquisition import ramsey_and_acquisition_sequence
 from qibocal.protocols.ramsey.processing import fitting
 
 from ..plotting import FREQUENCY_GHZ, data_trace
-from ..utils import HZ_TO_GHZ
 from .t1_flux import T1FluxData, T1FluxParameters
 
 
@@ -79,7 +79,7 @@ def _acquisition(
         flux_range=params.flux_range.tolist(),
         detuning={
             qubit: (
-                platform.config(platform.qubits[qubit].drive).frequency * HZ_TO_GHZ
+                platform.config(platform.qubits[qubit].drive).frequency
                 + platform.calibration.single_qubits[qubit].qubit.detuning(
                     params.flux_range
                 )
@@ -117,11 +117,11 @@ def _plot(data: T2FluxData, target: QubitId, fit: T2FluxResults = None):
         indices = list(set(np.where(~np.isnan(np.array(fit.t2[target])))[0]))
         t2s = np.array([fit.t2[target][i][0] for i in indices])
         error = np.array([fit.t2[target][i][1] for i in indices])
-        detuning = np.array(data.detuning[target])[indices]
+        detuning = np.array(data.detuning[target])[indices] * scipy.constants.nano
         fig.add_trace(data_trace(detuning, t2s, error, showlegend=True))
         fig.update_layout(
             yaxis={"range": [0, max(t2s) * 1.2]},
-            xaxis={"range": [min(data.detuning[target]), max(data.detuning[target])]},
+            xaxis={"range": [min(detuning), max(detuning)]},
         )
     fig.update_layout(xaxis_title=FREQUENCY_GHZ, yaxis_title="T2 [ns]")
     return [fig], ""

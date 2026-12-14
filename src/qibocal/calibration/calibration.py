@@ -72,7 +72,11 @@ class Transmon(Model):
     sweetspot: float | None = None
     """Transmon sweetspot [V]."""
     flux_coefficients: list[float] | None = None
-    """Amplitude - frequency dispersion relation coefficients """
+    """Amplitude - frequency dispersion relation coefficients [Hz].
+
+    Polynomial coefficients mapping the flux pulse amplitude [a.u.]
+    to the qubit detuning [Hz].
+    """
 
     @property
     def anharmonicity(self):
@@ -101,6 +105,7 @@ class Transmon(Model):
         )
 
     def detuning(self, amplitude):
+        """Qubit detuning [Hz] induced by a flux pulse of the given amplitude."""
         if self.flux_coefficients is None:
             return 0
         return np.polyval(self.flux_coefficients, amplitude)
