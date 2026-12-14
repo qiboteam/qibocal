@@ -315,7 +315,6 @@ def _natives(platform: Platform) -> dict[str, NativeContainer | None]:
     single_qubit_natives.append("Z")
     single_qubit_natives.remove("RX12")
     single_qubit_natives.remove("RX90")
-    single_qubit_natives.remove("CP")
     single_qubit_natives = [REPLACEMENTS.get(x, x) for x in single_qubit_natives]
     return {i: platform.natives.single_qubit[qubit] for i in single_qubit_natives} | {
         i: None for i in two_qubit_natives
