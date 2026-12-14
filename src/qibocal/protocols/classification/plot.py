@@ -270,7 +270,6 @@ def _iq_plane(
     fig.update_layout(
         height=HEIGHT,
         margin=MARGIN,
-        plot_bgcolor="white",
         legend={
             "orientation": "h",
             "yanchor": "top",
@@ -337,7 +336,6 @@ def _histogram(qubit: QubitId, states: list[npt.NDArray], fit: Results) -> go.Fi
     fig.update_layout(
         height=HISTOGRAM_HEIGHT,
         margin=MARGIN,
-        plot_bgcolor="white",
         barmode="overlay",
         bargap=0,
         legend={"font": {"size": LEGEND_FONT_SIZE}},

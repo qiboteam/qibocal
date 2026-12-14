@@ -21,12 +21,28 @@ FIT_SHADE = 0.6
 """Brightness of fit lines relative to their series colour."""
 REFERENCE_LINE = {"color": "grey", "dash": "dash", "width": 2}
 """Line style of reference markers, e.g. a fitted optimum or a theoretical bound."""
+TEMPLATE = "plotly_white"
+"""Plotly template applied to every protocol figure, see :func:`apply_template`."""
 
 PROB_EXCITED = "Excited state probability"
 TIME_NS = "Time [ns]"
 FREQUENCY_GHZ = "Frequency [GHz]"
 SIGNAL = "Signal [a.u.]"
 PHASE_RAD = "Phase [rad]"
+
+
+def apply_template(figures: list) -> list:
+    """Apply :data:`TEMPLATE` to the figures produced by a protocol report.
+
+    Called where protocol figures are collected, instead of setting plotly's global
+    default, because a library should not change the global settings of its
+    dependencies. Properties set explicitly by a protocol take precedence over the
+    template.
+    """
+    for figure in figures:
+        if isinstance(figure, go.Figure):
+            figure.update_layout(template=TEMPLATE)
+    return figures
 
 
 def series_color(index: int) -> str:

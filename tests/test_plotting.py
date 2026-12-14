@@ -1,7 +1,9 @@
 import numpy as np
+import plotly.graph_objects as go
 
 from qibocal.protocols.plotting import (
     PALETTE,
+    apply_template,
     data_trace,
     fit_color,
     fit_trace,
@@ -38,3 +40,10 @@ def test_fit_matches_data_series():
         assert data.marker.color == series_color(index)
         assert fit.line.color == fit_color(index)
         assert fit.line.color != data.marker.color
+
+
+def test_apply_template_keeps_explicit_settings():
+    plain, custom = go.Figure(), go.Figure(layout={"plot_bgcolor": "black"})
+    apply_template([plain, custom])
+    assert plain.layout.template.layout.plot_bgcolor == "white"
+    assert custom.layout.plot_bgcolor == "black"

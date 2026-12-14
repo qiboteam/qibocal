@@ -21,6 +21,7 @@ from qibolab import Platform
 
 from .. import protocols
 from ..calibration import CalibrationPlatform, create_calibration_platform
+from ..protocols.plotting import apply_template
 from .history import History
 from .notes import Note
 from .operation import (
@@ -506,15 +507,25 @@ class Executor:
             "results": completed.results,
             "reportpars": bound.reportpars,
         }
+
+        def styled(report):
+            # protocol reports are ``(figures, fitting_report)``, but the executor does
+            # not require it: any other output is passed through unchanged
+            if isinstance(report, tuple) and report and isinstance(report[0], list):
+                apply_template(report[0])
+            return report
+
         if "target" in signature(bound.protocol.report).parameters:
             reports = {
-                target: _invoke(
-                    bound.protocol.report, completed.data, target=target, **context
+                target: styled(
+                    _invoke(
+                        bound.protocol.report, completed.data, target=target, **context
+                    )
                 )
                 for target in context["targets"]
             }
         else:
-            reports = _invoke(bound.protocol.report, completed.data, **context)
+            reports = styled(_invoke(bound.protocol.report, completed.data, **context))
         return replace(completed, reports=reports)
 
     def update(
