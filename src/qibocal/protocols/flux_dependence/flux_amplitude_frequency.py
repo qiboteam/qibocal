@@ -5,8 +5,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
-import plotly.graph_objects as go
-
 import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import (
@@ -66,13 +64,9 @@ class FluxAmplitudeFrequencyResults(Results):
     """Frequency detuning [Hz]."""
     flux: dict[QubitId, float] = field(default_factory=dict)
     """Derived flux  """
-    fitted_parameters_detuning: dict[tuple[QubitId, str], list[float]] = field(
-        default_factory=dict
-    )
+    fitted_parameters_detuning: dict[QubitId, list[float]] = field(default_factory=dict)
     """Amplitude - detuning [Hz] polynomial coefficients for every qubit."""
-    fitted_parameters_flux: dict[tuple[QubitId, str], list[float]] = field(
-        default_factory=dict
-    )
+    fitted_parameters_flux: dict[QubitId, list[float]] = field(default_factory=dict)
 
     def __contains__(self, target: QubitId):
         return target in self.detuning
@@ -326,10 +320,10 @@ def _plot(
     if fit is not None:
         fig.add_trace(
             data_trace(
-                amplitude, 
-                np.asarray(fit.detuning[target]) * scipy.constants.nano, 
-                index=0, 
-                name="Detuning"
+                amplitude,
+                np.asarray(fit.detuning[target]) * scipy.constants.nano,
+                index=0,
+                name="Detuning",
             ),
             row=1,
             col=1,
@@ -337,7 +331,10 @@ def _plot(
         fig.add_trace(
             fit_trace(
                 amplitude,
-                np.polyval(fit.fitted_parameters_detuning[target], amplitude) * const.nano,
+                (
+                    np.polyval(fit.fitted_parameters_detuning[target], amplitude)
+                    * scipy.constants.nano
+                ),
                 index=0,
                 name="Detuning fit",
             ),
