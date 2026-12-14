@@ -9,7 +9,7 @@ from scipy.signal import butter, sosfiltfilt
 from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
-from qibocal.protocols.plotting import SIGNAL, TIME_NS, series_color
+from qibocal.protocols.plotting import SIGNAL, TIME_NS, fit_color, series_color
 from qibocal.protocols.utils import table_dict, table_html
 
 from .utils import _get_lo_frequency
@@ -172,16 +172,15 @@ def _plot(
     fig = go.Figure()
     for path, name in enumerate("IQ"):
         for state in range(2):
+            # Q in a darker shade of its state colour, to tell it apart from I
+            color = series_color(state) if name == "I" else fit_color(state)
             fig.add_trace(
                 go.Scatter(
                     x=t,
                     y=data[target, state][:, path],
                     name=f"State {state} {name}",
                     mode="lines",
-                    line={
-                        "color": series_color(state),
-                        "dash": "solid" if name == "I" else "dot",
-                    },
+                    line={"color": color},
                 )
             )
     fig.update_layout(
