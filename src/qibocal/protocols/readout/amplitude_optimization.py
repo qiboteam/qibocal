@@ -86,7 +86,7 @@ def _acquisition(
 
 def _plot(data: ReadoutData, fit: ReadoutResults, target: QubitId):
     """Plotting function for Optimization RO amplitude."""
-    return readout_plot(data, fit, target, "Amplitude [a.u.]")
+    return readout_plot(data, fit, target, "amplitude [a.u.]")
 
 
 def _update(results: ReadoutResults, platform: CalibrationPlatform, target: QubitId):

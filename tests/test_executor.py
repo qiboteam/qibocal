@@ -62,7 +62,7 @@ def bound_protocol(mocker):
     protocol = Protocol(
         acquisition=mocker.create_autospec(acquire, return_value=7),
         fit=mocker.create_autospec(fit, return_value=11),
-        report=mocker.create_autospec(report, return_value="report"),
+        report=mocker.create_autospec(report, return_value=([], "report")),
         update=mocker.create_autospec(update),
     )
     return protocol(pars=3, fit={"fit": True}, report={"report": True})
@@ -75,7 +75,7 @@ def test_bound_protocol_executor(bound_protocol, platform):
     assert isinstance(completed, Completed)
     assert completed.data == 7
     assert completed.results == 11
-    assert completed.reports == "report"
+    assert completed.reports == ([], "report")
     bound_protocol.protocol.acquisition.assert_called_once_with(3)
     bound_protocol.protocol.fit.assert_called_once_with(7, fitpars={"fit": True})
     bound_protocol.protocol.report.assert_called_once_with(
@@ -122,7 +122,7 @@ def test_bound_protocol_individual_phases(bound_protocol, platform):
     executor = Executor(platform, targets=[])
     data = executor.acquire(bound_protocol)
     results = executor.fit(data)
-    assert executor.report(results).reports == "report"
+    assert executor.report(results).reports == ([], "report")
     executor.update(results)
 
     assert data is not results
@@ -271,7 +271,7 @@ def _fit(data: FakeData) -> FakeResults:
 
 
 def _plot(data: FakeData, target: QubitId, fit: FakeResults | None = None):
-    pass
+    return [], ""
 
 
 def _update(results: FakeResults, platform, qubit):

@@ -10,6 +10,7 @@ from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.ramsey.acquisition import ramsey_and_acquisition_sequence
 from qibocal.result import magnitude, phase
 
+from ..plotting import SIGNAL, TIME_NS, data_trace, fit_trace
 from ..utils import readout_frequency, table_dict, table_html
 from . import utils
 from .t1_signal import T1SignalData
@@ -133,17 +134,7 @@ def _plot(data: T2SignalData, target: QubitId, fit: T2SignalResults = None):
 
     qubit_data = data[target]
 
-    fig.add_trace(
-        go.Scatter(
-            x=qubit_data.wait,
-            y=qubit_data.signal,
-            opacity=1,
-            name="Signal",
-            showlegend=True,
-            legendgroup="Signal",
-            mode="markers",
-        )
-    )
+    fig.add_trace(data_trace(qubit_data.wait, qubit_data.signal))
 
     if fit is not None:
         # add fitting trace
@@ -154,17 +145,7 @@ def _plot(data: T2SignalData, target: QubitId, fit: T2SignalResults = None):
         )
 
         params = fit.fitted_parameters[target]
-        fig.add_trace(
-            go.Scatter(
-                x=waitrange,
-                y=utils.exp_decay(
-                    waitrange,
-                    *params,
-                ),
-                name="Fit",
-                mode="lines",
-            )
-        )
+        fig.add_trace(fit_trace(waitrange, utils.exp_decay(waitrange, *params)))
         fitting_report = table_html(
             table_dict(
                 target, ["T2 [ns]"], [np.round(fit.t2[target])], display_error=True
@@ -173,8 +154,8 @@ def _plot(data: T2SignalData, target: QubitId, fit: T2SignalResults = None):
 
     fig.update_layout(
         showlegend=True,
-        xaxis_title="Time [ns]",
-        yaxis_title="Signal [a.u.]",
+        xaxis_title=TIME_NS,
+        yaxis_title=SIGNAL,
     )
 
     figures.append(fig)

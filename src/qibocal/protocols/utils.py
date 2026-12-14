@@ -17,6 +17,8 @@ from qibocal.auto.operation import QubitId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 
+from .plotting import series_color
+
 GHZ_TO_HZ = 1e9
 HZ_TO_GHZ = 1e-9
 V_TO_UV = 1e6
@@ -29,8 +31,6 @@ EXTREME_CHI = 1e4
 """Chi2 output when errors list contains zero elements"""
 KB = constants.k
 H = constants.h
-COLORBAND = "rgba(0,100,80,0.2)"
-COLORBAND_LINE = "rgba(255,255,255,0)"
 DELAY_FIT_PERCENTAGE = 10
 """Percentage of the first and last points used to fit the cable delay."""
 STRING_TYPE = "<U100"
@@ -1049,6 +1049,7 @@ def plot_iq_pca(
             showlegend=True,
             legendgroup="Quadrature Data",
             mode="markers",
+            marker={"color": series_color(0)},
         )
     )
     scatters.append(
@@ -1060,6 +1061,7 @@ def plot_iq_pca(
             showlegend=True,
             legendgroup="Centroid",
             mode="markers",
+            marker={"color": series_color(1)},
         )
     )
 

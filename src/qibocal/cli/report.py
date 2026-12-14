@@ -1,15 +1,15 @@
 import io
 import pathlib
 
-import plotly.graph_objects as go
 from jinja2 import Environment, FileSystemLoader
 from plotly.offline import get_plotlyjs_version
 
 from qibocal.auto.history import History
-from qibocal.auto.operation import QubitId, QubitPairId
+from qibocal.auto.operation import QubitId, QubitPairId, ReportOutcome
 from qibocal.auto.output import Output
 from qibocal.auto.task import Completed
 from qibocal.config import log
+from qibocal.protocols.plotting import apply_template
 from qibocal.web.report import (
     SCRIPT,
     STYLES,
@@ -18,9 +18,6 @@ from qibocal.web.report import (
     report_css_styles,
     report_script,
 )
-
-ReportOutcome = tuple[list[go.Figure], str]
-"""Report produced by protocol."""
 
 
 def generate_figures_and_report(
@@ -33,13 +30,19 @@ def generate_figures_and_report(
     """
     if node.results is None:
         # plot acquisition data
-        return node.task.operation.report(data=node.data, fit=None, target=target)
-    if target not in node.results:
+        figures, fitting_report = node.task.operation.report(
+            data=node.data, fit=None, target=target
+        )
+    elif target not in node.results:
         # plot acquisition data and message for unsuccessful fit
         figures = node.task.operation.report(data=node.data, fit=None, target=target)[0]
-        return figures, "An error occurred when performing the fit."
-    # plot acquisition and fit
-    return node.task.operation.report(data=node.data, fit=node.results, target=target)
+        fitting_report = "An error occurred when performing the fit."
+    else:
+        # plot acquisition and fit
+        figures, fitting_report = node.task.operation.report(
+            data=node.data, fit=node.results, target=target
+        )
+    return apply_template(figures), fitting_report
 
 
 def plotter(

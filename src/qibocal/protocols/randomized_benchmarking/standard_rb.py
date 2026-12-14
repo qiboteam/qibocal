@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 from qibocal.auto.operation import Parameters, Protocol, QubitId, QubitPairId
 from qibocal.calibration import CalibrationPlatform
 
+from ..plotting import data_trace, fit_trace, series_color
 from ..utils import table_dict, table_html
 from .fitting import exp1B_func
 from .utils import (
@@ -127,68 +128,54 @@ def survival_figure(
         go.Scatter(
             x=np.hstack(raw_depths),
             y=np.hstack(raw_data),
-            line={"color": "#6597aa"},
             mode="markers",
-            marker={"opacity": 0.2, "symbol": "square"},
-            name="iterations",
+            marker={"color": series_color(0), "opacity": 0.2, "size": 4},
+            name="Iterations",
         )
     )
 
-    fig.add_trace(
-        go.Scatter(
-            x=x,
-            y=y,
-            line={"color": "#aa6464"},
-            mode="markers",
-            name="average",
-        )
-    )
-    # Create a dictionary for the error bars
-    error_y_dict = None
+    average = data_trace(x, y, name="Average")
+    if fit is not None and fit.error_bars is not None:
+        error_bars = fit.error_bars[qubit]
+        # Constant error bars
+        if isinstance(error_bars, Iterable) is False:
+            average.error_y = {"type": "constant", "value": error_bars}
+        # Symmetric error bars
+        elif isinstance(error_bars[0], Iterable) is False:
+            average.error_y = {"type": "data", "array": error_bars}
+        # Asymmetric error bars
+        else:
+            average.error_y = {
+                "type": "data",
+                "symmetric": False,
+                "array": error_bars[1],
+                "arrayminus": error_bars[0],
+            }
+    fig.add_trace(average)
+
     if fit is not None:
         popt, perr = fit.fit_parameters[qubit], fit.fit_uncertainties[qubit]
-        label = f"Fit: y = A p^x + B<br>A: {number_to_str(popt[0], perr[0])}<br>p: {number_to_str(popt[1], perr[1])}<br>B: {number_to_str(popt[2], perr[2])}"
+        parameters = (
+            "y = A p^x + B<br>"
+            f"A: {number_to_str(popt[0], perr[0])}<br>"
+            f"p: {number_to_str(popt[1], perr[1])}<br>"
+            f"B: {number_to_str(popt[2], perr[2])}"
+        )
         x_fit = np.linspace(min(x), max(x), len(x) * 20)
         y_fit = exp1B_func(x_fit, *popt)
         fig.add_trace(
-            go.Scatter(
-                x=x_fit,
-                y=y_fit,
-                name=label,
-                line=go.scatter.Line(dash="dot", color="#00cc96"),
+            fit_trace(
+                x_fit,
+                y_fit,
+                name=f"Fit (p = {number_to_str(popt[1], perr[1])})",
+                hovertemplate=f"%{{x}}, %{{y}}<br>{parameters}<extra>Fit</extra>",
             )
         )
-        if fit.error_bars is not None:
-            error_bars = fit.error_bars[qubit]
-            # Constant error bars
-            if isinstance(error_bars, Iterable) is False:
-                error_y_dict = {"type": "constant", "value": error_bars}
-            # Symmetric error bars
-            elif isinstance(error_bars[0], Iterable) is False:
-                error_y_dict = {"type": "data", "array": error_bars}
-            # Asymmetric error bars
-            else:
-                error_y_dict = {
-                    "type": "data",
-                    "symmetric": False,
-                    "array": error_bars[1],
-                    "arrayminus": error_bars[0],
-                }
-            fig.add_trace(
-                go.Scatter(
-                    x=x,
-                    y=y,
-                    error_y=error_y_dict,
-                    line={"color": "#aa6464"},
-                    mode="markers",
-                    name="error bars",
-                )
-            )
 
     fig.update_layout(
         showlegend=True,
         xaxis_title="Circuit depth",
-        yaxis_title="Survival Probability",
+        yaxis_title="Survival probability",
     )
 
     return fig

@@ -247,7 +247,7 @@ def test_all_phase_targets_overrides(platform, mocker, default_targets):
         return data + 1
 
     def report(data, *, fit, platform, targets, reportpars):
-        return (data, fit)
+        return [], f"{data}, {fit}"
 
     def update(results, *, platform, targets):
         pass
@@ -257,14 +257,14 @@ def test_all_phase_targets_overrides(platform, mocker, default_targets):
     ]
     callbacks[0].return_value = 3
     callbacks[1].return_value = 4
-    callbacks[2].return_value = (3, 4)
+    callbacks[2].return_value = ([], "3, 4")
     protocol = Protocol(*callbacks)
     kwargs = {"pars": 3, "fit": {"method": "new"}, "report": {"html": True}}
     bound = protocol(**kwargs)
     executor = Executor(platform, targets=default_targets)
     completed = executor(bound, targets=[1])
 
-    assert completed.reports == (3, 4)
+    assert completed.reports == ([], "3, 4")
     for callback in callbacks:
         assert callback.call_args.kwargs["platform"] is platform
         assert callback.call_args.kwargs["targets"] == [1]
@@ -327,11 +327,11 @@ def test_optional_phase_parameters():
     protocol = Protocol(
         acquisition=lambda pars: pars,
         fit=lambda data, fitpars: data + fitpars,
-        report=lambda data, results, reportpars: (results, reportpars),
+        report=lambda data, results, reportpars: ([], f"{results}, {reportpars}"),
     )
     completed = Executor(None, targets=[])(protocol(pars=3, fit=2, report="html"))
     assert completed.results == 5
-    assert completed.reports == (5, "html")
+    assert completed.reports == ([], "5, html")
 
 
 @pytest.mark.parametrize("target", [1, (0, 1), (0, 1, 2)])
@@ -358,13 +358,13 @@ def test_positional_only_context(platform):
     bound = Protocol(
         acquisition=lambda pars, platform, targets, /: (pars, platform, targets),
         fit=lambda data, fitpars, /: fitpars,
-        report=lambda data, target, fit, /: fit,
+        report=lambda data, target, fit, /: ([], str(fit)),
         update=lambda results, platform, target, /: None,
     )(pars=3, fit=4)
     completed = Executor(platform, targets=[1])(bound)
     assert completed.data == (3, platform, [1])
     assert completed.results == 4
-    assert completed.reports == {1: 4}
+    assert completed.reports == {1: ([], "4")}
 
 
 REPEATED_TARGETS = {
@@ -458,6 +458,7 @@ def test_platform_keyword_can_bind_parameters(platform, phase, mocker):
         )
     ]
     callbacks[1].return_value = "parameter"
+    callbacks[2].return_value = ([], "")
     protocol = Protocol(*callbacks)
     bound = protocol(platform="parameter")
     completed = Completed(bound=bound, _data="data", _results="results", _targets=[])
@@ -560,7 +561,7 @@ def test_downstream_targets_from_acquisition(platform, mocker, keys, two_qubit):
     data = Data({key: np.array([1]) for key in keys})
     fit = mocker.create_autospec(lambda data, targets: None, return_value=5)
     report = mocker.create_autospec(
-        lambda data, targets, results: None, return_value="html"
+        lambda data, targets, results: None, return_value=([], "html")
     )
     update = mocker.create_autospec(lambda results, platform, targets: None)
     bound = Protocol(lambda pars: data, fit, report, update, two_qubit_gates=two_qubit)(
@@ -579,7 +580,7 @@ def test_downstream_targets_from_acquisition(platform, mocker, keys, two_qubit):
     assert acquired.targets == expected
     assert acquired.results is None
     assert fitted.reports is None
-    assert updated.reports == "html"
+    assert updated.reports == ([], "html")
     assert len({id(node) for node in [acquired, fitted, reported, updated]}) == 4
     assert all(
         node.bound is bound and node.data is data
@@ -591,7 +592,7 @@ def test_refit_preserves_input_and_clears_reports():
     bound = Protocol(
         lambda pars: pars,
         lambda data, fitpars: data + fitpars,
-        lambda data, results: str(results),
+        lambda data, results: ([], str(results)),
     )(pars=3, fit=2)
     executor = Executor(None, targets=[])
     original = executor(bound)
@@ -600,7 +601,7 @@ def test_refit_preserves_input_and_clears_reports():
     assert refitted is not original
     assert refitted.bound is bound
     assert refitted.results == original.results == 5
-    assert original.reports == "5"
+    assert original.reports == ([], "5")
     assert refitted.reports is None
     assert refitted.data_time == original.data_time
 

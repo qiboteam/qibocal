@@ -142,8 +142,8 @@ def test_fit_plot_update_single_cz(platform):
         assert fit.leakage[pair] == pytest.approx(0.1)
     figures, _ = _plot(data, fit, (0, 1))
     for figure, phase in zip(figures, phases.values()):
-        traces = [trace for trace in figure.data if trace.name == "Fit"]
-        assert len(traces) == 2
+        traces = [trace for trace in figure.data if trace.name in ("I fit", "X fit")]
+        assert [trace.name for trace in traces] == ["I fit", "X fit"]
         for trace, shift in zip(traces, [0, -np.pi]):
             np.testing.assert_allclose(
                 trace.y, sinusoid(np.asarray(trace.x), 0.4, 0.5, phase + shift)

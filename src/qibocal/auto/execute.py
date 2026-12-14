@@ -21,12 +21,14 @@ from qibolab import Platform
 
 from .. import protocols
 from ..calibration import CalibrationPlatform, create_calibration_platform
+from ..protocols.plotting import apply_template
 from .history import History
 from .notes import Note
 from .operation import (
     DEFAULT_PARENT_PARAMETERS,
     BoundProtocol,
     Parameters,
+    ReportOutcome,
 )
 from .output import Metadata, Output
 from .task import Action, Completed, Targets, Task
@@ -506,15 +508,22 @@ class Executor:
             "results": completed.results,
             "reportpars": bound.reportpars,
         }
+
+        def styled(report: ReportOutcome) -> ReportOutcome:
+            figures, fitting_report = report
+            return apply_template(figures), fitting_report
+
         if "target" in signature(bound.protocol.report).parameters:
             reports = {
-                target: _invoke(
-                    bound.protocol.report, completed.data, target=target, **context
+                target: styled(
+                    _invoke(
+                        bound.protocol.report, completed.data, target=target, **context
+                    )
                 )
                 for target in context["targets"]
             }
         else:
-            reports = _invoke(bound.protocol.report, completed.data, **context)
+            reports = styled(_invoke(bound.protocol.report, completed.data, **context))
         return replace(completed, reports=reports)
 
     def update(

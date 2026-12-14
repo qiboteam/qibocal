@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
-import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
@@ -23,6 +22,7 @@ from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
+from ..plotting import data_trace, fit_trace
 from ..utils import HZ_TO_GHZ, table_dict, table_html
 
 __all__ = ["flux_amplitude_frequency"]
@@ -314,42 +314,31 @@ def _plot(
 
     if fit is not None:
         fig.add_trace(
-            go.Scatter(
-                x=amplitude,
-                y=fit.detuning[target],
-                name="Detuning",
-                mode="markers",
+            data_trace(amplitude, fit.detuning[target], index=0, name="Detuning"),
+            row=1,
+            col=1,
+        )
+        fig.add_trace(
+            fit_trace(
+                amplitude,
+                np.polyval(fit.fitted_parameters_detuning[target], amplitude),
+                index=0,
+                name="Detuning fit",
             ),
             row=1,
             col=1,
         )
-
         fig.add_trace(
-            go.Scatter(
-                x=amplitude,
-                y=fit.flux[target],
-                name="Flux",
-                mode="markers",
-            ),
+            data_trace(amplitude, fit.flux[target], index=1, name="Flux"),
             row=1,
             col=2,
         )
         fig.add_trace(
-            go.Scatter(
-                x=amplitude,
-                y=np.polyval(fit.fitted_parameters_detuning[target], amplitude),
-                name="Fit Detuning",
-                mode="lines",
-            ),
-            row=1,
-            col=1,
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=amplitude,
-                y=np.polyval(fit.fitted_parameters_flux[target], amplitude),
-                name="Fit Flux",
-                mode="lines",
+            fit_trace(
+                amplitude,
+                np.polyval(fit.fitted_parameters_flux[target], amplitude),
+                index=1,
+                name="Flux fit",
             ),
             row=1,
             col=2,
