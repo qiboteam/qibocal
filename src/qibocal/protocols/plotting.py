@@ -19,7 +19,9 @@ FIT_WIDTH = 2
 """Width of fit lines."""
 FIT_SHADE = 0.6
 """Brightness of fit lines relative to their series colour."""
-REFERENCE_LINE = {"color": "grey", "dash": "dash", "width": 2}
+REFERENCE_COLOR = "#808080"
+"""Colour of reference elements, e.g. ideal values, optima or theoretical bounds."""
+REFERENCE_LINE = {"color": REFERENCE_COLOR, "dash": "dash", "width": 2}
 """Line style of reference markers, e.g. a fitted optimum or a theoretical bound."""
 TEMPLATE = "plotly_white"
 """Plotly template applied to every protocol figure, see :func:`apply_template`."""
@@ -57,6 +59,12 @@ def fit_color(index: int) -> str:
     """
     r, g, b = (round(c * FIT_SHADE) for c in hex_to_rgb(series_color(index)))
     return f"rgb({r}, {g}, {b})"
+
+
+def transparent(color: str, alpha: float) -> str:
+    """Hex ``color`` as an rgba string with the given opacity."""
+    r, g, b = hex_to_rgb(color)
+    return f"rgba({r}, {g}, {b}, {alpha})"
 
 
 def data_trace(

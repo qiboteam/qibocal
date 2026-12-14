@@ -28,8 +28,14 @@ from qibocal.auto.transpile import (
 from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.utils import marginalize_qubit_counts
 
+from ..plotting import transparent
 from ..utils import table_dict, table_html
-from .state_tomography import StateTomographyParameters, plot_reconstruction
+from .state_tomography import (
+    EXPERIMENT_COLOR,
+    SIMULATION_COLOR,
+    StateTomographyParameters,
+    plot_reconstruction,
+)
 
 SINGLE_QUBIT_BASIS = ["X", "Y", "Z"]
 TWO_QUBIT_BASIS = list(product(SINGLE_QUBIT_BASIS, SINGLE_QUBIT_BASIS))
@@ -255,8 +261,8 @@ def _fit(data: StateTomographyData) -> StateTomographyResults:
 def plot_measurements(data: StateTomographyData, target: QubitPairId):
     """Plot histogram of measurements in the 9 different basis."""
     qubit1, qubit2 = target
-    color1 = "rgba(26, 87, 179, 0.8)"
-    color2 = "rgba(179, 102, 26, 0.6)"
+    color1 = transparent(SIMULATION_COLOR, 0.8)
+    color2 = transparent(EXPERIMENT_COLOR, 0.6)
 
     fig = make_subplots(
         rows=3,
