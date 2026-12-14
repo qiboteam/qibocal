@@ -1,9 +1,14 @@
+import json
+import shutil
+
 import pytest
+import yaml
+from qibo import Circuit, gates
 
 from qibocal.auto.mode import ExecutionMode
 from qibocal.auto.operation import DummyRes, Protocol, dummy_operation
 from qibocal.auto.runcard import Action, Runcard
-from qibocal.auto.task import Completed, Task
+from qibocal.auto.task import CIRCUIT, SINGLE_ACTION, Completed, Task
 
 EXAMPLE = {
     "targets": [0, 1],
@@ -58,3 +63,48 @@ def test_run_update_controls(
         apply_update.assert_called_once_with(platform=platform)
     else:
         apply_update.assert_not_called()
+
+
+def _circuit():
+    circuit = Circuit(1)
+    circuit.add(gates.H(0))
+    return circuit
+
+
+def test_action_circuit_reloads_after_move(tmp_path):
+    circuit = _circuit()
+    action = Action(
+        id="tomo", operation="state_tomography", parameters={"circuit": circuit}
+    )
+    action.dump(tmp_path / "taken")
+    assert action.parameters["circuit"] is circuit
+
+    shutil.move(tmp_path / "taken", tmp_path / "moved")
+    loaded = Action.load(tmp_path / "moved")
+    assert loaded.parameters["circuit"].raw == circuit.raw
+
+
+def test_action_circuit_absolute_path_falls_back_to_local_copy(tmp_path):
+    (tmp_path / CIRCUIT).write_text(json.dumps(_circuit().raw))
+    (tmp_path / SINGLE_ACTION).write_text(
+        yaml.safe_dump(
+            {
+                "id": "tomo",
+                "operation": "state_tomography",
+                "parameters": {"circuit": f"/elsewhere/data/tomo-0/{CIRCUIT}"},
+            }
+        )
+    )
+    assert Action.load(tmp_path).parameters["circuit"].raw == _circuit().raw
+
+
+def test_action_circuit_survives_redump_elsewhere(tmp_path):
+    circuit = _circuit()
+    Action(
+        id="tomo", operation="state_tomography", parameters={"circuit": circuit}
+    ).dump(tmp_path / "first")
+    Action.load(tmp_path / "first").dump(tmp_path / "second")
+    shutil.rmtree(tmp_path / "first")
+
+    assert (tmp_path / "second" / CIRCUIT).exists()
+    assert Action.load(tmp_path / "second").parameters["circuit"].raw == circuit.raw
