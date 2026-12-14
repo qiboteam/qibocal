@@ -52,11 +52,22 @@ If the sweep contains the interaction points of a single state, that state is se
 If the sweep contains interaction points of both states, or none and the closest ones are equidistant from it, the choice is ambiguous: a warning asks to change the sweep, and the pair is not acquired, showing only the energy levels analysis.
 The readout of the qubit receiving the final :math:`\pi` pulse is inverted, so that both measured probabilities follow the :math:`\ket{11}` population.
 
-The report also shows the energies of :math:`\ket{11}`, :math:`\ket{02}` and :math:`\ket{20}` as a function of :math:`A`, independently of the sweep, with all the interaction points.
-Moving the higher-frequency qubit away from its sweet spot, :math:`\ket{11}` meets the closest interaction point first, while operating at a farther one requires crossing it, losing population on the way.
-The interaction point with the smallest :math:`|A|` is therefore suggested as the optimal operating point.
+This requires the ``frequency_01`` and ``frequency_12`` calibrations of both qubits, together with the ``flux_coefficients`` of the higher-frequency qubit.
 
-This requires the ``frequency_01`` and ``frequency_12`` calibrations of both qubits, together with the ``flux_coefficients`` of the higher-frequency qubit, and is ignored for the iSWAP gate.
+Energy levels analysis
+^^^^^^^^^^^^^^^^^^^^^^
+
+Before the chevron, the report shows the energies of the states involved in the interaction as a function of the flux pulse amplitude :math:`A`, computed from the calibration data.
+For the CZ gate these are :math:`\ket{11}`, :math:`\ket{02}` and :math:`\ket{20}`, with up to four interaction points given by the two resonance conditions above.
+For the iSWAP gate they are :math:`\ket{01}` and :math:`\ket{10}`, with energies :math:`f_H(A)` and :math:`f_L`: the resonance condition :math:`f_H(A) = f_L` always has two solutions, symmetric around the sweet spot, since the higher-frequency qubit starts above the lower-frequency one and is fluxed down.
+For the iSWAP gate only the ``frequency_01`` of both qubits and the ``flux_coefficients`` of the higher-frequency qubit are needed.
+
+The plot is centred on the sweet spot of the higher-frequency qubit and covers all the interaction points, independently of the sweep, while the swept amplitudes are shaded.
+Moving the higher-frequency qubit away from its sweet spot, :math:`\ket{11}` meets the closest interaction point first, while operating at a farther one requires crossing it, losing population on the way.
+The interaction point with the smallest :math:`|A|` is therefore suggested as the optimal operating point, for both gates.
+If the chevron is fitted, the fitted gate amplitude is marked as well.
+
+Setting ``energy_levels_analysis_only: true`` performs only this analysis, without any acquisition, for example to choose the amplitude sweep of a following chevron.
 
 Parameters
 ^^^^^^^^^^
@@ -89,6 +100,17 @@ The same experiment can be written using the range syntax as
         amplitude: [0.45, 0.48, 0.0005]
         duration: [5, 100, 4]
         relaxation_time: 50000
+
+The energy levels analysis alone, without acquisition, is obtained with
+
+.. code-block:: yaml
+
+    - id: chevron energy levels
+      operation: chevron
+      parameters:
+        amplitude: [0.45, 0.48, 0.0005]
+        duration: [5, 100, 4]
+        energy_levels_analysis_only: true
 
 The expected output is the following:
 

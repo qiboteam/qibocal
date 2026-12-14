@@ -41,17 +41,17 @@ class ChevronParameters(Parameters):
     duration: RangeLike | None = None
     """Duration range."""
     amplitude_min: float | None = None
-    """Amplitude minimum. Deprecated, use :ref:`amplitude` instead."""
+    """Amplitude minimum. Deprecated, use ``amplitude`` instead."""
     amplitude_max: float | None = None
-    """Amplitude maximum. Deprecated, use :ref:`amplitude` instead."""
+    """Amplitude maximum. Deprecated, use ``amplitude`` instead."""
     amplitude_step: float | None = None
-    """Amplitude step. Deprecated, use :ref:`amplitude` instead."""
+    """Amplitude step. Deprecated, use ``amplitude`` instead."""
     duration_min: float | None = None
-    """Duration minimum. Deprecated, use :ref:`duration` instead."""
+    """Duration minimum. Deprecated, use ``duration`` instead."""
     duration_max: float | None = None
-    """Duration maximum. Deprecated, use :ref:`duration` instead."""
+    """Duration maximum. Deprecated, use ``duration`` instead."""
     duration_step: float | None = None
-    """Duration step. Deprecated, use :ref:`duration` instead."""
+    """Duration step. Deprecated, use ``duration`` instead."""
     dt: int = 0
     """Time delay between flux pulses and readout."""
     parking: bool = True
@@ -61,7 +61,8 @@ class ChevronParameters(Parameters):
     energy_levels_analysis_only: bool = False
     """Run only the energy levels analysis without acquisition.
 
-    Valid only for CZ; ignored for iSWAP.
+    The report shows the energies of the interacting states and the suggested
+    operating point, for both CZ and iSWAP.
     """
 
     def amplitude_range(self) -> Range:

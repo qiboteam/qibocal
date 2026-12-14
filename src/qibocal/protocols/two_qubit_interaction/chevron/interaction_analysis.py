@@ -23,14 +23,14 @@ def two_qubit_interaction_model(
     pair: QubitPairId,
     native: Literal["iSWAP", "CZ"],
 ) -> dict:
-    """Energy model of the iSWAP interaction, with its interaction points.
+    """Energy model of the two qubit interaction of ``native``.
 
     Qubits are ordered by frequency, and only the high frequency qubit is
     assumed to be flux pulsed. Returns the calibration values describing the
-    energies of the iSWAP relevant states, with frequencies in Hz and the flux
-    coefficients in the GHz units of their fit, together with the
-    ``"interaction_points"`` of the 01-10 resonance and the ``"operating_point"``,
-    the one with the smallest amplitude modulus.
+    energies of the interacting states: the qubits, their frequencies and
+    ``"detuning"`` in Hz, and the flux coefficients of the high frequency qubit
+    in the GHz units of their fit. For CZ, the anharmonicities ``"low_eta"`` and
+    ``"high_eta"`` [Hz] are included as well.
     """
     calibration = calibration_platform.calibration
     if calibration is None:
@@ -77,7 +77,7 @@ def two_qubit_interaction_model(
 def cz_resonances(model: dict) -> dict[str, list[float]]:
     """Flux amplitudes of the 11-02 and 11-20 resonances.
 
-    ``model`` is the output of :func:`cz_energy_model`. The high frequency qubit
+    ``model`` is the energy model of :func:`two_qubit_interaction_model`. The high frequency qubit
     follows ``f_high(x) = f01_high + a x^2 + b x + c``, with all frequencies in
     Hz, so that
 
@@ -87,10 +87,10 @@ def cz_resonances(model: dict) -> dict[str, list[float]]:
 
     Both resonance conditions reduce to a quadratic in ``x`` that is solved in closed form.
 
-    By physics, there is always a solution between |11> and |20> state,
-    since |11> starts above |20> at the starting configuration of the high frequency qubit,
-    which can then be fluxed down to meet |20>, and an error is raised if it is
-    not found. On the other hand the |11> and |02> states may not cross.
+    By physics, there is always a solution between ``|11>`` and ``|20>`` state,
+    since ``|11>`` starts above ``|20>`` at the starting configuration of the high frequency qubit,
+    which can then be fluxed down to meet ``|20>``, and an error is raised if it is
+    not found. On the other hand the ``|11>`` and ``|02>`` states may not cross.
     """
     # flux coefficients are fitted in GHz, hence they are converted to Hz
     a, b, c = (coeff * scipy.constants.giga for coeff in model["flux_coefficients"])
@@ -206,7 +206,7 @@ def cz_interaction(
 def iswap_resonances(model: dict) -> list[float]:
     """Flux amplitudes of the 01-10 interaction points.
 
-    ``model`` holds the calibration values of :func:`iswap_interaction`. The high frequency
+    ``model`` is the energy model of :func:`two_qubit_interaction_model`. The high frequency
     qubit follows ``f_high(x) = f01_high + a x^2 + b x + c``, with all
     frequencies in Hz, so that
 

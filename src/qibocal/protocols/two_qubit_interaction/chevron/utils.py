@@ -40,8 +40,8 @@ def chevron_sequence(
 
     For CZ, the final RX pulse is applied to ``state2_qubit``, the qubit occupying
     level 2 in the interacting non-computational state (``|02>`` or ``|20>``),
-    see :func:`~.cz_analysis.cz_interaction`. If not given, it is inferred at the optimal
-    operating point, see :func:`determine_cz_hybridization_state`.
+    see :func:`~.interaction_analysis.cz_interaction`. It is required for CZ, and
+    ignored for iSWAP, which has no final RX pulse.
     """
     sequence = PulseSequence()
     low_natives = platform.natives.single_qubit[ordered_pair[0]]
@@ -340,21 +340,22 @@ def plot_two_qubits_state_energies(
     gate_amplitude: float | None = None,
     amplitude_sweep: tuple[float, float] | None = None,
 ) -> go.Figure:
-    """Plot the energies of the 01 and 10 states as a function of flux amplitude.
+    """Plot the energies of the interacting states as a function of flux amplitude.
 
-    ``model`` is the energy model returned by :func:`iswap_interaction`: only
-    the high frequency qubit is flux pulsed. States are labelled as
-    |low, high⟩, with qubits ordered by frequency, and energies are shown as
-    frequencies (E / h) in GHz.
+    ``model`` is the energy model of
+    :func:`~.interaction_analysis.two_qubit_interaction_model`: only the high
+    frequency qubit is flux pulsed. States are labelled as ``|low, high>``, with
+    qubits ordered by frequency, and energies are shown as frequencies (E / h)
+    in GHz: ``|01>`` and ``|10>`` for iSWAP, ``|11>``, ``|02>`` and ``|20>`` for CZ.
 
-    The plot does not depend on the swept amplitudes: it is centred on the sweet
-    spot of the high frequency qubit and extends past the interaction points by a
-    ``margin`` fraction of their distance. Both 01-10 interaction points are
-    shown, and the one with the smallest amplitude is marked as the optimal
-    operating point. If given, ``iswap_amplitude`` is marked as well, e.g. to
-    compare the fitted chevron amplitude with the suggested one. If given,
-    ``amplitude_sweep`` (minimum and maximum swept amplitudes) is shaded, and the
-    plotted range is extended to include it.
+    The plot is centred on the sweet spot of the high frequency qubit and extends
+    past the farthest interaction point by a 10% margin of its distance. The
+    interaction points are shown grouped by the interacting states, and the one
+    with the smallest amplitude is marked as the optimal operating point. If
+    given, ``gate_amplitude`` is marked as well, e.g. to compare the fitted
+    chevron amplitude with the suggested one, and ``amplitude_sweep`` (minimum
+    and maximum swept amplitudes) is shaded, extending the plotted range to
+    include it.
     """
     low_f01, high_f01 = model["low_f01"], model["high_f01"]
     a, b, _ = model["flux_coefficients"]
