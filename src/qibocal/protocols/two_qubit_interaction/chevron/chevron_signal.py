@@ -19,6 +19,7 @@ from .chevron import (
     _plot,
     _update,
 )
+from .cz_analysis import cz_interaction
 from .utils import chevron_sequence
 
 __all__ = ["chevron_signal"]
@@ -66,6 +67,33 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    data.flux_coefficient = {
+        pair: platform.calibration.single_qubits[pair[1]].qubit.flux_coefficients[0]
+        for pair in data.sorted_pairs
+    }
+    data.detuning = {
+        pair: (
+            platform.calibration.single_qubits[pair[1]].qubit.frequency_01
+            - platform.calibration.single_qubits[pair[0]].qubit.frequency_01
+        )
+        * HZ_TO_GHZ
+        for pair in data.sorted_pairs
+    }
+    # qubit receiving the final RX pulse, i.e. occupying level 2 in the state
+    # interacting with |11> within the sweep
+    state2_qubit = {}
+    for pair in data.sorted_pairs:
+        if params.native == "CZ":
+            (
+                data.energy_model[pair],
+                state2_qubit[pair],
+                data.anharmonicity[pair],
+            ) = cz_interaction(platform, pair, data.amplitude)
+        else:
+            data.anharmonicity[pair] = (
+                platform.calibration.single_qubits[pair[1]].qubit.anharmonicity
+                * HZ_TO_GHZ
+            )
 
     for pair in data.sorted_pairs:
         sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
@@ -75,7 +103,7 @@ def _aquisition(
             parking=params.parking,
             dt=params.dt,
             native=params.native,
-            infer_hybridization=params.infer_hybridization,
+            state2_qubit=state2_qubit.get(pair),
         )
         sweeper_amplitude = Sweeper(
             parameter=Parameter.amplitude,
@@ -108,12 +136,16 @@ def _aquisition(
             averaging_mode=AveragingMode.CYCLIC,
         )
 
+        # for CZ, the signal of the qubit receiving the final RX pulse is
+        # inverted, so that both traces follow the |11> population
+        signals = [
+            minmax_scaling(magnitude(results[ro.id]), axis=None)
+            for ro in (ro_low, ro_high)
+        ]
         data.data[pair[0], pair[1]] = np.stack(
             [
-                minmax_scaling(magnitude(results[ro_low.id]), axis=None),
-                1 - minmax_scaling(magnitude(results[ro_high.id]), axis=None)
-                if params.native == "CZ"
-                else minmax_scaling(magnitude(results[ro_high.id]), axis=None),
+                1 - signal if qubit == state2_qubit.get(pair) else signal
+                for qubit, signal in zip(pair, signals)
             ]
         )
 

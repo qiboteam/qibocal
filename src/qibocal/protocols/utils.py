@@ -1090,3 +1090,22 @@ def plot_iq_pca(
     )
 
     return scatters
+
+
+def solve_quadratic(a: float, b: float, c: float) -> list[float]:
+    """Real roots of ``a x^2 + b x + c = 0``, sorted in ascending order.
+
+    Complex roots, and the degenerate case in which every ``x`` is a solution, return an empty list.
+    """
+    if a == 0:
+        return [] if b == 0 else [float(-c / b)]
+
+    discriminant = b**2 - 4 * a * c
+    if discriminant < 0:
+        return []
+    if discriminant == 0:
+        return [float(-b / (2 * a))]
+
+    sol1 = (-b + np.sqrt(discriminant)) / (2 * a)
+    sol2 = (-b - np.sqrt(discriminant)) / (2 * a)
+    return sorted([float(sol1), float(sol2)])

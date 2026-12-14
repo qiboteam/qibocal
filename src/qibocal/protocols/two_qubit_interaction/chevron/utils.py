@@ -1,3 +1,4 @@
+from typing import Literal
 import numpy as np
 from numpy.typing import NDArray
 from qibolab import Delay, PulseSequence, VirtualZ
@@ -5,13 +6,11 @@ from scipy.ndimage import uniform_filter
 from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
 
-from qibocal.auto.operation import QubitPairId
+from qibocal.protocols.two_qubit_interaction.utils import order_pair
+from qibocal.auto.operation import QubitId, QubitPairId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.natives import two_qubit_native
 from qibocal.protocols.utils import Range, minmax_scaling
-from qibocal.protocols.two_qubit_interaction.utils import (
-    determine_cz_hybridization_state,
-)
 from qibocal.update import replace
 
 COUPLER_PULSE_START = 0
@@ -23,23 +22,25 @@ COUPLER_PULSE_DURATION = 100
 def chevron_sequence(
     platform: CalibrationPlatform,
     ordered_pair: QubitPairId,
-    duration_max: int | None = None,
+    duration_max: float | None = None,
     parking: bool = False,
     native: str = "CZ",
-    dt: int = 0,
-    infer_hybridization: bool = False,
+    dt: float = 0,
+    state2_qubit: QubitId | None = None,
 ):
     """Chevron pulse sequence.
 
-    For CZ, the final RX pulse is applied to the high frequency qubit, assuming
-    the ``|11>-|02>`` interaction. If ``infer_hybridization`` is set, the qubit
-    occupying level 2 is instead inferred from the calibration data, see
-    :func:`determine_cz_hybridization_state`.
+    For CZ, the final RX pulse is applied to ``state2_qubit``, the qubit occupying
+    level 2 in the interacting non-computational state (``|02>`` or ``|20>``),
+    see :func:`~.cz_analysis.cz_interaction`. If not given, it is inferred at the optimal
+    operating point, see :func:`determine_cz_hybridization_state`.
     """
     sequence = PulseSequence()
     low_natives = platform.natives.single_qubit[ordered_pair[0]]
     high_natives = platform.natives.single_qubit[ordered_pair[1]]
     if native == "CZ":
+        if state2_qubit is None:
+            raise ValueError("Must be known which qubit to rotate at the end of the pulse sequence.")
         sequence += low_natives.RX()
     sequence += high_natives.RX()
 
@@ -76,12 +77,6 @@ def chevron_sequence(
     ro_low_delay = ro_high_delay = drive_delay = Delay(duration=flux_duration)
     dt_delay = Delay(duration=dt)
 
-    state2_qubit = ordered_pair[1]
-    if native == "CZ" and infer_hybridization:
-        hybridization_state, _ = determine_cz_hybridization_state(
-            platform, ordered_pair
-        )
-        state2_qubit = hybridization_state[2]
     state2_channel, state2_rx = platform.natives.single_qubit[state2_qubit].RX()[0]
 
     sequence += [
@@ -91,15 +86,15 @@ def chevron_sequence(
         (ro_high_channel, ro_high_delay),
         (ro_low_channel, dt_delay),
         (ro_high_channel, dt_delay),
-        (state2_channel, drive_delay),
-        (state2_channel, dt_delay),
     ]
 
     if native == "CZ":
         sequence += [
-            (ro_low_channel, Delay(duration=state2_rx.duration)),
-            (ro_high_channel, Delay(duration=state2_rx.duration)),
+            (state2_channel, drive_delay),
+            (state2_channel, dt_delay),
             (state2_channel, state2_rx),
+            (ro_high_channel, Delay(duration=state2_rx.duration)),
+            (ro_low_channel, Delay(duration=state2_rx.duration)),
         ]
 
     # add readout
@@ -202,6 +197,7 @@ def has_second_crossing(mask: NDArray[np.bool_], resonance_idx: int) -> bool:
     width = max(
         (np.ptp(c) + 1 for c in clusters(exchanging, 3) if touches(c)), default=0
     )
+
     return any(not touches(c) for c in clusters(exchanging, max(3, width)))
 
 
@@ -321,3 +317,57 @@ def fit_gate_parameters(
     # CZ lasts until the return (full period), iSWAP until the exchange (half).
     periods = 1 if native == "CZ" else 0.5
     return resonance_amplitude, t0 + periods * period
+
+
+def two_qubit_interaction_model(
+    calibration_platform: CalibrationPlatform, 
+    pair: QubitPairId, 
+    native:Literal["iSWAP", "CZ"]
+) -> dict:
+    """Energy model of the iSWAP interaction, with its interaction points.
+
+    Qubits are ordered by frequency, and only the high frequency qubit is
+    assumed to be flux pulsed. Returns the calibration values describing the
+    energies of the iSWAP relevant states, with frequencies in Hz and the flux
+    coefficients in the GHz units of their fit, together with the
+    ``"interaction_points"`` of the 01-10 resonance and the ``"operating_point"``,
+    the one with the smallest amplitude modulus.
+    """
+    calibration = calibration_platform.calibration
+    if calibration is None:
+        raise ValueError("Calibration data not available.")
+    # pairs may be stored in either order, independently of the frequency ordering
+    if pair not in calibration.two_qubits and pair[::-1] not in calibration.two_qubits:
+        raise ValueError(f"Qubit pair {pair} not found in the two-qubit system.")
+
+    low_qubit, high_qubit = order_pair(pair, calibration_platform)
+    low = calibration.single_qubits[low_qubit].qubit
+    high = calibration.single_qubits[high_qubit].qubit
+
+    high_freq = high.frequency_01
+    low_freq = low.frequency_01
+
+    if not (high_freq and low_freq):
+        raise ValueError("Qubits must have frequency 01 defined.")
+
+    if not high.flux_coefficients or len(high.flux_coefficients) != 3:
+        raise ValueError(
+            f"Qubit {high_qubit} must be flux tunable, with quadratic flux coefficients."
+        )
+
+    model = {
+        "low_qubit": low_qubit,
+        "high_qubit": high_qubit,
+        "low_f01": low_freq,
+        "high_f01": high_freq,
+        "detuning": high_freq - low_freq,
+        "flux_coefficients": list(high.flux_coefficients),
+    }
+
+    if native == "CZ":
+        model |= {
+            "high_eta": high.anharmonicity,
+            "low_eta": low.anharmonicity
+        }
+
+    return model

@@ -8,12 +8,14 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
+import scipy.constants as const
 
 from qibocal.auto.operation import (
     DATAFILE,
     Data,
     Parameters,
     Protocol,
+    QubitId,
     QubitPairId,
     Results,
 )
@@ -23,7 +25,8 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 
 from .... import update
 from ..utils import order_pair
-from .utils import chevron_sequence, fit_gate_parameters
+from .utils import chevron_sequence, fit_gate_parameters, two_qubit_interaction_model
+from .cz_analysis import cz_interaction, plot_cz_state_energies
 
 __all__ = ["chevron"]
 
@@ -54,15 +57,10 @@ class ChevronParameters(Parameters):
     """Whether to park non interacting qubits or not."""
     native: Literal["CZ", "iSWAP"] = "CZ"
     """Two qubit interaction to be calibrated."""
-    infer_hybridization: bool = False
-    """Infer the CZ interaction branch from the calibration data.
+    energy_levels_analysis_only: bool = False
+    """Run only the energy levels analysis without acquisition.
 
-    By default, the final RX pulse of the CZ chevron is applied to the high
-    frequency qubit, assuming the ``|11>-|02>`` interaction. If ``True``, the
-    calibrated frequencies, anharmonicities and flux coefficients are used to
-    determine whether the flux pulse reaches the ``|11>-|02>`` or the
-    ``|11>-|20>`` resonance first, and the final RX pulse is applied to the
-    qubit occupying level 2. Ignored for iSWAP.
+    Valid only for CZ; ignored for iSWAP.
     """
 
     def amplitude_range(self) -> Range:
@@ -115,6 +113,13 @@ class ChevronData(Data):
     """Swept durations [ns]."""
     nshots: int
     """Shots per point, which set the binomial noise of the probabilities."""
+    energy_levels_analysis_only: bool = False
+    """See :ref:`ChevronParameters.energy_levels_analysis_only`."""
+    interaction_model: dict[QubitPairId, dict] = field(default_factory=dict)
+    """Calibration values entering the meaningful parameters for the interaction.
+    
+    It differs from iSWAP and CZ.
+    """
     _sorted_pairs: list = field(init=False, repr=False, metadata={"exclude": True})
     """Pairs to be calibrated sorted by frequency."""
     data: dict[QubitPairId, np.ndarray] = field(default_factory=dict)
@@ -175,51 +180,73 @@ def _aquisition(
         amplitude=amplitude,
         duration=duration,
         nshots=params.nshots,
+        energy_levels_analysis_only=params.energy_levels_analysis_only,
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
 
+    # qubit receiving the final RX pulse, i.e. occupying level 2 in the state
+    # interacting with |11> within the sweep
+    state2_qubit: dict[QubitPairId, QubitId] = {}
     for pair in data.sorted_pairs:
-        sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
-            platform=platform,
-            ordered_pair=pair,
-            duration_max=duration[1],
-            parking=params.parking,
-            dt=params.dt,
-            native=params.native,
-            infer_hybridization=params.infer_hybridization,
-        )
-        sweeper_amplitude = Sweeper(
-            parameter=Parameter.amplitude,
-            range=amplitude,
-            pulses=[flux_pulse],
-        )
-        sweeper_duration = Sweeper(
-            parameter=Parameter.duration,
-            range=duration,
-            pulses=[flux_pulse] + delays + parking_pulses,
-        )
+        interaction_params = two_qubit_interaction_model(platform, pair, params.native)
+        if params.native == "CZ":
+            pair_model = cz_interaction(
+                calibration_platform=platform, 
+                pair=pair,
+                amplitude_range= None if params.energy_levels_analysis_only else amplitude
+            )
+            state2_idx = data.interaction_model[pair]["state2_qubit"]
+            state2_qubit |= {pair: data.interaction_model[f'{state2_idx}_qubit']}
+        else:
+            pass
 
-        ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
-        ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
+        data.interaction_model |= {pair: pair_model}
 
-        results = platform.execute(
-            [sequence],
-            [[sweeper_duration], [sweeper_amplitude]],
-            nshots=params.nshots,
-            relaxation_time=params.relaxation_time,
-            acquisition_type=AcquisitionType.DISCRIMINATION,
-            averaging_mode=AveragingMode.CYCLIC,
-        )
+    if not params.energy_levels_analysis_only:
+        for pair in data.sorted_pairs:
+            sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
+                platform=platform,
+                ordered_pair=pair,
+                duration_max=duration[1],
+                parking=params.parking,
+                dt=params.dt,
+                native=params.native,
+                state2_qubit=state2_qubit.get(pair, None),
+            )
+            sweeper_amplitude = Sweeper(
+                parameter=Parameter.amplitude,
+                range=amplitude,
+                pulses=[flux_pulse],
+            )
+            sweeper_duration = Sweeper(
+                parameter=Parameter.duration,
+                range=duration,
+                pulses=[flux_pulse] + delays + parking_pulses,
+            )
 
-        data.data[pair[0], pair[1]] = np.stack(
-            [
-                results[ro_low.id],
-                1 - results[ro_high.id]
-                if params.native == "CZ"
-                else results[ro_high.id],
-            ]
-        )
+            ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
+            ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
+
+            results = platform.execute(
+                [sequence],
+                [[sweeper_duration], [sweeper_amplitude]],
+                nshots=params.nshots,
+                relaxation_time=params.relaxation_time,
+                acquisition_type=AcquisitionType.DISCRIMINATION,
+                averaging_mode=AveragingMode.CYCLIC,
+            )
+
+            # for CZ, the readout of the qubit receiving the final RX pulse is
+            # inverted, so that both traces follow the |11> population
+            data.data[pair[0], pair[1]] = np.stack(
+                [
+                    1 - results[ro.id]
+                    if qubit == state2_qubit.get(pair)
+                    else results[ro.id]
+                    for qubit, ro in zip(pair, (ro_low, ro_high))
+                ]
+            )
     return data
 
 
@@ -227,6 +254,7 @@ def _fit(data: ChevronData) -> ChevronResults:
     amplitude = {}
     duration = {}
     for pair in data.sorted_pairs:
+<<<<<<< HEAD
         try:
             amplitude[pair], duration[pair] = fit_gate_parameters(
                 data[pair],
@@ -239,6 +267,49 @@ def _fit(data: ChevronData) -> ChevronResults:
         except Exception as e:
             log.warning(f"Chevron fit failed for pair {pair} due to {e}")
     return ChevronResults(native=data.native, amplitude=amplitude, duration=duration)
+=======
+        fitted_parameters[pair] = []
+        duration[pair], half_duration[pair], amplitude[pair] = [], [], []
+        for _data in [data[pair][0], data[pair][1]]:
+            try:
+                delta_guess = data.interaction_model[pair]["detuning"]
+                if data.native == "CZ":
+                    state2_freq = data.interaction_model[pair]["state2_qubit"]
+                    # |E_11 - E_02| = Delta + eta_H
+                    # |E_11 - E_20| = Delta - eta_L
+                    anharm_contr = -1 if state2_freq == "low" else 1
+                    delta_guess += anharm_contr * data.interaction_model[pair][f"{state2_freq}_eta"]
+                popt, _ = curve_fit(
+                    chevron_fit,
+                    data.grid,
+                    minmax_scaling(_data.T.flatten(), axis=None),
+                    p0=[
+                        delta_guess,
+                        data.interaction_model[pair]["flux_coefficient"],
+                        0.07,
+                        0,
+                    ],
+                    maxfev=100000,
+                )
+                fitted_parameters[pair].append(popt.tolist())
+                duration[pair].append(np.pi / popt[2])
+                half_duration[pair].append(np.pi / popt[2] / 2)
+                amplitude[pair].append(np.sqrt(-popt[0] / popt[1]))
+            except Exception as e:
+                fitted_parameters[pair].append([])
+                duration[pair].append([])
+                half_duration[pair].append([])
+                amplitude[pair].append([])
+                log.warning(f"Chevron fit failed for pair {pair} due to {e}")
+
+    return ChevronResults(
+        native=data.native,
+        fitted_parameters=fitted_parameters,
+        duration=duration,
+        half_duration=half_duration,
+        amplitude=amplitude,
+    )
+>>>>>>> 3a3dd12b4 (Select chevron interaction from the sweep and add energy level analyses)
 
 
 def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
@@ -327,7 +398,26 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
             )
         )
 
-    return [fig], fitting_report
+    figures = [fig]
+    if data.native == "CZ":
+        model_pair = target if target in data.interaction_model else (target[1], target[0])
+        # data acquired before the energy model was stored has no entry
+        if model_pair in data.interaction_model:
+            cz_amplitude = None
+            if fit is not None:
+                # failed fits are stored as empty lists
+                fitted = [a for a in fit.amplitude[target] if np.ndim(a) == 0]
+                cz_amplitude = float(np.mean(fitted)) if fitted else None
+            # energy levels analysis first, followed by the chevron
+            figures.insert(
+                0,
+                plot_cz_state_energies(
+                    data.interaction_model[model_pair],
+                    cz_amplitude=cz_amplitude,
+                ),
+            )
+
+    return figures, fitting_report
 
 
 def _update(
