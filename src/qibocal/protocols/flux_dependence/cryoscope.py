@@ -6,6 +6,7 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 import plotly.graph_objects as go
+import scipy.constants as const
 import scipy.linalg
 import scipy.optimize
 import scipy.signal
@@ -264,7 +265,8 @@ class CryoscopeData(Data):
     flux_pulse_durations: list[float]
     """Durations of the flux pulses [ns]. Same for all qubits."""
     flux_coefficients: dict[QubitId, list[float]] = field(default_factory=dict)
-    """Flux - amplitude relation coefficients obtained from flux_amplitude_frequency routine"""
+    """Amplitude - detuning [Hz] relation coefficients obtained from
+    flux_amplitude_frequency routine."""
     platform_filters_applied: dict[QubitId, bool] = field(default_factory=dict)
     """Whether the acquisition was run with the filters stored in the platform (possibly
     none). If it was not, new filters are determined by the fit."""
@@ -286,7 +288,7 @@ def _check_phase_can_be_unwrapped(
 ) -> None:
     """Check if the sampling rate is above the Nyquist rate."""
     f = np.poly1d(flux_coefficients)
-    detuning = abs(f(flux_pulse_amplitude) - f(0.0))  # GHz
+    detuning = abs(f(flux_pulse_amplitude) - f(0.0)) * const.nano  # GHz
     cycles_per_sample = detuning / sampling_rate
     if cycles_per_sample > NYQUIST_CYCLES_PER_SAMPLE:
         raise ValueError(
@@ -599,7 +601,9 @@ def _fit(data: CryoscopeData) -> CryoscopeResults:
         )
 
         # invert frequency amplitude formula
-        detuning_poly = np.poly1d(data.flux_coefficients[qubit])
+        # flux coefficients map the amplitude into Hz, while the measured detuning
+        # is in GHz: convert the polynomial into GHz before inverting it
+        detuning_poly = np.poly1d(data.flux_coefficients[qubit]) * const.nano
 
         detuning_wrt_drive_freq = (
             detuning_wrt_demod_freq + demod_freq + sampling_rate * nyquist_order
