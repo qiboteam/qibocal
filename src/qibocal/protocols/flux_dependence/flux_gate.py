@@ -18,7 +18,7 @@ from qibolab import (
 )
 
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
-from qibocal.protocols.plotting import PROB_EXCITED, TIME_NS, data_trace, fit_trace
+from qibocal.protocols.plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from qibocal.protocols.ramsey.processing import fitting, ramsey_fit
 from qibocal.protocols.utils import (
     GHZ_TO_HZ,
@@ -185,7 +185,7 @@ def _plot(data: FluxGateData, fit: FluxGateResults, target: QubitId):
     fig.update_layout(
         showlegend=True,
         xaxis_title=TIME_NS,
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     return [fig], fitting_report

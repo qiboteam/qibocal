@@ -22,7 +22,7 @@ from scipy.special import erf
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
 from qibocal.protocols.plotting import (
-    PROB_EXCITED,
+    PROB_STATE_1,
     REFERENCE_LINE,
     data_trace,
     fit_trace,
@@ -296,7 +296,7 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
     fig.update_layout(
         showlegend=True,
         xaxis_title="Scheduled flux pulse start relative to RX [ns]",
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     return [fig], fitting_report

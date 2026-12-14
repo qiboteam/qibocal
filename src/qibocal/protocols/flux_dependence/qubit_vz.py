@@ -27,7 +27,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.config import log
 
-from ..plotting import PROB_EXCITED, data_trace, fit_trace
+from ..plotting import PROB_STATE_1, data_trace, fit_trace
 from ..utils import table_dict, table_html
 
 __all__ = ["qubit_vz"]
@@ -200,7 +200,7 @@ def _plot(data: QubitVzData, target: QubitId, fit: QubitVzResults = None):
     fig.update_layout(
         showlegend=True,
         xaxis_title="Phi [rad]",
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     figures.append(fig)

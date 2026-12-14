@@ -17,7 +17,7 @@ from qibocal import update
 from qibocal.auto.operation import Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
-from ..plotting import PROB_EXCITED, data_trace, fit_trace
+from ..plotting import PROB_STATE_1, data_trace, fit_trace
 from ..utils import table_dict, table_html
 from .drag import (
     DragTuningData,
@@ -255,7 +255,7 @@ def _plot(
     fig.update_layout(
         showlegend=True,
         xaxis_title="Beta parameter",
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     figures.append(fig)

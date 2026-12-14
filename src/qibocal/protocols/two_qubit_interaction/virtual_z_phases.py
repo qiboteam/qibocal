@@ -31,7 +31,7 @@ from qibocal.protocols.utils import table_dict, table_html
 
 from ... import update
 from ...update import replace
-from ..plotting import PROB_EXCITED, data_trace, fit_trace
+from ..plotting import PROB_STATE_1, data_trace, fit_trace
 from .utils import fit_sinusoid, fit_virtualz, order_pair, phase_diff, sinusoid
 
 __all__ = ["correct_virtual_z_phases", "create_sequence", "fit_sinusoid", "phase_diff"]
@@ -396,8 +396,8 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
         showlegend=True,
         xaxis1_title="Virtual phase [rad]",
         xaxis2_title="Virtual phase [rad]",
-        yaxis2={"range": [0, 1], "title": PROB_EXCITED},
-        yaxis_title=PROB_EXCITED,
+        yaxis2={"range": [0, 1], "title": PROB_STATE_1},
+        yaxis_title=PROB_STATE_1,
     )
 
     fig2.update_layout(
@@ -405,8 +405,8 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
         showlegend=True,
         xaxis1_title="Virtual phase [rad]",
         xaxis2_title="Virtual phase [rad]",
-        yaxis1={"range": [0, 1], "title": PROB_EXCITED},
-        yaxis_title=PROB_EXCITED,
+        yaxis1={"range": [0, 1], "title": PROB_STATE_1},
+        yaxis_title=PROB_STATE_1,
     )
 
     return [fig1, fig2], "".join(fitting_report)  # target and control qubit

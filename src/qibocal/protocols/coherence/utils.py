@@ -6,7 +6,7 @@ from scipy.optimize import curve_fit
 from qibocal.auto.operation import QubitId
 from qibocal.config import log
 
-from ..plotting import PROB_EXCITED, TIME_NS, data_trace, fit_trace
+from ..plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from ..utils import chi2_reduced, table_dict, table_html
 
 CoherenceType = np.dtype(
@@ -242,7 +242,7 @@ def plot(data, target: QubitId, fit=None) -> tuple[list[go.Figure], str]:
     fig.update_layout(
         showlegend=True,
         xaxis_title=TIME_NS,
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     figures.append(fig)

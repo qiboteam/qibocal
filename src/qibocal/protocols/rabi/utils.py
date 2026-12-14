@@ -6,7 +6,7 @@ from scipy.optimize import curve_fit
 from sklearn.decomposition import PCA
 
 from qibocal.auto.operation import Parameters, QubitId
-from qibocal.protocols.plotting import PROB_EXCITED, data_trace, fit_trace
+from qibocal.protocols.plotting import PROB_STATE_1, data_trace, fit_trace
 from qibocal.protocols.utils import (
     guess_period,
     plot_iq_pca,
@@ -219,7 +219,7 @@ def plot_probabilities(data, qubit, fit, rx90):
     fig.update_layout(
         showlegend=True,
         xaxis_title=title,
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     return [fig], fitting_report

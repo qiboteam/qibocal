@@ -9,7 +9,7 @@ from qibocal.auto.operation import Data, Protocol, QubitId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.result import probability
 
-from ..plotting import PROB_EXCITED, TIME_NS, data_trace, fit_trace
+from ..plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from ..utils import table_dict, table_html
 from . import utils
 from .t1_signal import T1SignalParameters, T1SignalResults, t1_sequence, update_t1
@@ -137,7 +137,7 @@ def _plot(data: T1Data, target: QubitId, fit: T1Results = None):
     fig.update_layout(
         showlegend=True,
         xaxis_title=TIME_NS,
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     figures.append(fig)

@@ -24,7 +24,7 @@ REFERENCE_LINE = {"color": "grey", "dash": "dash", "width": 2}
 TEMPLATE = "plotly_white"
 """Plotly template applied to every protocol figure, see :func:`apply_template`."""
 
-PROB_EXCITED = "Excited state probability"
+PROB_STATE_1 = "|1⟩ probability"
 TIME_NS = "Time [ns]"
 FREQUENCY_GHZ = "Frequency [GHz]"
 SIGNAL = "Signal [a.u.]"

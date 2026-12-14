@@ -19,7 +19,7 @@ from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 
-from ..plotting import PROB_EXCITED, data_trace, fit_trace
+from ..plotting import PROB_STATE_1, data_trace, fit_trace
 from ..utils import (
     chi2_reduced,
     fallback_period,
@@ -317,7 +317,7 @@ def _plot(
     fig.update_layout(
         showlegend=True,
         xaxis_title="Beta parameter",
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     figures.append(fig)

@@ -9,7 +9,7 @@ from qibocal.auto.operation import Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
 from ...result import probability
-from ..plotting import PROB_EXCITED, data_trace, fit_trace
+from ..plotting import PROB_STATE_1, data_trace, fit_trace
 from ..utils import table_dict, table_html
 from . import utils
 from .t1 import CoherenceProbType, T1Data
@@ -165,7 +165,7 @@ def _plot(data: ZenoData, fit: ZenoResults, target: QubitId):
     fig.update_layout(
         showlegend=True,
         xaxis_title="Number of readouts",
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     figures.append(fig)

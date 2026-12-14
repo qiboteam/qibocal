@@ -17,7 +17,7 @@ from qibocal.protocols.utils import (
     table_html,
 )
 
-from .plotting import PROB_EXCITED, data_trace, fit_trace
+from .plotting import PROB_STATE_1, data_trace, fit_trace
 from .utils import chi2_reduced
 
 __all__ = ["flipping"]
@@ -341,7 +341,7 @@ def _plot(data: FlippingData, target: QubitId, fit: FlippingResults | None = Non
     fig.update_layout(
         showlegend=True,
         xaxis_title="Flips",
-        yaxis_title=PROB_EXCITED,
+        yaxis_title=PROB_STATE_1,
     )
 
     figures.append(fig)

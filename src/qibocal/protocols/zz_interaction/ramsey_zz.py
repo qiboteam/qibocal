@@ -22,7 +22,7 @@ from qibocal.protocols.ramsey.processing import fitting as ramsey_fitting
 from qibocal.protocols.ramsey.processing import ramsey_fit
 from qibocal.protocols.utils import GHZ_TO_HZ
 
-from ..plotting import PROB_EXCITED, TIME_NS
+from ..plotting import PROB_STATE_1, TIME_NS
 from .utils import (
     ZZInteractionData,
     ZZInteractionParameters,
@@ -301,8 +301,8 @@ def _plot(
     fig.update_layout(showlegend=True)
     fig.update_xaxes(title_text=TIME_NS, col=1)
     fig.update_xaxes(title_text=TIME_NS, col=2)
-    fig.update_yaxes(title_text=PROB_EXCITED, col=1)
-    fig.update_yaxes(title_text=PROB_EXCITED, col=2)
+    fig.update_yaxes(title_text=PROB_STATE_1, col=1)
+    fig.update_yaxes(title_text=PROB_STATE_1, col=2)
 
     if fitted:
         fitting_report = create_report_table(target, fit)
