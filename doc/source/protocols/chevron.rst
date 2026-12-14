@@ -49,7 +49,7 @@ Since only the higher-frequency qubit is fluxed, its frequency follows :math:`f_
 with :math:`\alpha` the anharmonicities.
 Both are solved analytically, giving up to four interaction points, and the interaction probed by the amplitude sweep determines which qubit receives the final :math:`\pi` pulse.
 If the sweep contains the interaction points of a single state, that state is selected; if it contains none, the state whose interaction point is closest to the sweep extremes is selected.
-If the sweep contains interaction points of both states, or none and the closest ones are equidistant from it, the choice is ambiguous and an error asks to change the sweep.
+If the sweep contains interaction points of both states, or none and the closest ones are equidistant from it, the choice is ambiguous: a warning asks to change the sweep, and the pair is not acquired, showing only the energy levels analysis.
 The readout of the qubit receiving the final :math:`\pi` pulse is inverted, so that both measured probabilities follow the :math:`\ket{11}` population.
 
 The report also shows the energies of :math:`\ket{11}`, :math:`\ket{02}` and :math:`\ket{20}` as a function of :math:`A`, independently of the sweep, with all the interaction points.

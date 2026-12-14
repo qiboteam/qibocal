@@ -1095,7 +1095,19 @@ def plot_iq_pca(
 def solve_quadratic(a: float, b: float, c: float) -> list[float]:
     """Real roots of ``a x^2 + b x + c = 0``, sorted in ascending order.
 
-    Complex roots, and the degenerate case in which every ``x`` is a solution, return an empty list.
+    The roots are computed with the numerically stable variant of the quadratic
+    formula (W. H. Press et al., *Numerical Recipes: The Art of Scientific
+    Computing*, 3rd ed., Cambridge University Press, 2007, Sec. 5.6):
+
+        q = -(b + sign(b) sqrt(b^2 - 4 a c)) / 2,    x1 = q / a,    x2 = c / q
+
+    The textbook formula ``(-b ± sqrt(b^2 - 4 a c)) / 2a`` subtracts two nearly
+    equal numbers for one of the roots when ``b^2 >> |4 a c|``, losing most of
+    its significant digits. Here ``b`` and ``sign(b) sqrt(...)`` always add up,
+    and the second root follows from Vieta's formula ``x1 x2 = c / a``.
+
+    A vanishing ``a`` falls back to the linear solution. Complex roots, and the
+    degenerate case in which every ``x`` is a solution, return an empty list.
     """
     if a == 0:
         return [] if b == 0 else [float(-c / b)]
@@ -1106,6 +1118,7 @@ def solve_quadratic(a: float, b: float, c: float) -> list[float]:
     if discriminant == 0:
         return [float(-b / (2 * a))]
 
-    sol1 = (-b + np.sqrt(discriminant)) / (2 * a)
-    sol2 = (-b - np.sqrt(discriminant)) / (2 * a)
-    return sorted([float(sol1), float(sol2)])
+    # copysign, unlike sign, does not vanish for b = 0. q cannot vanish here,
+    # since it would require b = 0 and a vanishing discriminant.
+    q = -0.5 * (b + np.copysign(np.sqrt(discriminant), b))
+    return sorted([float(q / a), float(c / q)])

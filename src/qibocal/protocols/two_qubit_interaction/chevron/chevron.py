@@ -9,6 +9,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
 from scipy.optimize import curve_fit
+import scipy.constants
 
 from qibocal.auto.operation import (
     DATAFILE,
@@ -201,13 +202,18 @@ def _aquisition(
                 if params.energy_levels_analysis_only
                 else amplitude,
             )
-            state2_idx = data.interaction_model[pair]["state2_qubit"]
-            state2_qubit |= {pair: data.interaction_model[pair][f"{state2_idx}_qubit"]}
+            state2_idx = pair_model["state2_qubit"]
+            # an ambiguous interaction leaves no qubit to rotate: not acquired
+            if state2_idx is not None:
+                state2_qubit |= {pair: pair_model[f"{state2_idx}_qubit"]}
 
         data.interaction_model |= {pair: pair_model}
 
     if not params.energy_levels_analysis_only:
         for pair in data.sorted_pairs:
+            if params.native == "CZ" and pair not in state2_qubit:
+                # ambiguous CZ interaction: only the energy levels analysis is shown
+                continue
             sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
                 platform=platform,
                 ordered_pair=pair,
@@ -254,6 +260,11 @@ def _aquisition(
 
 
 def _fit(data: ChevronData) -> ChevronResults:
+
+    if data.energy_levels_analysis_only:
+        return ChevronResults(native=data.native)
+
+    duration = {}
     amplitude = {}
     duration = {}
     for pair in data.sorted_pairs:
@@ -271,12 +282,37 @@ def _fit(data: ChevronData) -> ChevronResults:
     return ChevronResults(native=data.native, amplitude=amplitude, duration=duration)
 
 
-def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
+def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
     """Plot the experiment result for a single pair."""
+    figures = []
+    fitting_report = ""
+
     # Data is stored under the frequency-ordered pair, but the report may pass
     # the target in the platform's pair order.
     reversed_target = (target[1], target[0])
     data_target = target if target in data.data else reversed_target
+    analysis_only_flag = data.energy_levels_analysis_only
+    # data acquired before the energy model was stored has no entry
+    if data_target in data.interaction_model:
+        gate_amplitude = None
+        if fit is not None and data_target in fit.amplitude:
+            gate_amplitude = fit.amplitude[data_target]
+        # energy levels analysis first, followed by the chevron
+        figures.append(
+            plot_two_qubits_state_energies(
+                model=data.interaction_model[data_target],
+                native=data.native,
+                gate_amplitude=gate_amplitude,
+                amplitude_sweep=None
+                if analysis_only_flag
+                else (min(data.amplitude), max(data.amplitude)),
+            )
+        )
+
+    if analysis_only_flag or data_target not in data.data:
+        # nothing was executed: only the energy levels analysis is shown
+        return figures, fitting_report
+
     fig = make_subplots(
         rows=1,
         cols=2,
@@ -286,7 +322,7 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
         ),
         shared_xaxes="all",
     )
-    fitting_report = ""
+
     amplitude, duration = np.arange(*data.amplitude), np.arange(*data.duration)
     for i, _data in enumerate([data[data_target][0], data[data_target][1]]):
         fig.add_trace(
@@ -357,25 +393,8 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
             )
         )
 
-    figures = [fig]
-    model_pair = target if target in data.interaction_model else (target[1], target[0])
-    # data acquired before the energy model was stored has no entry
-    if any(t in data.interaction_model for t in [target, target[::-1]]):
-        gate_amplitude = None
-        if fit is not None:
-            # failed fits are stored as empty lists
-            fitted = [a for a in fit.amplitude[target] if np.ndim(a) == 0]
-            gate_amplitude = float(np.mean(fitted)) if fitted else None
-        # energy levels analysis first, followed by the chevron
-        figures.insert(
-            0,
-            plot_two_qubits_state_energies(
-                model=data.interaction_model[model_pair],
-                native=data.native,
-                gate_amplitude=gate_amplitude,
-            ),
-        )
-
+    # energy levels analysis first, followed by the chevron
+    figures.append(fig)
     return figures, fitting_report
 
 

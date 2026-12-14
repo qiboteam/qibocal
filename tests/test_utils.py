@@ -76,6 +76,7 @@ def test_solve_quadratic(coefficients, roots):
     assert len(solution) == len(roots)
     np.testing.assert_allclose(solution, roots, rtol=1e-12)
 <<<<<<< HEAD
+<<<<<<< HEAD
 >>>>>>> 2310963ea (Remove sympy dependency from CZ hybridization analysis)
 =======
 
@@ -115,3 +116,5 @@ def test_cz_sweep_interaction_ambiguous(resonances, amplitude_range, message):
     with pytest.raises(ValueError, match=message):
         _cz_sweep_interaction(resonances, amplitude_range)
 >>>>>>> feb6f9a2f (Select chevron interaction from the sweep and add energy level analyses)
+=======
+>>>>>>> 29890026a (Fix chevron energy levels analysis and skip ambiguous CZ sweeps)

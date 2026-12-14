@@ -1,10 +1,11 @@
 from typing import Literal
 
 import numpy as np
-import scipy.constants as const
+import scipy.constants
 
 from qibocal.auto.operation import QubitPairId
 from qibocal.calibration import CalibrationPlatform
+from qibocal.config import log
 from qibocal.protocols.two_qubit_interaction.utils import order_pair
 from qibocal.protocols.utils import Range, solve_quadratic
 
@@ -92,7 +93,7 @@ def cz_resonances(model: dict) -> dict[str, list[float]]:
     not found. On the other hand the |11> and |02> states may not cross.
     """
     # flux coefficients are fitted in GHz, hence they are converted to Hz
-    a, b, c = (coeff * const.giga for coeff in model["flux_coefficients"])
+    a, b, c = (coeff * scipy.constants.giga for coeff in model["flux_coefficients"])
     offset = c + model["high_f01"]
 
     # If Omega(high)_12 < Omega(low)_01, the 11 and 02 levels never cross
@@ -133,8 +134,9 @@ def cz_interaction(
     If the interaction points of a single state (``"02"`` or ``"20"``) lie in
     ``amplitude_range``, that state is selected. If none does, the state whose
     interaction point is closest to the sweep extremes is selected. The choice
-    is ambiguous, and an error is raised, when interaction points of both states
-    lie in the sweep, or when they are equidistant from it.
+    is ambiguous when interaction points of both states lie in the sweep, or
+    when they are equidistant from it: a warning is logged and ``state2_qubit``
+    is ``None``, so that only the energy levels analysis is performed.
     """
 
     low_qubit, high_qubit = model["low_qubit"], model["high_qubit"]
@@ -143,7 +145,7 @@ def cz_interaction(
     if amplitude_range is None:
         closest_state, _ = cz_optimal_operating_point(resonances)
     else:
-        amplitude_min, amplitude_max = amplitude_range[:2]
+        amplitude_min, amplitude_max = sorted(amplitude_range[:2])
         sweep = f"[{amplitude_min:.4g}, {amplitude_max:.4g}]"
         points = {state: roots for state, roots in resonances.items() if roots}
 
@@ -158,28 +160,31 @@ def cz_interaction(
             for state, roots in points.items()
         }
         inside = {state: roots for state, roots in inside.items() if roots}
-        if len(inside) == 1:
-            return next(iter(inside))
         if len(inside) > 1:
-            raise ValueError(
+            log.warning(
                 f"The amplitude sweep {sweep} contains the interaction points of both "
-                f"states ({describe(inside)}): change the sweep to include only one of "
-                "them."
+                f"states ({describe(inside)}): only the energy levels analysis is "
+                "performed. Change the sweep to include only one of them."
             )
-
-        distances = {
-            state: min(
-                min(abs(r - amplitude_min), abs(r - amplitude_max)) for r in roots
-            )
-            for state, roots in points.items()
-        }
-        closest_state = min(distances, key=distances.get)
-        if len(distances) > 1 and np.isclose(*distances.values()):
-            raise ValueError(
-                f"The amplitude sweep {sweep} contains no interaction point, and the "
-                f"closest ones are equidistant from it ({describe(points)}): change the "
-                "sweep to include one of them."
-            )
+            return model | {"state2_qubit": None}
+        if len(inside) == 1:
+            closest_state = next(iter(inside))
+        else:
+            distances = {
+                state: min(
+                    min(abs(r - amplitude_min), abs(r - amplitude_max)) for r in roots
+                )
+                for state, roots in points.items()
+            }
+            closest_state = min(distances, key=distances.get)
+            if len(distances) > 1 and np.isclose(*distances.values()):
+                log.warning(
+                    f"The amplitude sweep {sweep} contains no interaction point, and "
+                    f"the closest ones are equidistant from it ({describe(points)}): "
+                    "only the energy levels analysis is performed. Change the sweep "
+                    "to include one of them."
+                )
+                return model | {"state2_qubit": None}
 
     hybridization_state = (
         {0: low_qubit, 2: high_qubit}
@@ -215,7 +220,7 @@ def iswap_resonances(model: dict) -> list[float]:
     points, symmetric around the sweet spot. An error is raised if it is not found.
     """
     # flux coefficients are fitted in GHz, hence they are converted to Hz
-    a, b, c = (coeff * const.giga for coeff in model["flux_coefficients"])
+    a, b, c = (coeff * scipy.constants.giga for coeff in model["flux_coefficients"])
     # E_01 = E_10  <=>  f_high(x) = f01_low
     resonances = solve_quadratic(a, b, c + model["high_f01"] - model["low_f01"])
     if not resonances:

@@ -3,7 +3,7 @@ from typing import Literal
 import numpy as np
 from numpy.typing import NDArray
 import plotly.graph_objects as go
-import scipy.constants as const
+import scipy.constants
 from qibolab import Delay, PulseSequence, VirtualZ
 from scipy.ndimage import uniform_filter
 from scipy.optimize import curve_fit
@@ -47,6 +47,7 @@ def chevron_sequence(
     low_natives = platform.natives.single_qubit[ordered_pair[0]]
     high_natives = platform.natives.single_qubit[ordered_pair[1]]
     if native == "CZ":
+        # should never happen because we are already filtering out during chevron acquisition
         if state2_qubit is None:
             raise ValueError(
                 "Must be known which qubit to rotate at the end of the pulse sequence."
@@ -84,10 +85,9 @@ def chevron_sequence(
         platform.qubits[ordered_pair[0]].acquisition,
         platform.qubits[ordered_pair[1]].acquisition,
     )
-    ro_low_delay = ro_high_delay = drive_delay = Delay(duration=flux_duration)
+    ro_low_delay = ro_high_delay = Delay(duration=flux_duration)
     dt_delay = Delay(duration=dt)
 
-    state2_channel, state2_rx = platform.natives.single_qubit[state2_qubit].RX()[0]
 
     sequence += [
         (ro_low_channel, Delay(duration=drive_duration)),
@@ -98,7 +98,11 @@ def chevron_sequence(
         (ro_high_channel, dt_delay),
     ]
 
+    sequence_delays = [ro_low_delay, ro_high_delay]
+
     if native == "CZ":
+        drive_delay = Delay(duration=flux_duration)
+        state2_channel, state2_rx = platform.natives.single_qubit[state2_qubit].RX()[0]
         sequence += [
             (state2_channel, drive_delay),
             (state2_channel, dt_delay),
@@ -106,6 +110,7 @@ def chevron_sequence(
             (ro_high_channel, Delay(duration=state2_rx.duration)),
             (ro_low_channel, Delay(duration=state2_rx.duration)),
         ]
+        sequence_delays.append(drive_delay)
 
     # add readout
     sequence += low_natives.MZ() + high_natives.MZ()
@@ -114,7 +119,7 @@ def chevron_sequence(
         sequence,
         flux_pulse,
         parking_pulses,
-        [ro_low_delay, ro_high_delay, drive_delay],
+        sequence_delays,
     )
 
 
@@ -333,6 +338,7 @@ def plot_two_qubits_state_energies(
     model: dict,
     native: Literal["iSWAP", "CZ"],
     gate_amplitude: float | None = None,
+    amplitude_sweep: tuple[float, float] | None = None,
 ) -> go.Figure:
     """Plot the energies of the 01 and 10 states as a function of flux amplitude.
 
@@ -346,19 +352,23 @@ def plot_two_qubits_state_energies(
     ``margin`` fraction of their distance. Both 01-10 interaction points are
     shown, and the one with the smallest amplitude is marked as the optimal
     operating point. If given, ``iswap_amplitude`` is marked as well, e.g. to
-    compare the fitted chevron amplitude with the suggested one.
+    compare the fitted chevron amplitude with the suggested one. If given,
+    ``amplitude_sweep`` (minimum and maximum swept amplitudes) is shaded, and the
+    plotted range is extended to include it.
     """
-    low_f01, low_eta = model["low_f01"], model["low_eta"]
-    high_f01, high_eta = model["high_f01"], model["high_eta"]
+    low_f01, high_f01 = model["low_f01"], model["high_f01"]
     a, b, _ = model["flux_coefficients"]
 
     def high_frequency(x):
         # detuning is fitted in GHz, hence it is converted to Hz
-        return high_f01 + np.polyval(model["flux_coefficients"], x) * const.giga
+        return high_f01 + np.polyval(model["flux_coefficients"], x) * scipy.constants.giga
 
     if native == "iSWAP":
         resonances = iswap_resonances(model)
         optimal = min(resonances, key=abs)
+        # interaction points grouped by the pair of interacting states
+        interactions = {"01-10": resonances}
+        optimal_interaction = "01-10"
 
         def energy_01(x):
             return high_frequency(np.asarray(x))
@@ -368,7 +378,12 @@ def plot_two_qubits_state_energies(
     else:
         resonances_dict = cz_resonances(model)
         resonances = [root for roots in resonances_dict.values() for root in roots]
-        optimal = cz_optimal_operating_point(resonances_dict)
+        optimal_state, optimal = cz_optimal_operating_point(resonances_dict)
+        # interaction points grouped by the state interacting with |11>
+        interactions = {
+            f"11-{state}": roots for state, roots in resonances_dict.items() if roots
+        }
+        optimal_interaction = f"11-{optimal_state}"
 
         def energy_11(x):
             return high_frequency(np.asarray(x)) + low_f01
@@ -378,7 +393,12 @@ def plot_two_qubits_state_energies(
     sweet_spot = -b / (2 * a) if a != 0 else 0.0
     margin = 0.1  # adding a margin in the plot
     half_width = max(abs(r - sweet_spot) for r in resonances) * (1 + margin)
-    amplitudes = np.linspace(sweet_spot - half_width, sweet_spot + half_width, 501)
+    amplitude_min, amplitude_max = sweet_spot - half_width, sweet_spot + half_width
+    if amplitude_sweep is not None:
+        # always show the whole swept region
+        amplitude_min = min(amplitude_min, *amplitude_sweep)
+        amplitude_max = max(amplitude_max, *amplitude_sweep)
+    amplitudes = np.linspace(amplitude_min, amplitude_max, 501)
 
     if native == "iSWAP":
         energies = {
@@ -388,8 +408,8 @@ def plot_two_qubits_state_energies(
     else:
         energies = {
             "11": energy_func(amplitudes),
-            "02": 2 * high_frequency(amplitudes) + high_eta,
-            "20": np.full_like(amplitudes, 2 * low_f01 + low_eta),
+            "02": 2 * high_frequency(amplitudes) + model["high_eta"],
+            "20": np.full_like(amplitudes, 2 * low_f01 + model["low_eta"]),
         }
 
     fig = go.Figure()
@@ -397,7 +417,7 @@ def plot_two_qubits_state_energies(
         fig.add_trace(
             go.Scatter(
                 x=amplitudes,
-                y=energy * const.nano,
+                y=energy * scipy.constants.nano,
                 mode="lines",
                 name=f"|{state}⟩",
             )
@@ -409,23 +429,26 @@ def plot_two_qubits_state_energies(
         annotation_text="Sweet spot",
         annotation_position="top left",
     )
-    fig.add_trace(
-        go.Scatter(
-            x=resonances,
-            y=energy_func(resonances),
-            mode="markers",
-            marker={"size": 10, "symbol": "x"},
-            name="01-10 interaction points",
-            hovertemplate=(
-                "|01⟩-|10⟩<br>amplitude: %{x:.4f}<br>E / h: %{y:.4f} GHz<extra></extra>"
-            ),
+    for interaction, roots in interactions.items():
+        states = "-".join(f"|{state}⟩" for state in interaction.split("-"))
+        fig.add_trace(
+            go.Scatter(
+                x=roots,
+                y=energy_func(roots) * scipy.constants.nano,
+                mode="markers",
+                marker={"size": 10, "symbol": "x"},
+                name=f"{interaction} interaction points",
+                hovertemplate=(
+                    f"{states}<br>amplitude: %{{x:.4f}}<br>"
+                    "E / h: %{y:.4f} GHz<extra></extra>"
+                ),
+            )
         )
-    )
     fig.add_vline(x=optimal, line_dash="dash", line_color="black")
     fig.add_trace(
         go.Scatter(
             x=[optimal],
-            y=energy_func([optimal]),
+            y=energy_func([optimal]) * scipy.constants.nano,
             mode="markers",
             marker={
                 "size": 18,
@@ -433,13 +456,24 @@ def plot_two_qubits_state_energies(
                 "line": {"width": 3},
                 "color": "black",
             },
-            name="Optimal operating point",
+            name=f"Optimal operating point ({optimal_interaction})",
             hovertemplate=(
-                "Optimal operating point, |01⟩-|10⟩<br>"
+                f"Optimal operating point, {optimal_interaction}<br>"
                 "amplitude: %{x:.4f}<br>E / h: %{y:.4f} GHz<extra></extra>"
             ),
         )
     )
+    if amplitude_sweep is not None:
+        fig.add_vrect(
+            x0=min(amplitude_sweep),
+            x1=max(amplitude_sweep),
+            fillcolor="rgba(128, 128, 128, 0.2)",
+            # contour of the swept region
+            line={"color": "dimgray", "width": 2},
+            layer="below",
+            annotation_text="Swept amplitudes",
+            annotation_position="bottom left",
+        )
     if gate_amplitude is not None:
         fig.add_vline(
             x=gate_amplitude,
