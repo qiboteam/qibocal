@@ -74,7 +74,7 @@ class Transmon(Model):
     flux_coefficients: list[float] | None = None
     """Amplitude - frequency dispersion relation coefficients [Hz].
 
-    Polynomial coefficients mapping the flux pulse amplitude [a.u.] 
+    Polynomial coefficients mapping the flux pulse amplitude [a.u.]
     to the qubit detuning [Hz].
     """
 
