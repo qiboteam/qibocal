@@ -86,10 +86,11 @@ def best_snz_point(angles, leakages, x, y, sigma=1):
     such point.
 
     The error is the average gate infidelity of a CZ with conditional-phase error
-    ``delta = angle - pi`` and leakage ``L``, ``0.3 * (1 - cos(delta)) + L`` (both in
-    the same unit, hence weight 1). Angles (via ``cos`` and ``sin``) and leakages are
-    Gaussian-smoothed first (``sigma`` in grid points) so single noisy pixels do not
-    win. The returned angle and leakage are the raw values at that point.
+    ``delta = angle - pi`` and leakage ``L``, ``0.3 * (1 - cos(delta)) + L``. Both
+    terms are contributions to the infidelity, so they add with weight 1. Angles (via
+    ``cos`` and ``sin``) and leakages are Gaussian-smoothed first (``sigma`` in grid
+    points) so single noisy pixels do not win. The returned angle and leakage are the
+    raw values at that point.
     """
     c = gaussian_filter(np.cos(angles), sigma, mode="nearest")
     s = gaussian_filter(np.sin(angles), sigma, mode="nearest")
