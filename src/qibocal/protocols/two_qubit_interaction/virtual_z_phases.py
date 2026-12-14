@@ -364,7 +364,7 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
                         *fitted_parameters,
                     ),
                     index=index,
-                    name="Fit",
+                    name=f"{setup} fit",
                     legendgroup=setup,
                 ),
                 row=1,
