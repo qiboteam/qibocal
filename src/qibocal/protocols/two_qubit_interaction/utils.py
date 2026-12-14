@@ -82,40 +82,48 @@ def phase_diff(phase_1, phase_2):
 
 def best_snz_point(angles, leakages, x, y, sigma=1):
     """Return ``(x, y, angle, leakage)`` of the grid point with the lowest estimated
-    CZ error among points with an angle within 10% of pi, or ``None`` if there is no
-    such point.
+    average gate infidelity ``eps`` among points with an angle within 10% of pi, or
+    ``None`` if there is no such point. All inputs are 2D arrays of the same shape.
 
-    The error is the average gate infidelity of a CZ with conditional-phase error
-    ``delta = angle - pi`` and average leakage ``L1`` (Wood & Gambetta,
-    PRA 97, 032306), to first order in ``L1``::
+    Notation follows the Supplement of Rol et al., arXiv:1903.02492: ``angles``
+    holds the conditional phase phi_2Q (S21), ``leakages`` the estimator
+    L1_tilde = m / 2 (Sec. D) of the leakage L1 (S22), and ``eps = 1 - F`` (S24).
+    To first order in L1::
 
-        1 - F = 0.3 * (1 - cos(delta)) + L1
+        eps = 0.3 * (1 + cos(phi_2Q)) + L1
 
-    Derivation: with ``A`` the gate and ``P`` the projector on the computational
-    subspace X1, ``M = P CZ^dag A P = diag(1, 1, 1, sqrt(1 - p) exp(i delta))``,
-    with ``p`` the |11> leakage probability, so ``Tr_X1(U^dag A) = Tr M`` in
-    Eq. (S24), with target ``U = CZ``, of Rol et al., arXiv:1903.02492,
-    ``F = (d (1 - L1) + |Tr M|^2) / (d (d + 1))`` with ``d = 4`` and ``L1 = p / 4``.
-    This gives ``1 - F = [6 (1 - sqrt(1 - p) cos(delta)) + 2p] / 20``, which is
-    ``0.3 (1 - cos(delta)) + L1`` to first order in ``p``. ``leakages`` holds the
-    estimate ``L1 = m / 2`` of :func:`fit_virtualz` (same paper), so it enters with
-    weight 1.
+    Model, as in Eqs. (S25) and (S28): only |11> leaks, to |02>, as
+    ``|11> -> exp(i phi_2Q) sqrt(1 - alpha^2) |11> + alpha |02>`` with
+    ``alpha^2 = 4 L1``, and phi_01, phi_10 are corrected by virtual Z. With ``A``
+    the gate unitary, ``U = CZ`` and ``P`` the projector on X1,
+    ``P U^dag A P = diag(1, 1, 1, -sqrt(1 - alpha^2) exp(i phi_2Q))``.
 
-    Angles (via ``cos`` and ``sin``) and leakages are Gaussian-smoothed first
-    (``sigma`` in grid points) so single noisy pixels do not win. The returned angle
-    and leakage are the raw values at that point.
+    Derivation: for the unitary ``A``, the sum in Eq. (S24) has one term and, with
+    ``dim X1 = 4``,
+    ``F = [4 (1 - L1) + |Tr_X1(U^dag A)|^2] / 20``, with
+    ``|Tr_X1(U^dag A)|^2 = 10 - alpha^2 - 6 sqrt(1 - alpha^2) cos(phi_2Q)``. So
+    ``eps = [6 (1 + sqrt(1 - alpha^2) cos(phi_2Q)) + 2 alpha^2] / 20``, which to
+    first order in ``alpha^2``, with ``cos(phi_2Q) ~ -1`` in the leakage term, is
+    ``0.3 (1 + cos(phi_2Q)) + alpha^2 / 4`` and ``alpha^2 / 4 = L1``.
+
+    The measured qubit is the fluxed one, which leaks to |2>. So ``leakages`` is
+    right only if the readout counts |2> as |1>, else it is too small.
+
+    ``angles`` (via ``cos`` and ``sin``) and ``leakages`` are Gaussian-smoothed
+    first (``sigma`` in grid points) so single noisy pixels do not win. The returned
+    angle and leakage are the raw values at that point.
     """
-    c = gaussian_filter(np.cos(angles), sigma, mode="nearest")
-    s = gaussian_filter(np.sin(angles), sigma, mode="nearest")
-    # 1 - cos(delta) of the smoothed angle, since cos(delta) = -cos(angle)
-    error = 0.3 * (1 + c / np.hypot(c, s))
-    error += gaussian_filter(leakages, sigma, mode="nearest")
+    cos_phi = gaussian_filter(np.cos(angles), sigma, mode="nearest")
+    sin_phi = gaussian_filter(np.sin(angles), sigma, mode="nearest")
+    # cos of the smoothed phi_2Q
+    eps = 0.3 * (1 + cos_phi / np.hypot(cos_phi, sin_phi))
+    eps += gaussian_filter(leakages, sigma, mode="nearest")
     # smoothing can point near pi where neighbouring phases just cancel out, so the raw
-    # angle must be near pi too
-    error[np.abs(angles - np.pi) >= 0.1 * np.pi] = np.nan
-    if np.isnan(error).all():
+    # phi_2Q must be near pi too
+    eps[np.abs(angles - np.pi) >= 0.1 * np.pi] = np.nan
+    if np.isnan(eps).all():
         return None
-    i = np.unravel_index(np.nanargmin(error), error.shape)
+    i = np.unravel_index(np.nanargmin(eps), eps.shape)
     return x[i].item(), y[i].item(), angles[i].item(), leakages[i].item()
 
 
