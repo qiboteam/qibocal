@@ -79,10 +79,10 @@ def _acquisition(
         flux_range=params.flux_range.tolist(),
         detuning={
             qubit: (
-                    platform.config(platform.qubits[qubit].drive).frequency
-                    + platform.calibration.single_qubits[qubit].qubit.detuning(
-                        params.flux_range
-                    )
+                platform.config(platform.qubits[qubit].drive).frequency
+                + platform.calibration.single_qubits[qubit].qubit.detuning(
+                    params.flux_range
+                )
             ).tolist()
             for qubit in targets
         },
