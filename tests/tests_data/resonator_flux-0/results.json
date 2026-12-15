@@ -1,30 +1,33 @@
 {
     "\"frequency\"": {
-        "0": 7201421011.758673
+        "0": 7201386323.192635
     },
     "\"coupling\"": {
-        "0": 499998569.4261593
+        "0": 109838752.30069435
+    },
+    "\"bare_frequency_fixed\"": {
+        "0": false
     },
     "\"asymmetry\"": {
-        "0": 0.04234173102346721
+        "0": 0.31050871199232927
     },
     "\"sweetspot\"": {
-        "0": 0.3030542902650385
+        "0": 0.30708616709002823
     },
     "\"matrix_element\"": {
-        "0": 0.7871740462873897
+        "0": 0.7782115911901237
     },
     "\"fitted_parameters\"": {
         "0": {
             "\"w_max\"": 4775010460.0,
             "\"xj\"": 0,
-            "\"d\"": 0.04234173102346721,
-            "\"normalization\"": 0.7871740437695272,
-            "\"offset\"": -0.23855644147697555,
+            "\"d\"": 0.31050871199232927,
+            "\"normalization\"": 0.7782115911901237,
+            "\"offset\"": -0.23897801472360708,
             "\"crosstalk_element\"": 1,
-            "\"charging_energy\"": 68318985.96054247,
-            "\"resonator_freq\"": 7198592940.369587,
-            "\"g\"": 499998569.4261593
+            "\"charging_energy\"": 5.882103927948265,
+            "\"resonator_freq\"": 7196403840.128965,
+            "\"g\"": 109838752.30069435
         }
     },
     "\"successful_fit\"": {
@@ -228,43 +231,6 @@
     },
     "\"inliers\"": {
         "0": [
-            false,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            false,
-            false,
-            false,
-            false,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
             true,
             true,
             true,
@@ -280,6 +246,15 @@
             false,
             false,
             false,
+            true,
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
             true,
             true,
             true,
@@ -305,8 +280,36 @@
             true,
             false,
             false,
+            false,
+            false,
+            false,
             true,
             true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
             true,
             true,
             true,
