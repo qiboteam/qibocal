@@ -11,7 +11,6 @@ from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
 )
 from qibocal.protocols.two_qubit_interaction.chevron.utils import fit_gate_parameters
 
-
 PATH_TESTING_DATA = Path(__file__).resolve().parent / "tests_data"
 
 
