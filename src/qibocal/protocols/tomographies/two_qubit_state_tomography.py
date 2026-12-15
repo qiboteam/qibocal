@@ -29,7 +29,12 @@ from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.utils import marginalize_qubit_counts
 
 from ..utils import table_dict, table_html
-from .state_tomography import StateTomographyParameters, plot_reconstruction
+from .state_tomography import (
+    EXPERIMENT_COLOR,
+    SIMULATION_COLOR,
+    StateTomographyParameters,
+    plot_reconstruction,
+)
 
 SINGLE_QUBIT_BASIS = ["X", "Y", "Z"]
 TWO_QUBIT_BASIS = list(product(SINGLE_QUBIT_BASIS, SINGLE_QUBIT_BASIS))
@@ -255,9 +260,6 @@ def _fit(data: StateTomographyData) -> StateTomographyResults:
 def plot_measurements(data: StateTomographyData, target: QubitPairId):
     """Plot histogram of measurements in the 9 different basis."""
     qubit1, qubit2 = target
-    color1 = "rgba(26, 87, 179, 0.8)"
-    color2 = "rgba(179, 102, 26, 0.6)"
-
     fig = make_subplots(
         rows=3,
         cols=3,
@@ -271,28 +273,13 @@ def plot_measurements(data: StateTomographyData, target: QubitPairId):
         col = i % 3 + 1
         basis_data = data.data[qubit1, qubit2, basis1, basis2]
 
-        fig.add_trace(
-            go.Bar(
-                x=OUTCOMES,
-                y=basis_data["simulation_probabilities"],
-                name="simulation",
-                width=0.5,
-                marker_color=color1,
-                legendgroup="simulation",
-                showlegend=row == 1 and col == 1,
-            ),
-            row=row,
-            col=col,
-        )
-
         frequencies = basis_data["frequencies"]
         fig.add_trace(
             go.Bar(
                 x=OUTCOMES,
                 y=frequencies / np.sum(frequencies),
                 name="experiment",
-                width=0.5,
-                marker_color=color2,
+                marker_color=EXPERIMENT_COLOR,
                 legendgroup="experiment",
                 showlegend=row == 1 and col == 1,
             ),
@@ -300,8 +287,21 @@ def plot_measurements(data: StateTomographyData, target: QubitPairId):
             col=col,
         )
 
+        fig.add_trace(
+            go.Bar(
+                x=OUTCOMES,
+                y=basis_data["simulation_probabilities"],
+                name="simulation",
+                marker_color=SIMULATION_COLOR,
+                legendgroup="simulation",
+                showlegend=row == 1 and col == 1,
+            ),
+            row=row,
+            col=col,
+        )
+
     fig.update_yaxes(range=[0, 1])
-    fig.update_layout(barmode="overlay")
+    fig.update_layout(barmode="group")
 
     return fig
 

@@ -59,24 +59,47 @@ class Action:
     """
 
     def dump(self, path: Path):
-        """Dump single action to yaml."""
+        """Dump single action to yaml.
+
+        Circuit parameters are written to :data:`CIRCUIT` next to the action, and
+        recorded by that file name, so that the action can be loaded from any location.
+        """
         if self.parameters is not None:
             path.mkdir(parents=True, exist_ok=True)
 
-            for param, value in self.parameters.items():
+            parameters = dict(self.parameters)
+            for param, value in parameters.items():
                 if type(value) is Circuit:
-                    circuit_path = path / CIRCUIT
-                    circuit_path.write_text(json.dumps(value.raw), encoding="utf-8")
-                    self.parameters[param] = str(circuit_path)
+                    (path / CIRCUIT).write_text(json.dumps(value.raw), encoding="utf-8")
+                    parameters[param] = CIRCUIT
 
             (path / SINGLE_ACTION).write_text(
-                yaml.safe_dump(asdict(self)), encoding="utf-8"
+                yaml.safe_dump(asdict(replace(self, parameters=parameters))),
+                encoding="utf-8",
             )
 
     @classmethod
     def load(cls, path):
-        """Load action from yaml."""
-        return cls(**yaml.safe_load((path / SINGLE_ACTION).read_text(encoding="utf-8")))
+        """Load action from yaml.
+
+        Parameters referring to a :data:`CIRCUIT` file are loaded as circuits from the
+        copy next to the action, if present, wherever the file was when the action was
+        dumped. Dumping the loaded action again writes the circuit next to it.
+        """
+        action = cls(
+            **yaml.safe_load((path / SINGLE_ACTION).read_text(encoding="utf-8"))
+        )
+        circuit_path = path / CIRCUIT
+        if action.parameters is not None and circuit_path.exists():
+            action.parameters = {
+                param: (
+                    Circuit.from_dict(json.loads(circuit_path.read_text()))
+                    if isinstance(value, str) and Path(value).name == CIRCUIT
+                    else value
+                )
+                for param, value in action.parameters.items()
+            }
+        return action
 
     @classmethod
     def cast(cls, source: Union[dict, "Action"], operation: str | None = None):
