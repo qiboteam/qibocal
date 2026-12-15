@@ -115,17 +115,16 @@ def _acquisition(
                 f"Qubits can only be measured once, but qubit {q} is measured {counts} times."
             )
 
-    if params.circuit is None:
-        params.circuit = Circuit(len(qubits))
+    circuit = Circuit(len(qubits)) if params.circuit is None else params.circuit
 
     simulator = NumpyBackend()
     transpiler = build_native_gate_transpiler(platform)
     compiler = build_native_gate_compiler(platform)
 
-    simulated_state = simulator.execute_circuit(deepcopy(params.circuit))
+    simulated_state = simulator.execute_circuit(deepcopy(circuit))
     data = StateTomographyData(simulated=simulated_state)
     for basis1, basis2 in TWO_QUBIT_BASIS:
-        basis_circuit = deepcopy(params.circuit)
+        basis_circuit = deepcopy(circuit)
         # FIXME: https://github.com/qiboteam/qibo/issues/1318
         if basis1 != "Z":
             basis_circuit.add(

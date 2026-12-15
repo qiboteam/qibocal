@@ -1,3 +1,5 @@
+import json
+import shutil
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -6,7 +8,7 @@ from shutil import copy2
 import numpy as np
 import pytest
 import yaml
-from qibo import Circuit
+from qibo import Circuit, gates
 from qibolab import Platform
 
 import qibocal
@@ -23,7 +25,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.auto.output import PLATFORM, Output
 from qibocal.auto.runcard import Action, Runcard
-from qibocal.auto.task import SINGLE_ACTION, Completed, Task
+from qibocal.auto.task import CIRCUIT, SINGLE_ACTION, Completed, Task
 from qibocal.calibration.platform import (
     CalibrationPlatform,
     create_calibration_platform,
@@ -498,6 +500,30 @@ def test_open_records_normalized_parameters(tmp_path, platform):
     assert action["parameters"]["frequency"] == ["lincenter", 1e6, 5]
     loaded = Output.load(path).history["resonator_spectroscopy"][0]
     assert loaded.task.parameters.power_level is PowerLevel.low
+
+
+def test_open_records_tomography_circuit(tmp_path, platform):
+    """Circuits given to the executor are recorded next to the action."""
+    path = tmp_path / "report"
+    circuit = Circuit(2)
+    circuit.add(gates.H(0))
+    circuit.add(gates.CNOT(0, 1))
+    with Executor.open(path, platform=platform, targets=[0], force=True) as e:
+        e(
+            qibocal.protocols.two_qubit_state_tomography(circuit=circuit, nshots=10),
+            targets=[[0, 1]],
+        )
+
+    folder = path / "data" / "two_qubit_state_tomography-0"
+    action = yaml.safe_load((folder / SINGLE_ACTION).read_text())
+    assert action["parameters"]["circuit"] == CIRCUIT
+    saved = Circuit.from_dict(json.loads((folder / CIRCUIT).read_text()))
+    assert saved.raw == circuit.raw
+
+    moved = tmp_path / "moved"
+    shutil.move(path, moved)
+    loaded = Output.load(moved).history["two_qubit_state_tomography"][0]
+    assert loaded.task.parameters.circuit.raw == circuit.raw
 
 
 def test_action_parameters_plain_types():

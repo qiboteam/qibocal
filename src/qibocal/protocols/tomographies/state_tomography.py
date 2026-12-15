@@ -60,40 +60,15 @@ def parse_circuit(value: str | Circuit | None) -> Circuit | None:
 class StateTomographyParameters(Parameters):
     """Tomography input parameters"""
 
-    def __init__(self, circuit: str | Circuit | None = None, **kwargs):
-        self._circuit = parse_circuit(circuit)
-        super().__init__(**kwargs)
+    circuit: Circuit | None = None
+    """Circuit preparing the state to reconstruct.
 
-    @property
-    def circuit(self) -> Circuit | None:
-        # Circuit to prepare initial state.
-        return self._circuit
+    It can be given as a :class:`qibo.Circuit`, or as the path to a json file with a
+    serialized circuit, which is loaded on construction. Defaults to the empty circuit.
+    """
 
-    # Circuit can be provided as an instance of a Circuit class, or as a string encoding
-    # the path to a json file containing a serialized circuit. However,
-    # StateTomographyParameters.circuit is either a Circuit or None, never a string.
-    # This is the reason for using a setter instead of a simple attribute of the
-    # dataclass of either type Optional[Circuit] or None | str | Circuit, which
-    # would not fully capture the difference in expected types between getting and
-    # setting
-    @circuit.setter
-    def circuit(self, value: str | Circuit | None):
-        if value is None:
-            self._circuit = None
-
-        elif isinstance(value, str):
-            path = Path(value)
-            if not path.exists():
-                raise FileNotFoundError(f"Circuit file not found: {path}")
-
-            raw = json.loads(path.read_text())
-            self._circuit = Circuit.from_dict(raw)
-
-        elif isinstance(value, Circuit):
-            self._circuit = value
-
-        else:
-            raise TypeError(f"circuit must be str, Circuit, or None, got {type(value)}")
+    def __post_init__(self):
+        self.circuit = parse_circuit(self.circuit)
 
 
 TomographyType = np.dtype(
@@ -160,18 +135,17 @@ def _acquisition(
     targets: list[QubitId],
 ) -> StateTomographyData:
     """Acquisition protocol for single qubit state tomography experiment."""
-    if params.circuit is None:
-        params.circuit = Circuit(len(targets))
+    circuit = Circuit(len(targets)) if params.circuit is None else params.circuit
 
     transpiler = build_native_gate_transpiler(platform)
     compiler = build_native_gate_compiler(platform)
 
     data = StateTomographyData(
-        circuit=params.circuit, targets={target: i for i, target in enumerate(targets)}
+        circuit=circuit, targets={target: i for i, target in enumerate(targets)}
     )
 
     for basis in BASIS:
-        basis_circuit = deepcopy(params.circuit)
+        basis_circuit = deepcopy(circuit)
         # FIXME: https://github.com/qiboteam/qibo/issues/1318
         if basis != "Z":
             for i in range(len(targets)):
