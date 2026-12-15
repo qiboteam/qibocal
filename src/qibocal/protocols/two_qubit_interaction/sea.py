@@ -9,13 +9,8 @@ from scipy.optimize import curve_fit
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitPairId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
-from qibocal.protocols.utils import (
-    COLORBAND,
-    COLORBAND_LINE,
-    chi2_reduced,
-    table_dict,
-    table_html,
-)
+from qibocal.protocols.plotting import data_trace, fit_trace
+from qibocal.protocols.utils import chi2_reduced, table_dict, table_html
 
 __all__ = ["standard_error_amplification"]
 
@@ -223,29 +218,7 @@ def _plot(
     probs = pair_data["prob"]
     error_bars = pair_data["error"]
 
-    fig.add_trace(
-        go.Scatter(
-            x=pair_data["repetitions"],
-            y=pair_data["prob"],
-            opacity=1,
-            name="Signal",
-            showlegend=True,
-            legendgroup="Signal",
-        ),
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=np.concatenate(
-                (pair_data["repetitions"], pair_data["repetitions"][::-1])
-            ),
-            y=np.concatenate((probs + error_bars, (probs - error_bars)[::-1])),
-            fill="toself",
-            fillcolor=COLORBAND,
-            line={"color": COLORBAND_LINE},
-            showlegend=True,
-            name="Errors",
-        ),
-    )
+    fig.add_trace(data_trace(pair_data["repetitions"], probs, error_bars))
 
     if fit is not None and target in fit.fitted_parameters:
         rep_range = np.linspace(
@@ -254,20 +227,8 @@ def _plot(
             2 * len(pair_data),
         )
 
-        fig.add_trace(
-            go.Scatter(
-                x=rep_range,
-                y=sea_fit(
-                    rep_range,
-                    float(fit.fitted_parameters[target][0]),
-                    float(fit.fitted_parameters[target][1]),
-                    float(fit.fitted_parameters[target][2]),
-                    float(fit.fitted_parameters[target][3]),
-                ),
-                name="Fit",
-                line=go.scatter.Line(dash="dot"),
-            ),
-        )
+        params = [float(p) for p in fit.fitted_parameters[target][:4]]
+        fig.add_trace(fit_trace(rep_range, sea_fit(rep_range, *params)))
 
         fitting_report = table_html(
             table_dict(
