@@ -12,6 +12,7 @@ from scipy.stats import norm as scipy_norm
 from qibocal.auto.operation import Data, QubitId, Results
 from qibocal.fitting.classifier import run
 
+from ..plotting import transparent
 from ..utils import (
     LEGEND_FONT_SIZE,
     SPACING,
@@ -50,12 +51,6 @@ OPACITY_EXPONENT = 0.6
 A linear opacity (``1``) hides the tails of the distributions, while a logarithmic
 one over-represents them, merging the cores of overlapping states.
 """
-
-
-def _rgba(color: str, alpha: float) -> str:
-    """Convert a hex color to an RGBA string."""
-    red, green, blue = hex_to_rgb(color)
-    return f"rgba({red},{green},{blue},{alpha})"
 
 
 def _bin_width(spread: float, shots: int, dimensions: int) -> float:
@@ -315,7 +310,7 @@ def _histogram(qubit: QubitId, states: list[npt.NDArray], fit: Results) -> go.Fi
                 width=edges[1] - edges[0],
                 name=name,
                 legendgroup=name,
-                marker={"color": _rgba(color, 0.5)},
+                marker={"color": transparent(color, 0.5)},
             )
         )
         mu, std = scipy_norm.fit(projection)

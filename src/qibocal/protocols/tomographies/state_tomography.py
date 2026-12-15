@@ -19,6 +19,7 @@ from ...auto.transpile import (
     execute_circuits,
 )
 from ...calibration import CalibrationPlatform
+from ..plotting import REFERENCE_COLOR, series_color, transparent
 from ..utils import table_dict, table_html
 
 BASIS = ["X", "Y", "Z"]
@@ -28,6 +29,11 @@ CIRCUIT_PATH = "circuit.json"
 
 
 __all__ = ["StateTomographyParameters", "plot_reconstruction", "state_tomography"]
+
+EXPERIMENT_COLOR = series_color(0)
+"""Colour of the measured state in the state tomography plots."""
+SIMULATION_COLOR = REFERENCE_COLOR
+"""Colour of the simulated state in the state tomography plots."""
 
 
 def parse_circuit(value: str | Circuit | None) -> Circuit | None:
@@ -297,7 +303,7 @@ def plot_reconstruction(ideal, measured):
         fig,
         measured.real,
         trace_options={
-            "color": "rgba(255,100,0,0.1)",
+            "color": transparent(EXPERIMENT_COLOR, 0.3),
             "name": "experiment",
             "legendgroup": "experiment",
         },
@@ -308,7 +314,7 @@ def plot_reconstruction(ideal, measured):
         fig,
         ideal.real,
         trace_options={
-            "color": "rgba(100,0,100,0.1)",
+            "color": transparent(SIMULATION_COLOR, 0.3),
             "name": "simulation",
             "legendgroup": "simulation",
         },
@@ -319,7 +325,7 @@ def plot_reconstruction(ideal, measured):
         fig,
         measured.imag,
         trace_options={
-            "color": "rgba(255,100,0,0.1)",
+            "color": transparent(EXPERIMENT_COLOR, 0.3),
             "name": "experiment",
             "legendgroup": "experiment",
         },
@@ -331,7 +337,7 @@ def plot_reconstruction(ideal, measured):
         fig,
         ideal.imag,
         trace_options={
-            "color": "rgba(100,0,100,0.1)",
+            "color": transparent(SIMULATION_COLOR, 0.3),
             "name": "simulation",
             "legendgroup": "simulation",
         },
