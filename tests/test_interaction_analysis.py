@@ -4,27 +4,25 @@ import logging
 
 import numpy as np
 import pytest
-import scipy.constants
 
 from qibocal.protocols.two_qubit_interaction.chevron.interaction_analysis import (
     cz_interaction,
     cz_optimal_operating_point,
     cz_resonances,
+    interaction_models,
     iswap_resonances,
     two_qubit_interaction_model,
 )
 
-GHZ = scipy.constants.giga
-
 # calibration of the mock platform pair (0, 1): frequencies and anharmonicities
-# in Hz, flux coefficients [a, b, c] in GHz, f_H(A) = f01_H + a A^2 + b A + c
+# in Hz, flux coefficients [a, b, c] in Hz too, f_H(A) = f01_H + a A^2 + b A + c
 MODEL = {
     "low_qubit": 0,
     "high_qubit": 1,
     "low_f01": 4.0e9,
     "high_f01": 4.2e9,
     "detuning": 0.2e9,
-    "flux_coefficients": [-2.0, 0.1, 0.001],
+    "flux_coefficients": [-2.0e9, 0.1e9, 0.001e9],
     "low_eta": -0.1e9,
     "high_eta": -0.1e9,
 }
@@ -32,13 +30,13 @@ MODEL = {
 
 def high_frequency(model, amplitude):
     """Frequency of the flux pulsed qubit [Hz]."""
-    return model["high_f01"] + np.polyval(model["flux_coefficients"], amplitude) * GHZ
+    return model["high_f01"] + np.polyval(model["flux_coefficients"], amplitude)
 
 
 def expected_roots(model, target):
     """Amplitudes at which the high frequency qubit reaches ``target`` [Hz]."""
     a, b, c = model["flux_coefficients"]
-    shift = (target - model["high_f01"]) / GHZ
+    shift = target - model["high_f01"]
     return sorted(np.roots([a, b, c - shift]).real)
 
 
@@ -90,7 +88,7 @@ def test_cz_resonances_without_11_02():
 def test_cz_resonances_missing_11_20():
     # a parabola opening upwards never brings the high frequency qubit down
     with pytest.raises(ValueError, match="No 11-20 interaction point"):
-        cz_resonances(MODEL | {"flux_coefficients": [2.0, 0.1, 0.001]})
+        cz_resonances(MODEL | {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]})
 
 
 def test_cz_optimal_operating_point():
@@ -105,17 +103,17 @@ def test_cz_optimal_operating_point():
     "amplitude_range,state2_qubit",
     [
         # no sweep: the optimal operating point, 11-02
-        (None, "high"),
+        (None, MODEL["high_qubit"]),
         # a single state in the sweep
-        ((0.15, 0.35, 0.01), "high"),
-        ((0.37, 0.45, 0.005), "low"),
+        ((0.15, 0.35, 0.01), MODEL["high_qubit"]),
+        ((0.37, 0.45, 0.005), MODEL["low_qubit"]),
         # sweep given in decreasing order
-        ((0.35, 0.15, -0.01), "high"),
+        ((0.35, 0.15, -0.01), MODEL["high_qubit"]),
         # both 11-02 points in the sweep: still a single state
-        ((-0.25, 0.3, 0.01), "high"),
+        ((-0.25, 0.3, 0.01), MODEL["high_qubit"]),
         # no point in the sweep: the closest to its extremes is selected
-        ((0.0, 0.2, 0.01), "high"),
-        ((0.43, 0.6, 0.01), "low"),
+        ((0.0, 0.2, 0.01), MODEL["high_qubit"]),
+        ((0.43, 0.6, 0.01), MODEL["low_qubit"]),
     ],
 )
 def test_cz_interaction(amplitude_range, state2_qubit):
@@ -163,4 +161,21 @@ def test_iswap_resonances():
 def test_iswap_resonances_missing():
     model = {k: v for k, v in MODEL.items() if not k.endswith("_eta")}
     with pytest.raises(ValueError, match="No 01-10 interaction point"):
-        iswap_resonances(model | {"flux_coefficients": [2.0, 0.1, 0.001]})
+        iswap_resonances(model | {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]})
+
+
+@pytest.mark.parametrize("native", ["CZ", "iSWAP"])
+def test_interaction_models(platform, native):
+    model = two_qubit_interaction_model(platform, (0, 1), native)
+    # without a sweep, the optimal operating point selects the CZ state
+    models = interaction_models(platform, [(0, 1)], native)
+    assert list(models) == [(0, 1)]
+    assert models[(0, 1)]["amplitude_sweep"] is None
+    if native == "CZ":
+        assert models[(0, 1)]["state2_qubit"] in (0, 1)
+    else:
+        assert "state2_qubit" not in models[(0, 1)]
+    # the sweep the model is evaluated against is stored, sorted, with the model
+    models = interaction_models(platform, [(0, 1)], native, (0.35, 0.15, -0.01))
+    assert models[(0, 1)]["amplitude_sweep"] == [0.15, 0.35]
+    assert {k: models[(0, 1)][k] for k in model} == model

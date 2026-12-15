@@ -6,17 +6,14 @@ from typing import ClassVar, Literal
 
 import numpy as np
 import plotly.graph_objects as go
-import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
-from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import (
     DATAFILE,
     Data,
     Parameters,
     Protocol,
-    QubitId,
     QubitPairId,
     Results,
 )
@@ -27,7 +24,7 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 from .... import update
 from ..utils import order_pair
 from . import interaction_analysis as interaction
-from .utils import fit_gate_parameters, chevron_sequence, plot_two_qubits_state_energies
+from .utils import chevron_sequence, fit_gate_parameters
 
 __all__ = ["chevron"]
 
@@ -115,8 +112,6 @@ class ChevronData(Data):
     """Swept durations [ns]."""
     nshots: int
     """Shots per point, which set the binomial noise of the probabilities."""
-    energy_levels_analysis_only: bool = False
-    """See :ref:`ChevronParameters.energy_levels_analysis_only`."""
     interaction_model: dict[QubitPairId, dict] = field(default_factory=dict)
     """Calibration values entering the meaningful parameters for the interaction.
 
@@ -182,39 +177,26 @@ def _aquisition(
         amplitude=amplitude,
         duration=duration,
         nshots=params.nshots,
-        energy_levels_analysis_only=params.energy_levels_analysis_only,
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
 
-    # qubit receiving the final RX pulse, i.e. occupying level 2 in the state
-    # interacting with |11> within the sweep
-    state2_qubit: dict[QubitPairId, QubitId] = {}
-    for pair in data.sorted_pairs:
-        pair_model = interaction.two_qubit_interaction_model(
-            platform, pair, params.native
-        )
-        # for CZ gate we need to compute which state is 11 interacting with and modify the
-        # pulse sequence accordingly
-        if params.native == "CZ":
-            pair_model = interaction.cz_interaction(
-                model=pair_model,
-                amplitude_range=None
-                if params.energy_levels_analysis_only
-                else amplitude,
-            )
-            state2_idx = pair_model["state2_qubit"]
-            # an ambiguous interaction leaves no qubit to rotate: not acquired
-            if state2_idx is not None:
-                state2_qubit |= {pair: pair_model[f"{state2_idx}_qubit"]}
-
-        data.interaction_model |= {pair: pair_model}
+    data.interaction_model = interaction.interaction_models(
+        platform,
+        data.sorted_pairs,
+        params.native,
+        amplitude_range=None if params.energy_levels_analysis_only else amplitude,
+    )
 
     if not params.energy_levels_analysis_only:
-        for pair in data.sorted_pairs:
-            if params.native == "CZ" and pair not in state2_qubit:
+        # pairs whose energy levels cannot be computed have no model: skipped
+        for pair, model in data.interaction_model.items():
+            # for CZ, the qubit receiving the final RX pulse (None for iSWAP)
+            state2_qubit = model.get("state2_qubit")
+            if params.native == "CZ" and state2_qubit is None:
                 # ambiguous CZ interaction: only the energy levels analysis is shown
                 continue
+
             sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
                 platform=platform,
                 ordered_pair=pair,
@@ -222,7 +204,7 @@ def _aquisition(
                 parking=params.parking,
                 dt=params.dt,
                 native=params.native,
-                state2_qubit=state2_qubit.get(pair, None),
+                state2_qubit=state2_qubit,
             )
             sweeper_amplitude = Sweeper(
                 parameter=Parameter.amplitude,
@@ -251,9 +233,7 @@ def _aquisition(
             # inverted, so that both traces follow the |11> population
             data.data[pair[0], pair[1]] = np.stack(
                 [
-                    1 - results[ro.id]
-                    if qubit == state2_qubit.get(pair)
-                    else results[ro.id]
+                    1 - results[ro.id] if qubit == state2_qubit else results[ro.id]
                     for qubit, ro in zip(pair, (ro_low, ro_high))
                 ]
             )
@@ -261,14 +241,10 @@ def _aquisition(
 
 
 def _fit(data: ChevronData) -> ChevronResults:
-
-    if data.energy_levels_analysis_only:
-        return ChevronResults(native=data.native)
-
-    duration = {}
     amplitude = {}
     duration = {}
-    for pair in data.sorted_pairs:
+    # fitting only well-defined sweeps, especially for CZ chevron
+    for pair in data.data:
         try:
             amplitude[pair], duration[pair] = fit_gate_parameters(
                 data[pair],
@@ -291,8 +267,7 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
     # Data is stored under the frequency-ordered pair, but the report may pass
     # the target in the platform's pair order.
     reversed_target = (target[1], target[0])
-    data_target = target if target in data.data else reversed_target
-    analysis_only_flag = data.energy_levels_analysis_only
+    data_target = target if target in data.sorted_pairs else reversed_target
     # data acquired before the energy model was stored has no entry
     if data_target in data.interaction_model:
         gate_amplitude = None
@@ -300,18 +275,19 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
             gate_amplitude = fit.amplitude[data_target]
         # energy levels analysis first, followed by the chevron
         figures.append(
-            plot_two_qubits_state_energies(
+            interaction.plot_two_qubits_state_energies(
                 model=data.interaction_model[data_target],
                 native=data.native,
                 gate_amplitude=gate_amplitude,
-                amplitude_sweep=None
-                if analysis_only_flag
-                else (min(data.amplitude), max(data.amplitude)),
+                # None when the model ignored the sweep (energy levels analysis only)
+                amplitude_sweep=data.interaction_model[data_target].get(
+                    "amplitude_sweep"
+                ),
             )
         )
 
-    if analysis_only_flag or data_target not in data.data:
-        # nothing was executed: only the energy levels analysis is shown
+    if data_target not in data.data:
+        # not acquired: only the energy levels analysis is shown
         return figures, fitting_report
 
     fig = make_subplots(
@@ -337,7 +313,7 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
             col=1 + i,
         )
 
-    if fit is not None:
+    if fit is not None and data_target in fit:
         amplitude0, duration0 = fit.amplitude[data_target], fit.duration[data_target]
         x_range = [duration[0], duration[-1]]
         y_range = [amplitude[0], amplitude[-1]]
@@ -362,6 +338,17 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
                     col=col,
                 )
 
+        fitting_report = table_html(
+            table_dict(
+                data_target[1],
+                ["Resonance amplitude [a.u.]", f"{fit.native} duration [ns]"],
+                [
+                    fit.amplitude[data_target],
+                    np.round(fit.duration[data_target], 1),
+                ],
+            )
+        )
+
     fig.update_layout(
         xaxis_title="Duration [ns]",
         xaxis2_title="Duration [ns]",
@@ -381,18 +368,6 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
     for j in [1, 2]:
         fig.update_xaxes(showticklabels=True, showline=True, row=1, col=j)
         fig.update_yaxes(showticklabels=True, showline=True, row=1, col=j)
-
-    if fit is not None:
-        fitting_report = table_html(
-            table_dict(
-                data_target[1],
-                ["Resonance amplitude", f"{fit.native} duration [ns]"],
-                [
-                    fit.amplitude[data_target],
-                    np.round(fit.duration[data_target], 1),
-                ],
-            )
-        )
 
     # energy levels analysis first, followed by the chevron
     figures.append(fig)
