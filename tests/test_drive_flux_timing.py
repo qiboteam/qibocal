@@ -19,11 +19,7 @@ SHIFT = np.arange(-40.0, 41.0)
 def _data(prob, nshots=1000):
     prob = np.random.default_rng(42).binomial(nshots, prob) / nshots
     return DriveFluxTimingData(
-        nshots=nshots,
-        sampling_rate=1.0,
-        shift=SHIFT.tolist(),
-        drive_duration={0: 40},
-        data={0: prob},
+        nshots=nshots, shift=SHIFT.tolist(), drive_duration={0: 40}, data={0: prob}
     )
 
 
@@ -56,14 +52,18 @@ def test_drive_flux_timing_timeline(platform, monkeypatch):
     execute = platform.execute
 
     def spy(*args, **kwargs):
-        calls.append(args)
+        calls.append((args, kwargs))
         return execute(*args, **kwargs)
 
     monkeypatch.setattr(platform, "execute", spy)
     _acquisition(_params(8, 4), platform, [0])
-    [(sequences, sweepers)] = calls
+    [((sequences, sweepers), kwargs)] = calls
     sequence = sequences[0].align_to_delays()
     qubit = platform.qubits[0]
+    # the latencies are cleared during the experiment
+    assert kwargs["updates"] == [
+        {qubit.flux: {"latency": 0.0}, qubit.drive: {"latency": 0.0}}
+    ]
 
     def starts(channel):
         """Start time of every non-delay event on a channel."""
@@ -108,10 +108,10 @@ def test_drive_flux_timing_update(platform):
             platform.config(qubit.drive).latency,
         )
 
-    # a flux line arriving early is postponed, rounded to whole samples
-    assert update(-2.2) == (2, 0)
-    # a following measurement corrects the latency that is applied
-    assert update(0.6) == (1, 0)
+    # a flux line arriving early is postponed
+    assert update(-2.0) == (2, 0)
+    # a following measurement replaces the latencies already applied
+    assert update(-1.0) == (1, 0)
     # a flux line arriving late postpones the drive line instead
-    assert update(3.4) == (0, 2)
-    assert update(-5.0) == (3, 0)
+    assert update(3.0) == (0, 3)
+    assert update(-5.0) == (5, 0)

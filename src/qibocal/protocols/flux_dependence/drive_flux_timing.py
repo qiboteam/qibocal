@@ -84,8 +84,6 @@ class DriveFluxTimingResults(Results):
     """
     fitted_parameters: dict[QubitId, list[float]] = field(default_factory=dict)
     """Fitted parameters for every qubit."""
-    sampling_rate: float = 1.0
-    """Sampling rate [GSps] of the instrument, used to round the updated latency."""
 
 
 @dataclass
@@ -94,8 +92,6 @@ class DriveFluxTimingData(Data):
 
     nshots: int
     """Number of shots per point."""
-    sampling_rate: float
-    """Sampling rate [GSps] of the instrument."""
     shift: list[float] = field(default_factory=list)
     """Flux pulse shifts (tau) [ns]. Same for all qubits."""
     drive_duration: dict[QubitId, float] = field(default_factory=dict)
@@ -140,6 +136,9 @@ def _acquisition(
     between the RX pulse and the readout is the same for every tau. This way the qubit
     decays by the same amount before every measurement, and the decay does not distort
     the shape of the dip.
+
+    The latencies of the flux and drive lines are set to zero during the experiment, so
+    that the measured flux delay does not depend on the latencies currently applied.
     """
     sampling_rate = platform.sampling_rate
     assert sampling_rate is not None
@@ -159,9 +158,7 @@ def _acquisition(
         )
     shifts = np.arange(-n, n + 1) * step_samples / sampling_rate
 
-    data = DriveFluxTimingData(
-        nshots=params.nshots, sampling_rate=sampling_rate, shift=shifts.tolist()
-    )
+    data = DriveFluxTimingData(nshots=params.nshots, shift=shifts.tolist())
     drive_delay = INITIAL_DELAY + shift_max
     sequence = PulseSequence()
     flux_delays = []
@@ -214,6 +211,13 @@ def _acquisition(
         relaxation_time=params.relaxation_time,
         acquisition_type=AcquisitionType.DISCRIMINATION,
         averaging_mode=AveragingMode.CYCLIC,
+        updates=[
+            {
+                platform.qubits[qubit].flux: {"latency": 0.0},
+                platform.qubits[qubit].drive: {"latency": 0.0},
+            }
+            for qubit in targets
+        ],
     )
 
     for qubit in targets:
@@ -265,9 +269,7 @@ def _fit(data: DriveFluxTimingData) -> DriveFluxTimingResults:
         flux_delay[qubit] = [float(-popt[2]), float(np.sqrt(pcov[2, 2]))]
 
     return DriveFluxTimingResults(
-        flux_delay=flux_delay,
-        fitted_parameters=fitted_parameters,
-        sampling_rate=data.sampling_rate,
+        flux_delay=flux_delay, fitted_parameters=fitted_parameters
     )
 
 
@@ -314,21 +316,14 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
 def _update(results: DriveFluxTimingResults, platform: Platform, target: QubitId):
     """Compensate the flux delay with the latencies of the flux and drive lines.
 
-    The flux delay is measured with the current latencies applied, so it is subtracted
-    from the latency of the flux line relative to the drive line. Latencies cannot be
-    negative, so a flux line arriving late is compensated by postponing the drive line
-    instead. The relative latency is rounded to whole samples, the resolution it is
-    played with, so that a following update starts from the latency actually applied.
+    The flux delay is measured with both latencies set to zero, so it replaces the
+    current latencies. Latencies cannot be negative, so a flux line arriving early is
+    postponed with the flux latency, and one arriving late by postponing the drive line
+    instead.
     """
-    qubit = platform.qubits[target]
-    relative = (
-        platform.config(qubit.flux).latency
-        - platform.config(qubit.drive).latency
-        - results.flux_delay[target][0]
-    )
-    relative = round(relative * results.sampling_rate) / results.sampling_rate
-    update.flux_latency(max(relative, 0.0), platform, target)
-    update.drive_latency(max(-relative, 0.0), platform, target)
+    delay = results.flux_delay[target][0]
+    update.flux_latency(max(-delay, 0.0), platform, target)
+    update.drive_latency(max(delay, 0.0), platform, target)
 
 
 drive_flux_timing = Protocol(_acquisition, _fit, _plot, _update)
