@@ -53,6 +53,12 @@ class Resonator(Model):
     resonator, with the qubit in that state. The ground state one is
     :attr:`dressed_frequency`.
     """
+    kappa: float | None = None
+    r"""Loaded resonator linewidth :math:`\kappa / 2\pi` [Hz].
+
+    It is the full width at half maximum of the resonance, and the decay rate of the
+    resonator energy (thus of the photon number).
+    """
     depletion_time: int | None = None
     """Depletion time [ns]."""
     bare_frequency_amplitude: float | None = None

@@ -68,6 +68,11 @@ def dressed_resonator_frequency(
         resonator.qudits_frequency[state] = freq
 
 
+def resonator_linewidth(kappa: float, platform: Platform, qubit: QubitId):
+    """Update loaded resonator linewidth [Hz] for specific qubit."""
+    platform.calibration.single_qubits[qubit].resonator.kappa = kappa
+
+
 DEFAULT_READOUT_DURATION = 2000
 """Duration [ns] of a :func:`rectangular_readout`, unless specified.
 

@@ -39,6 +39,7 @@ def test_serialization_single_qubits(tmp_path):
         cal.single_qubits[i].resonator.bare_frequency = 7e9
         cal.single_qubits[i].resonator.dressed_frequency = 7.001e9
         cal.single_qubits[i].resonator.qudits_frequency[1] = 7.0006e9
+        cal.single_qubits[i].resonator.kappa = 1e6
         assert np.isclose(cal.single_qubits[i].resonator.dressed_shift, 0.001e9)
         assert np.isclose(cal.single_qubits[i].resonator.dispersive_shift, -0.0002e9)
         cal.single_qubits[i].qubit.frequency_01 = 5e9
