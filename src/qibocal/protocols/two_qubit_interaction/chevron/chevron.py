@@ -34,9 +34,9 @@ class ChevronParameters(Parameters):
     """CzFluxTime runcard inputs."""
 
     amplitude: RangeLike | None = None
-    """Amplitude range."""
+    """Flux pulse amplitudes."""
     duration: RangeLike | None = None
-    """Duration range."""
+    """Flux pulse durations [ns]."""
     amplitude_min: float | None = None
     """Amplitude minimum. Deprecated, use ``amplitude`` instead."""
     amplitude_max: float | None = None
