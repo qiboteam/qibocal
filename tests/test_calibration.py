@@ -7,6 +7,11 @@ from qibocal.calibration.calibration import (
     QubitCalibration,
     TwoQubitCalibration,
 )
+from qibocal.calibration.dispersive import (
+    coupling_from_dispersive_shift,
+    dispersive_shift,
+    dressed_resonator_frequency,
+)
 from qibocal.calibration.platform import Calibration
 
 
@@ -116,6 +121,49 @@ def test_serialization_readout(tmp_path):
     assert_close_lil_sparse(
         new_cal.readout_mitigation_matrix, new_cal.readout_mitigation_matrix
     )
+
+
+def _transmon_resonator_frequencies(qubit, resonator, coupling, anharmonicity):
+    """Exact dressed resonator frequencies, for the qubit in 0 and 1.
+
+    Duffing oscillator coupled to a resonator, in the rotating-wave approximation.
+    """
+    levels = 6
+    b = np.diag(np.sqrt(np.arange(1, levels)), 1)
+    eye = np.eye(levels)
+    q, r = np.kron(b, eye), np.kron(eye, b)
+    hamiltonian = (
+        qubit * q.T @ q
+        + anharmonicity / 2 * q.T @ q.T @ q @ q
+        + resonator * r.T @ r
+        + coupling * (r.T @ q + q.T @ r)
+    )
+    energies, states = np.linalg.eigh(hamiltonian)
+    # label eigenstates by their largest overlap with bare states
+    labels = np.argmax(np.abs(states) ** 2, axis=0)
+    energy = {divmod(label, levels): e for label, e in zip(labels, energies)}
+    return [energy[(j, 1)] - energy[(j, 0)] for j in (0, 1)]
+
+
+@pytest.mark.parametrize("qubit", [5.0e9, 6.0e9, 6.5e9, 7.6e9, 8.0e9])
+def test_dispersive_relations(qubit):
+    resonator, coupling, anharmonicity = 7.0e9, 50e6, -200e6
+    detuning = qubit - resonator
+    exact = _transmon_resonator_frequencies(qubit, resonator, coupling, anharmonicity)
+
+    # within a few percent of the shifts, i.e. the dispersive approximation
+    shift = dressed_resonator_frequency(resonator, qubit, coupling) - resonator
+    assert np.isclose(exact[0] - resonator, shift, rtol=0.05)
+    chi = dispersive_shift(coupling, detuning, anharmonicity)
+    assert np.isclose((exact[1] - exact[0]) / 2, chi, rtol=0.05)
+
+    # inversions
+    assert np.isclose(
+        coupling_from_dispersive_shift(chi, detuning, anharmonicity), coupling
+    )
+    two_level = dispersive_shift(coupling, detuning)
+    assert np.isclose(two_level, coupling**2 / detuning)
+    assert np.isclose(coupling_from_dispersive_shift(two_level, detuning), coupling)
 
 
 def test_legacy_qudits_frequency():
