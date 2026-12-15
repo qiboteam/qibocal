@@ -80,19 +80,51 @@ def phase_diff(phase_1, phase_2):
     return np.mod(phase_2 - phase_1, 2 * np.pi)
 
 
-def best_snz_point(angles, leakages, x, y):
-    """Return ``(x, y, angle, leakage)`` of the lowest-leakage grid point with an
-    angle within 10% of pi, or ``None`` if there is no such point."""
-    mask = (angles > np.pi * 0.9) & (angles < np.pi * 1.1)
-    if not mask.any():
+def best_snz_point(angles, leakages, x, y, sigma=1):
+    """Return ``(x, y, angle, leakage)`` of the grid point with the lowest estimated
+    average gate infidelity ``eps`` among points with an angle within 10% of pi, or
+    ``None`` if there is no such point. All inputs are 2D arrays of the same shape.
+
+    Notation follows the Supplement of Rol et al., arXiv:1903.02492: ``angles``
+    holds the conditional phase phi_2Q (S21), ``leakages`` the estimator
+    L1_tilde = m / 2 (Sec. D) of the leakage L1 (S22), and ``eps = 1 - F`` (S24).
+    To first order in L1::
+
+        eps = 0.3 * (1 + cos(phi_2Q)) + L1
+
+    Model, as in Eqs. (S25) and (S28): only |11> leaks, to |02>, as
+    ``|11> -> exp(i phi_2Q) sqrt(1 - alpha^2) |11> + alpha |02>`` with
+    ``alpha^2 = 4 L1``, and phi_01, phi_10 are corrected by virtual Z. With ``A``
+    the gate unitary, ``U = CZ`` and ``P`` the projector on X1,
+    ``P U^dag A P = diag(1, 1, 1, -sqrt(1 - alpha^2) exp(i phi_2Q))``.
+
+    Derivation: for the unitary ``A``, the sum in Eq. (S24) has one term and, with
+    ``dim X1 = 4``,
+    ``F = [4 (1 - L1) + |Tr_X1(U^dag A)|^2] / 20``, with
+    ``|Tr_X1(U^dag A)|^2 = 10 - alpha^2 - 6 sqrt(1 - alpha^2) cos(phi_2Q)``. So
+    ``eps = [6 (1 + sqrt(1 - alpha^2) cos(phi_2Q)) + 2 alpha^2] / 20``, which to
+    first order in ``alpha^2``, with ``cos(phi_2Q) ~ -1`` in the leakage term, is
+    ``0.3 (1 + cos(phi_2Q)) + alpha^2 / 4`` and ``alpha^2 / 4 = L1``.
+
+    The measured qubit is the fluxed one, which leaks to |2>. So ``leakages`` is
+    right only if the readout counts |2> as |1>, else it is too small.
+
+    ``angles`` (via ``cos`` and ``sin``) and ``leakages`` are Gaussian-smoothed
+    first (``sigma`` in grid points) so single noisy pixels do not win. The returned
+    angle and leakage are the raw values at that point.
+    """
+    cos_phi = gaussian_filter(np.cos(angles), sigma, mode="nearest")
+    sin_phi = gaussian_filter(np.sin(angles), sigma, mode="nearest")
+    # cos of the smoothed phi_2Q
+    eps = 0.3 * (1 + cos_phi / np.hypot(cos_phi, sin_phi))
+    eps += gaussian_filter(leakages, sigma, mode="nearest")
+    # smoothing can point near pi where neighbouring phases just cancel out, so the raw
+    # phi_2Q must be near pi too
+    eps[np.abs(angles - np.pi) >= 0.1 * np.pi] = np.nan
+    if np.isnan(eps).all():
         return None
-    i = leakages[mask].argmin()
-    return (
-        x[mask][i].item(),
-        y[mask][i].item(),
-        angles[mask][i].item(),
-        leakages[mask][i].item(),
-    )
+    i = np.unravel_index(np.nanargmin(eps), eps.shape)
+    return x[i].item(), y[i].item(), angles[i].item(), leakages[i].item()
 
 
 def fit_sinusoid(thetas, data):

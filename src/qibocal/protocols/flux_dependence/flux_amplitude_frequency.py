@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
+import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
@@ -23,7 +24,7 @@ from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 
 from ..plotting import data_trace, fit_trace
-from ..utils import HZ_TO_GHZ, table_dict, table_html
+from ..utils import table_dict, table_html
 
 __all__ = ["flux_amplitude_frequency"]
 
@@ -60,16 +61,12 @@ class FluxAmplitudeFrequencyResults(Results):
     crosstalk: bool = False
     """Check if this is crosstalk protocol."""
     detuning: dict[QubitId, float] = field(default_factory=dict)
-    """Frequency detuning."""
+    """Frequency detuning [Hz]."""
     flux: dict[QubitId, float] = field(default_factory=dict)
     """Derived flux  """
-    fitted_parameters_detuning: dict[tuple[QubitId, str], list[float]] = field(
-        default_factory=dict
-    )
-    """Fitted parameters for every qubit."""
-    fitted_parameters_flux: dict[tuple[QubitId, str], list[float]] = field(
-        default_factory=dict
-    )
+    fitted_parameters_detuning: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Amplitude - detuning [Hz] polynomial coefficients for every qubit."""
+    fitted_parameters_flux: dict[QubitId, list[float]] = field(default_factory=dict)
 
     def __contains__(self, target: QubitId):
         return target in self.detuning
@@ -77,6 +74,23 @@ class FluxAmplitudeFrequencyResults(Results):
 
 FluxAmplitudeFrequencyType = np.dtype([("amplitude", float), ("prob_1", np.float64)])
 """Custom dtype for FluxAmplitudeFrequency."""
+
+
+@dataclass
+class FluxAmplitudeFrequencyData(Data):
+    """FluxAmplitudeFrequency acquisition outputs."""
+
+    crosstalk_qubit: QubitId | None
+    """Qubit where crosstalk will be measured."""
+    flux_pulse_duration: float
+    """Flux pulse amplitude."""
+    qubit_frequency: dict = field(default_factory=dict)
+    """Frequency of the qubits."""
+    detuning: dict = field(default_factory=dict)
+    """Detuning of the qubits at the start of the amplitude sweep [Hz]."""
+    data: dict[tuple[QubitId, str], npt.NDArray[FluxAmplitudeFrequencyType]] = field(
+        default_factory=dict
+    )
 
 
 def ramsey_flux(
@@ -151,23 +165,6 @@ def ramsey_flux(
     return sequence
 
 
-@dataclass
-class FluxAmplitudeFrequencyData(Data):
-    """FluxAmplitudeFrequency acquisition outputs."""
-
-    crosstalk_qubit: QubitId | None
-    """Qubit where crosstalk will be measured."""
-    flux_pulse_duration: float
-    """Flux pulse amplitude."""
-    qubit_frequency: dict = field(default_factory=dict)
-    """Frequency of the qubits."""
-    detuning: dict = field(default_factory=dict)
-    """Detuning of the qubits."""
-    data: dict[tuple[QubitId, str], npt.NDArray[FluxAmplitudeFrequencyType]] = field(
-        default_factory=dict
-    )
-
-
 def _acquisition(
     params: FluxAmplitudeFrequencyParameters,
     platform: Platform,
@@ -194,7 +191,7 @@ def _acquisition(
                 ].qubit.detuning(params.amplitude_min)
 
     qubit_frequency = {
-        qubit: platform.calibration.single_qubits[qubit].qubit.frequency_01 * HZ_TO_GHZ
+        qubit: platform.calibration.single_qubits[qubit].qubit.frequency_01
         for qubit in targets
     }
 
@@ -278,17 +275,25 @@ def _fit(data: FluxAmplitudeFrequencyData) -> FluxAmplitudeFrequencyResults:
         phase = np.unwrap(np.angle(X_exp + 1j * Y_exp))
         # normalization required to avoid problems with arccos
         phase -= phase[0]
-        other_det = data.detuning[qubit]
-        f = data.qubit_frequency[qubit]
+
+        # the phase is accumulated over a duration in ns: convert frequencies to GHz
+        other_det = data.detuning[qubit] * scipy.constants.nano
+        f = data.qubit_frequency[qubit] * scipy.constants.nano
         det = phase / data.flux_pulse_duration / 2 / np.pi + other_det
+
         # clip to make sure that flux is invertible
         freq_ratio = np.minimum(((f + det) / f) ** 2, 1.0)
+
         # from inversion of flux dependence formula assuming negligible Ec and asymmetry
         derived_flux = 1 / np.pi * np.arccos(freq_ratio)
         flux[qubit] = derived_flux.tolist()
-        fitted_parameters_detuning[qubit] = np.polyfit(amplitudes, det, 2).tolist()
+
+        # detuning and its coefficients are stored in Hz, as all platform frequencies
+        fitted_parameters_detuning[qubit] = (
+            np.polyfit(amplitudes, det, 2) * scipy.constants.giga
+        ).tolist()
         fitted_parameters_flux[qubit] = np.polyfit(amplitudes, derived_flux, 1).tolist()
-        detuning[qubit] = det.tolist()
+        detuning[qubit] = (det * scipy.constants.giga).tolist()
     return FluxAmplitudeFrequencyResults(
         crosstalk=crosstalk,
         detuning=detuning,
@@ -314,14 +319,22 @@ def _plot(
 
     if fit is not None:
         fig.add_trace(
-            data_trace(amplitude, fit.detuning[target], index=0, name="Detuning"),
+            data_trace(
+                amplitude,
+                np.asarray(fit.detuning[target]) * scipy.constants.nano,
+                index=0,
+                name="Detuning",
+            ),
             row=1,
             col=1,
         )
         fig.add_trace(
             fit_trace(
                 amplitude,
-                np.polyval(fit.fitted_parameters_detuning[target], amplitude),
+                (
+                    np.polyval(fit.fitted_parameters_detuning[target], amplitude)
+                    * scipy.constants.nano
+                ),
                 index=0,
                 name="Detuning fit",
             ),
@@ -348,14 +361,11 @@ def _plot(
                 table_dict(
                     target,
                     [
-                        "Flux coefficients",
+                        "Flux coefficients [Hz]",
                         "Flux normalization",
                     ],
                     [
-                        [
-                            np.round(i, 3)
-                            for i in fit.fitted_parameters_detuning[target]
-                        ],
+                        [f"{i:.4e}" for i in fit.fitted_parameters_detuning[target]],
                         np.round(fit.fitted_parameters_flux[target][0], 3),
                     ],
                 )
