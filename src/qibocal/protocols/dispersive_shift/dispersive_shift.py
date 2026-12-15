@@ -365,8 +365,8 @@ def _update(
         update.dressed_resonator_frequency(
             results.frequencies[target][0], platform, target
         )
-        platform.calibration.single_qubits[target].readout.qudits_frequency[1] = (
-            results.frequencies[target][1]
+        update.dressed_resonator_frequency(
+            results.frequencies[target][1], platform, target, state=1
         )
 
 

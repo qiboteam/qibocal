@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from scipy.sparse import lil_matrix
 
 from qibocal.calibration.calibration import (
@@ -115,3 +116,17 @@ def test_serialization_readout(tmp_path):
     assert_close_lil_sparse(
         new_cal.readout_mitigation_matrix, new_cal.readout_mitigation_matrix
     )
+
+
+def test_legacy_qudits_frequency():
+    """``readout.qudits_frequency`` is still loaded, as ``resonator.qudits_frequency``."""
+    legacy = {"readout": {"qudits_frequency": {"1": 6.1e9}}}
+    with pytest.warns(DeprecationWarning):
+        cal = QubitCalibration.model_validate(legacy)
+    assert cal.resonator.qudits_frequency == {1: 6.1e9}
+    assert "qudits_frequency" not in cal.readout.model_dump()
+
+    with pytest.raises(ValueError), pytest.warns(DeprecationWarning):
+        QubitCalibration.model_validate(
+            legacy | {"resonator": {"qudits_frequency": {"1": 6.2e9}}}
+        )

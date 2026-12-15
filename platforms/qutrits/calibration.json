@@ -5,7 +5,8 @@
                 "bare_frequency": 0.0,
                 "dressed_frequency": 0.0,
                 "depletion_time": 0,
-                "bare_frequency_amplitude": null
+                "bare_frequency_amplitude": null,
+                "qudits_frequency": {}
             },
             "qubit": {
                 "frequency_01": 5114000000.0,
@@ -26,8 +27,7 @@
                 "excited_state": [
                     1.0,
                     0.0
-                ],
-                "qudits_frequency": {}
+                ]
             },
             "t1": null,
             "t2": null,
@@ -39,7 +39,8 @@
                 "bare_frequency": 0.0,
                 "dressed_frequency": 0.0,
                 "depletion_time": 0,
-                "bare_frequency_amplitude": null
+                "bare_frequency_amplitude": null,
+                "qudits_frequency": {}
             },
             "qubit": {
                 "frequency_01": 4914000000.0,
@@ -60,8 +61,7 @@
                 "excited_state": [
                     1.0,
                     0.0
-                ],
-                "qudits_frequency": {}
+                ]
             },
             "t1": null,
             "t2": null,
