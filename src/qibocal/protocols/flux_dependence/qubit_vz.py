@@ -28,7 +28,7 @@ from qibocal.auto.operation import (
 from qibocal.config import log
 
 from ..plotting import PROB_STATE_1, data_trace, fit_trace
-from ..utils import table_dict, table_html
+from ..utils import binomial_error, table_dict, table_html
 
 __all__ = ["qubit_vz"]
 
@@ -56,6 +56,8 @@ phi: the values of the elative phase sweep of the second pi/2 pulse, prob: proba
 class QubitVzData(Data):
     """Acquisition results."""
 
+    nshots: int
+    """Number of shots per point, for the binomial errors of the probabilities."""
     data: dict[QubitId, npt.NDArray[QubitVzType]] = field(default_factory=dict)
     """Raw data acquired."""
 
@@ -124,7 +126,7 @@ def _acquisition(
         pulses=phi_pulses,
     )
 
-    data = QubitVzData()
+    data = QubitVzData(nshots=params.nshots)
 
     results = platform.execute(
         [sequence],
@@ -196,7 +198,7 @@ def _plot(data: QubitVzData, target: QubitId, fit: QubitVzResults = None):
     phi = data[target].phi
     prob = data[target].prob
 
-    fig = go.Figure([data_trace(phi, prob)])
+    fig = go.Figure([data_trace(phi, prob, binomial_error(prob, data.nshots))])
     fig.update_layout(
         showlegend=True,
         xaxis_title="Phi [rad]",
