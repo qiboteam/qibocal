@@ -16,6 +16,7 @@ from qibolab import (
 from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
+from qibocal.calibration.dispersive import coupling_from_dispersive_shift
 from qibocal.protocols.plotting import (
     FREQUENCY_GHZ,
     PHASE_RAD,
@@ -87,9 +88,12 @@ class DispersiveShiftResults(Results):
     """Readout frequency that maximizes the distance of ground and excited states in iq-plane"""
 
     def chi(self, target: QubitId) -> float:
-        "Evaluate the dispersive shift"
+        """Evaluate the dispersive shift.
+
+        Same convention as :attr:`qibocal.calibration.calibration.Resonator.dispersive_shift`.
+        """
         freq = self.frequencies[target]
-        return (freq[0] - freq[1]) / 2
+        return (freq[1] - freq[0]) / 2
 
 
 DispersiveShiftType = np.dtype(
@@ -355,19 +359,24 @@ def _update(
     results: DispersiveShiftResults, platform: CalibrationPlatform, target: QubitId
 ):
     update.readout_frequency(results.best_freq[target], platform, target)
-    if results.frequencies[target] is not None:
-        delta = (
-            platform.calibration.single_qubits[target].qubit.frequency_01
-            - results.frequencies[target][0]
-        )
-        g = np.sqrt(np.abs(results.chi(target) * delta))
-        update.readout_coupling(g, platform, target)
-        update.dressed_resonator_frequency(
-            results.frequencies[target][0], platform, target
-        )
-        update.dressed_resonator_frequency(
-            results.frequencies[target][1], platform, target, state=1
-        )
+    if results.frequencies[target] is None:
+        return
+
+    ground, excited = results.frequencies[target]
+    update.dressed_resonator_frequency(ground, platform, target)
+    update.dressed_resonator_frequency(excited, platform, target, state=1)
+
+    # the coupling is inferred from the dispersive shift, through the transmon model,
+    # if the qubit frequency is known
+    calibration = platform.calibration.single_qubits[target]
+    detuning = calibration.resonator_detuning
+    if detuning is None:
+        return
+    anharmonicity = (
+        calibration.qubit.anharmonicity if calibration.qubit.frequency_12 else None
+    )
+    g = coupling_from_dispersive_shift(results.chi(target), detuning, anharmonicity)
+    update.readout_coupling(g, platform, target)
 
 
 dispersive_shift = Protocol(_acquisition, _fit, _plot, _update)

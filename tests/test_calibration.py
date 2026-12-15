@@ -33,10 +33,16 @@ def test_serialization_single_qubits(tmp_path):
     for i in range(2):
         cal.single_qubits[i] = QubitCalibration()
 
+        assert cal.single_qubits[i].resonator.dressed_shift is None
+        assert cal.single_qubits[i].resonator.dispersive_shift is None
+        assert cal.single_qubits[i].resonator_detuning is None
         cal.single_qubits[i].resonator.bare_frequency = 7e9
         cal.single_qubits[i].resonator.dressed_frequency = 7.001e9
-        assert cal.single_qubits[i].resonator.dispersive_shift == -0.001e9
+        cal.single_qubits[i].resonator.qudits_frequency[1] = 7.0006e9
+        assert np.isclose(cal.single_qubits[i].resonator.dressed_shift, 0.001e9)
+        assert np.isclose(cal.single_qubits[i].resonator.dispersive_shift, -0.0002e9)
         cal.single_qubits[i].qubit.frequency_01 = 5e9
+        assert cal.single_qubits[i].resonator_detuning == -2e9
         assert cal.single_qubits[i].qubit.anharmonicity == 0.0
         cal.single_qubits[i].qubit.frequency_12 = 4.8e9
         cal.single_qubits[i].qubit.maximum_frequency = cal.single_qubits[
@@ -164,6 +170,23 @@ def test_dispersive_relations(qubit):
     two_level = dispersive_shift(coupling, detuning)
     assert np.isclose(two_level, coupling**2 / detuning)
     assert np.isclose(coupling_from_dispersive_shift(two_level, detuning), coupling)
+
+
+def test_resonator_detuning_fallback():
+    cal = QubitCalibration()
+    cal.qubit.frequency_01 = 5e9
+    cal.resonator.dressed_frequency = 7.001e9
+    assert np.isclose(cal.resonator_detuning, -2.001e9)
+    # null frequencies are placeholders, thus not calibrated
+    cal.resonator.bare_frequency = 0.0
+    assert np.isclose(cal.resonator_detuning, -2.001e9)
+    assert cal.resonator.dressed_shift is None
+    cal.resonator.qudits_frequency[1] = 0.0
+    assert cal.resonator.dispersive_shift is None
+    cal.resonator.bare_frequency = 7e9
+    assert np.isclose(cal.resonator_detuning, -2e9)
+    cal.qubit.frequency_01 = 0.0
+    assert cal.resonator_detuning is None
 
 
 def test_legacy_qudits_frequency():
