@@ -12,6 +12,7 @@ from scipy import ndimage
 from scipy.optimize import OptimizeWarning, curve_fit
 
 from ...auto.operation import Parameters
+from ...calibration.dispersive import dressed_resonator_frequency
 from ..utils import (
     DISTANCE_XY,
     DISTANCE_Z,
@@ -344,9 +345,11 @@ def transmon_readout_frequency(
 ):
     r"""Approximation to flux dependent resonator frequency.
 
-    The formula holds in the transmon regime Ej / Ec >> 1.
+    It is the resonator frequency dressed by the qubit in its ground state, with the
+    transmon frequency given by :func:`transmon_frequency` (thus holding in the transmon
+    regime Ej / Ec >> 1).
 
-    See  https://arxiv.org/pdf/cond-mat/0703002.pdf for the complete formula.
+    See :func:`qibocal.calibration.dispersive.dressed_resonator_frequency`.
 
     Args:
          xi (float): bias of target qubit
@@ -375,10 +378,7 @@ def transmon_readout_frequency(
         crosstalk_element=crosstalk_element,
         charging_energy=charging_energy,
     )
-    return resonator_freq + g**2 * (
-        1 / (resonator_freq - qubit_frequency)
-        - 1 / (resonator_freq - qubit_frequency + charging_energy)
-    )
+    return dressed_resonator_frequency(resonator_freq, qubit_frequency, g)
 
 
 def filter_data(matrix_z: np.ndarray):
