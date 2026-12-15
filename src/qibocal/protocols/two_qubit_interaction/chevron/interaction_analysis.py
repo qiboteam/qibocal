@@ -221,12 +221,8 @@ def interaction_models(
     calibration values, a warning is logged and the pair is left out, so that the
     other pairs are still analysed and acquired.
     """
-    # stored with the data: plain floats, serializable
-    amplitude_sweep = (
-        None
-        if amplitude_range is None
-        else amplitude_range[:2]
-    )
+    # start and stop of the sweep, stored with the data
+    amplitude_sweep = None if amplitude_range is None else amplitude_range[:2]
     models = {}
     for pair in pairs:
         try:

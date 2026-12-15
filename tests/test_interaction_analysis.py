@@ -175,7 +175,8 @@ def test_interaction_models(platform, native):
         assert models[(0, 1)]["state2_qubit"] in (0, 1)
     else:
         assert "state2_qubit" not in models[(0, 1)]
-    # the sweep the model is evaluated against is stored, sorted, with the model
+    # the sweep the model is evaluated against is stored with the model, as given:
+    # the plot takes its minimum and maximum
     models = interaction_models(platform, [(0, 1)], native, (0.35, 0.15, -0.01))
-    assert models[(0, 1)]["amplitude_sweep"] == [0.15, 0.35]
+    assert tuple(models[(0, 1)]["amplitude_sweep"]) == (0.35, 0.15)
     assert {k: models[(0, 1)][k] for k in model} == model

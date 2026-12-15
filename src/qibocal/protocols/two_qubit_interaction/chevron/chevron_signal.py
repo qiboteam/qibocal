@@ -82,7 +82,7 @@ def _aquisition(
             if params.native == "CZ" and state2_qubit is None:
                 # ambiguous CZ interaction: only the energy levels analysis is shown
                 continue
-            
+
             sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
                 platform=platform,
                 ordered_pair=pair,
