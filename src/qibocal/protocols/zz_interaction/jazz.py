@@ -2,7 +2,6 @@ from dataclasses import dataclass, field
 from itertools import chain
 
 import numpy as np
-import scipy
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
@@ -13,7 +12,6 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
-from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import (
     Protocol,
@@ -22,9 +20,9 @@ from qibocal.auto.operation import (
 )
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
-from qibocal.protocols.utils import quinn_fernandes_algorithm
 
 from ..plotting import PROB_STATE_1, TIME_NS
+from .jazz_fitting import jazz_fit, jazz_fitting_process
 from .utils import (
     ZZInteractionData,
     ZZInteractionParameters,
@@ -37,22 +35,6 @@ from .utils import (
 )
 
 __all__ = ["jazz"]
-
-
-# same constant used for rabi experiments
-# TODO: group this constant with rabi in a single file
-QUANTILE_CONSTANT_JAZZ = 1.5
-"""See :const:`rabi.utils.QUANTILE_CONSTANT_JAZZ` for details."""
-AMPLITUDE_PERIODS_JAZZ = 1
-"""Number of initial oscillation periods used to estimate the amplitude."""
-AMPLITUDE_MIN_POINTS_JAZZ = 10
-"""Minimum number of points in the amplitude window, below which the whole trace
-is used."""
-
-
-def jazz_fit(x, offset, amplitude, delta, decay) -> np.typing.NDArray | float:
-    """Dumped sinusoidal fit."""
-    return offset + amplitude * np.sin(x * delta) * np.exp(-x * decay)
 
 
 @dataclass
@@ -231,155 +213,44 @@ def _acquisition(
     return data
 
 
-def jazz_fitting_process(
-    probs, delays, err, fast_fit: bool = False
-) -> tuple[list[float], list[float]]:
-    """Fit the JAZZ :cite:p:`Manenti:2023zzn {Sec. 14.8.1}` probability data
-    with a damped sinusoidal model.
+def _fit(data: JAZZData) -> JAZZResults:
+    """Post-processing for JAZZ.
 
-    The target probability is modelled, as in :func:`jazz_fit`, by
-
-        f(t) = offset + amplitude * sin(delta * t) * exp(-decay * t)
-
-    where ``t`` is the delay, ``delta`` the angular frequency of the
-    ZZ-induced oscillation, from which the ZZ shift ``delta / 2 pi`` follows,
-    and ``decay`` the damping rate. The model has no phase term: the
-    oscillation is assumed to start at ``t = 0``.
-
-    The fit proceeds as follows:
-
-    0. A flat signal (peak-to-peak below ``1e-2``) has no oscillation: it
-       returns ``[median, 0, 0, 1]`` and a zero ZZ.
-    1. Min-max normalizes the input probability (probs) to the range [0, 1],
-       and scales the delays by their maximum, without shifting them.
-       Shifting the delays by their minimum would move the origin of the
-       oscillation, which would require a phase ``delta * min(delays)``:
-       since the model has none, the fitted ``delta`` would be biased.
-       Measurement errors (err) are scaled consistently with the probability
-       normalization.
-    2. Estimates an initial angular frequency (``delta``) using the
-       Quinn-Fernandes algorithm, as implemented in
-       :func:`~qibocal.protocols.utils.quinn_fernandes_algorithm`, on the
-       normalized data.
-    3. Computes the offset from the median, and the amplitude from the
-       quantiles over the first ``AMPLITUDE_PERIODS_JAZZ`` periods, where the
-       decay is smaller; the whole trace is used if it is shorter, or if that
-       window has fewer than ``AMPLITUDE_MIN_POINTS_JAZZ`` points.
-    4. Refines the estimates by fitting the model with ``curve_fit``.
-
-    With ``fast_fit`` step 4 is skipped and the initial estimates are returned:
-    the decay is then the fixed guess ``1 / max(delays)``, and the ZZ error is
-    zero since there is no fit covariance.
+    All the pairs are fitted at once, as they share the same delays.
     """
 
-    probs_max = np.max(probs)
-    probs_min = np.min(probs)
-
-    if np.isclose(probs_max, probs_min, atol=1e-2):
-        # if the signal is flat, return a zero frequency and the median as offset
-        popt = [np.median(probs), 0.0, 0.0, 1.0]
-        zz_zeta = [0.0, 0.0]
-        return popt, zz_zeta
-
-    d_max = np.max(delays)
-    delta_probs = probs_max - probs_min
-    min_max_probs = (probs - probs_min) / delta_probs
-    # delays are only divided by their maximum, not shifted: the phase-free
-    # model cannot absorb the phase omega * d_min, which would bias omega
-    max_delays = delays / d_max
-    err = err / delta_probs
-
-    omega = quinn_fernandes_algorithm(
-        min_max_probs, max_delays, speedup_flag=True
-    ).tolist()
-    median_sig = np.median(min_max_probs)
-
-    # amplitude from the first periods, where the decay is smaller (see step 3)
-    period = abs(2 * np.pi / omega) if omega != 0 else np.inf
-    window = np.ones(len(probs), dtype=bool)
-    first = max_delays - max_delays[0] <= AMPLITUDE_PERIODS_JAZZ * period
-    if np.count_nonzero(first) >= AMPLITUDE_MIN_POINTS_JAZZ:
-        window = first
-    q80, q20 = np.quantile(min_max_probs[window], [0.8, 0.2])
-    amplitude_guess = abs(q80 - q20) / QUANTILE_CONSTANT_JAZZ
-
-    p0 = [
-        median_sig,
-        amplitude_guess,
-        omega,
-        1,
-    ]
-
-    if fast_fit:
-        popt = p0
-        perr = np.zeros_like(p0)
-    else:
-        popt, perr = curve_fit(
-            jazz_fit,
-            max_delays,
-            min_max_probs,
-            p0=p0,
-            maxfev=5000,
-            bounds=(
-                [0, 0, -np.inf, 0],
-                [1, 1, np.inf, np.inf],
-            ),
-            sigma=err,
-        )
-        perr = np.sqrt(np.diag(perr))
-
-    # inverting the scaling
-    popt = [
-        delta_probs * popt[0] + probs_min,
-        delta_probs * popt[1],
-        popt[2] / d_max,
-        popt[3] / d_max,
-    ]
-    zz_zeta = [
-        popt[2] * scipy.constants.giga / (2 * np.pi),
-        # error propagating the error for delta and then converyting into frequency
-        perr[2] / d_max * scipy.constants.giga / (2 * np.pi),
-    ]
-
-    return popt, zz_zeta
-
-
-def _fit(data: JAZZData) -> JAZZResults:
-    """Post-processing for JAZZ."""
-
-    delays = data.delays
     zz: dict[QubitPairId, list[float]] = {}
     coupling: dict[QubitPairId, list[float]] = {}
     fit_params: dict[QubitPairId, list[float]] = {}
-    for pair in data.pairs:
+    pairs = list(data.pairs)
+    if len(pairs) == 0:
+        return JAZZResults(zz=zz, coupling=coupling, fitted_parameters=fit_params)
+
+    popts, zzs = jazz_fitting_process(
+        probs=np.stack([data.data[pair]["targ_prob"] for pair in pairs]),
+        delays=data.delays,
+        err=np.stack([data.data[pair]["targ_error"] for pair in pairs]),
+    )
+
+    for pair, popt, zz_estimated in zip(pairs, popts, zzs):
         target, spectator = pair
+        # the failure has already been reported by the fit
+        if not np.all(np.isfinite(popt)):
+            continue
 
-        probs = data.data[pair]["targ_prob"]
-        err = data.data[pair]["targ_error"]
+        fit_params[pair] = popt.tolist()
+        zz[pair] = zz_estimated.tolist()
 
+        # here we compute coupling as a frequency, which fails if the
+        # anharmonicities are unknown
         try:
-            popt, zz_estimated = jazz_fitting_process(
-                probs=probs,
-                delays=delays,
-                err=err,
-            )
-
-            fit_params |= {pair: popt}
-
-            zz |= {pair: zz_estimated}
-
-            # here we compute coupling as a frequency
             coupling[pair] = coupling_strength(
                 omega1=data.qubit_freqs[target],
                 omega2=data.qubit_freqs[spectator],
                 anharmonicity1=data.anharmonicity[target],
                 anharmonicity2=data.anharmonicity[spectator],
-                zz=zz_estimated,
+                zz=zz[pair],
             )
-
-        # here we are catching two possible errors: fitting error in curve_fit
-        # call or error in estimating coupling strenght because anharmonicities
-        # are unknown
         except (RuntimeError, ValueError) as e:
             log.warning(f"JAZZ fit for pair {pair}: {e}.")
 
