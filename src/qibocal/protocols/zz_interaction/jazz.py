@@ -234,31 +234,38 @@ def _acquisition(
 def jazz_fitting_process(
     probs, delays, err, fast_fit: bool = False
 ) -> tuple[list[float], list[float]]:
-    """Fit the JAZZ probability data with a damped sinusoidal model.
+    """Fit the JAZZ :cite:p:`Manenti:2023zzn {Sec. 14.8.1}` probability data
+    with a damped sinusoidal model.
 
-    The probability and delay data are min-max normalized to estimate
-    initial parameters. The angular-frequency guess is obtained with
-    :func:`quinn_fernandes_algorithm`; the offset and amplitude guesses
-    are based on the median and quantiles of the normalized probabilities.
-    Unless ``fast_evaluation`` is enabled, these guesses are refined using
-    ``curve_fit`` with the model
+    The target probability is modelled, as in :func:`jazz_fit`, by
+
+        f(t) = offset + amplitude * sin(delta * t) * exp(-decay * t)
+
+    where ``t`` is the delay, ``delta`` the angular frequency of the
+    ZZ-induced oscillation, from which the ZZ shift ``delta / 2 pi`` follows,
+    and ``decay`` the damping rate. The model has no phase term: the
+    oscillation is assumed to start at ``t = 0``.
+
+    The fit proceeds as follows:
 
     0. A flat signal (peak-to-peak below ``1e-2``) has no oscillation: it
        returns ``[median, 0, 0, 1]`` and a zero ZZ.
     1. Min-max normalizes the input probability (probs) to the range [0, 1],
-       and divides the delays by their maximum without shifting them, since
-       the phase-free model cannot absorb a phase. Measurement errors (err) are
-       scaled consistently with the probability normalization.
-    2. Estimates an initial angular frequency (omega) using the
-       quinn_fernandes_algorithm on the normalized data.
+       and scales the delays by their maximum, without shifting them.
+       Shifting the delays by their minimum would move the origin of the
+       oscillation, which would require a phase ``delta * min(delays)``:
+       since the model has none, the fitted ``delta`` would be biased.
+       Measurement errors (err) are scaled consistently with the probability
+       normalization.
+    2. Estimates an initial angular frequency (``delta``) using the
+       Quinn-Fernandes algorithm, as implemented in
+       :func:`~qibocal.protocols.utils.quinn_fernandes_algorithm`, on the
+       normalized data.
     3. Computes the offset from the median, and the amplitude from the
        quantiles over the first ``AMPLITUDE_PERIODS_JAZZ`` periods, where the
        decay is smaller; the whole trace is used if it is shorter, or if that
        window has fewer than ``AMPLITUDE_MIN_POINTS_JAZZ`` points.
-    4. Fits the data using ``curve_fit``; the assumed fitting model is
-       a damped sinusoid of the form:
-
-        f(t) = offset + A * exp(-decay * t) * sin(omega * t)
+    4. Refines the estimates by fitting the model with ``curve_fit``.
 
     With ``fast_fit`` step 4 is skipped and the initial estimates are returned:
     the decay is then the fixed guess ``1 / max(delays)``, and the ZZ error is
