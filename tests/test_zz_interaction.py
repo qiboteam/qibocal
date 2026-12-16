@@ -98,9 +98,9 @@ def test_jazz_fitting_flat_signal(mocker):
     )
     delays = np.linspace(0, 400, 21)
     probs = np.full_like(delays, 0.3)
-    for fast_evaluation in (True, False):
+    for fast_fit in (True, False):
         popt, zz = jazz_fitting_process(
-            probs, delays, np.full_like(delays, 0.01), fast_evaluation=fast_evaluation
+            probs, delays, np.full_like(delays, 0.01), fast_fit=fast_fit
         )
         assert popt == [0.3, 0.0, 0.0, 1]
         assert zz == [0.0, 0.0]
