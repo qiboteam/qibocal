@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 
 import numpy as np
+import scipy
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
@@ -12,7 +13,6 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
-import scipy
 from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import (
