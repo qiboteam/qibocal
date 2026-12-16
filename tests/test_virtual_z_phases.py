@@ -71,6 +71,7 @@ def test_phase_correction_sign(platform):
                 for setup in ("I", "X")
             },
             thetas=thetas.tolist(),
+            nshots=100,
         )
     ).virtual_phase[tuple(pair)]
     assert correction == pytest.approx(phase_error)
@@ -132,6 +133,7 @@ def test_fit_plot_update_single_cz(platform):
             for setup, shift, leakage in [("I", 0, 0.1), ("X", -np.pi, 0.3)]
         },
         thetas=thetas.tolist(),
+        nshots=100,
     )
     fit = _fit(data)
 

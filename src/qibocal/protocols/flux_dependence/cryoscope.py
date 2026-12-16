@@ -30,7 +30,7 @@ from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
 from qibocal.protocols.plotting import data_trace, fit_trace, series_color
 from qibocal.protocols.ramsey.processing import fitting
-from qibocal.protocols.utils import table_dict, table_html
+from qibocal.protocols.utils import binomial_error, table_dict, table_html
 
 __all__ = ["CryoscopeData", "CryoscopeResults", "cryoscope"]
 
@@ -264,6 +264,8 @@ class CryoscopeData(Data):
     """Sampling rate of the instrument [GSps]."""
     flux_pulse_durations: list[float]
     """Durations of the flux pulses [ns]. Same for all qubits."""
+    nshots: int
+    """Number of shots per point, for the binomial errors of <X> and <Y>."""
     flux_coefficients: dict[QubitId, list[float]] = field(default_factory=dict)
     """Flux amplitude - detuning [Hz] relation coefficients obtained from
     flux_amplitude_frequency routine."""
@@ -341,6 +343,7 @@ def _acquisition(
         iir=params.iir,
         sampling_rate=sampling_rate,
         flux_pulse_durations=durations.tolist(),
+        nshots=params.nshots,
     )
 
     for qubit in targets:
@@ -698,16 +701,19 @@ def _plot(data: CryoscopeData, fit: CryoscopeResults, target: QubitId):
     )
     duration = data.flux_pulse_durations
 
-    fig.add_trace(
-        data_trace(duration, 2 * data[(target, "MX")] - 1, index=0, name="X"),
-        row=1,
-        col=1,
-    )
-    fig.add_trace(
-        data_trace(duration, 1 - 2 * data[(target, "MY")], index=1, name="Y"),
-        row=1,
-        col=1,
-    )
+    for index, (measure, sign, name) in enumerate([("MX", 1, "X"), ("MY", -1, "Y")]):
+        prob = data[(target, measure)]
+        fig.add_trace(
+            data_trace(
+                duration,
+                sign * (2 * prob - 1),
+                2 * binomial_error(prob, data.nshots),
+                index=index,
+                name=name,
+            ),
+            row=1,
+            col=1,
+        )
 
     fitting_report = ""
     if fit is not None:
