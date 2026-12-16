@@ -1826,7 +1826,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.8.0,<3.0.0" },
     { name = "pyyaml", specifier = ">=6.0.0,<7.0.0" },
     { name = "qibo", specifier = ">=0.3.7,<0.4.0" },
-    { name = "qibolab", git = "https://github.com/qiboteam/qibolab.git?branch=main" },
+    { name = "qibolab", specifier = ">=0.2.19,<0.3.0" },
     { name = "scikit-learn", specifier = ">=1.3.0,<2.0.0" },
     { name = "scipy", specifier = ">=1.10.1,<2.0.0" },
     { name = "skops", specifier = ">=0.14.0,<0.15.0" },
@@ -1855,13 +1855,17 @@ tests = [
 [[package]]
 name = "qibolab"
 version = "0.2.19"
-source = { git = "https://github.com/qiboteam/qibolab.git?branch=main#086d0818ee3df222d0cde302853559742c1d9d73" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "requests" },
     { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4c/d1/af0a52ad12e3e52bc97271e37a03b52e6467287647db95a8d8b2f3443d42/qibolab-0.2.19.tar.gz", hash = "sha256:eb0f9a321921faf785fedaaa87b034cc4333398c990a7697327b4f73c394a9bf", size = 170171, upload-time = "2026-12-16T10:25:51.406Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/dc/2d/b731b3f0ea9e3c118f1e4f98d6f30bec23fc41331f48ce5dd738129311e5/qibolab-0.2.19-py3-none-any.whl", hash = "sha256:c5d03e2dfa80e8b3bcdb80816199be9e25e23b184d2baec7c3dc0446bc582ea4", size = 217675, upload-time = "2026-12-16T10:25:50.291Z" },
 ]
 
 [[package]]
