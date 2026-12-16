@@ -3,10 +3,11 @@
         "0": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 0.0,
+                "dressed_frequencies": {
+                    "0": 0.0
+                },
                 "depletion_time": 0,
-                "bare_frequency_amplitude": null,
-                "qudits_frequency": {}
+                "bare_frequency_amplitude": null
             },
             "qubit": {
                 "frequency_01": 5114000000.0,
@@ -37,10 +38,11 @@
         "1": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 0.0,
+                "dressed_frequencies": {
+                    "0": 0.0
+                },
                 "depletion_time": 0,
-                "bare_frequency_amplitude": null,
-                "qudits_frequency": {}
+                "bare_frequency_amplitude": null
             },
             "qubit": {
                 "frequency_01": 4914000000.0,

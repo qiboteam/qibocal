@@ -38,7 +38,7 @@ For a transmon, the coupling of the resonator to the :math:`\ket{1} \leftrightar
 	\chi = \frac{g^2}{\Delta} \frac{\alpha}{\Delta + \alpha},
 
 where :math:`\alpha = \omega_{12} - \omega_{01}` is the anharmonicity, while the resonator frequency with the qubit in the
-ground state stays :math:`\omega_r - g^2 / \Delta` (Koch et al., Phys. Rev. A 76, 042319 (2007)).
+ground state stays :math:`\omega_r - g^2 / \Delta` :cite:p:`Koch_2007`.
 The protocol infers the coupling :math:`g` inverting this relation, using the anharmonicity when the
 :math:`\ket{1} \leftrightarrow \ket{2}` transition frequency is calibrated, and the two-level limit otherwise
 (cf. :mod:`qibocal.calibration.dispersive`).

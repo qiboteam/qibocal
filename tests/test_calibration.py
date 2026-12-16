@@ -5,6 +5,7 @@ from scipy.sparse import lil_matrix
 from qibocal.calibration.calibration import (
     CALIBRATION,
     QubitCalibration,
+    Resonator,
     TwoQubitCalibration,
 )
 from qibocal.calibration.dispersive import (
@@ -37,8 +38,8 @@ def test_serialization_single_qubits(tmp_path):
         assert cal.single_qubits[i].resonator.dispersive_shift is None
         assert cal.single_qubits[i].resonator_detuning is None
         cal.single_qubits[i].resonator.bare_frequency = 7e9
-        cal.single_qubits[i].resonator.dressed_frequency = 7.001e9
-        cal.single_qubits[i].resonator.qudits_frequency[1] = 7.0006e9
+        cal.single_qubits[i].resonator.dressed_frequencies[0] = 7.001e9
+        cal.single_qubits[i].resonator.dressed_frequencies[1] = 7.0006e9
         cal.single_qubits[i].resonator.kappa = 1e6
         assert np.isclose(cal.single_qubits[i].resonator.dressed_shift, 0.001e9)
         assert np.isclose(cal.single_qubits[i].resonator.dispersive_shift, -0.0002e9)
@@ -176,13 +177,13 @@ def test_dispersive_relations(qubit):
 def test_resonator_detuning_fallback():
     cal = QubitCalibration()
     cal.qubit.frequency_01 = 5e9
-    cal.resonator.dressed_frequency = 7.001e9
+    cal.resonator.dressed_frequencies[0] = 7.001e9
     assert np.isclose(cal.resonator_detuning, -2.001e9)
     # null frequencies are placeholders, thus not calibrated
     cal.resonator.bare_frequency = 0.0
     assert np.isclose(cal.resonator_detuning, -2.001e9)
     assert cal.resonator.dressed_shift is None
-    cal.resonator.qudits_frequency[1] = 0.0
+    cal.resonator.dressed_frequencies[1] = 0.0
     assert cal.resonator.dispersive_shift is None
     cal.resonator.bare_frequency = 7e9
     assert np.isclose(cal.resonator_detuning, -2e9)
@@ -191,14 +192,47 @@ def test_resonator_detuning_fallback():
 
 
 def test_legacy_qudits_frequency():
-    """``readout.qudits_frequency`` is still loaded, as ``resonator.qudits_frequency``."""
+    """``readout.qudits_frequency`` is still loaded, in ``resonator.dressed_frequencies``."""
     legacy = {"readout": {"qudits_frequency": {"1": 6.1e9}}}
     with pytest.warns(DeprecationWarning):
         cal = QubitCalibration.model_validate(legacy)
-    assert cal.resonator.qudits_frequency == {1: 6.1e9}
+    assert cal.resonator.dressed_frequencies == {1: 6.1e9}
     assert "qudits_frequency" not in cal.readout.model_dump()
 
     with pytest.raises(ValueError), pytest.warns(DeprecationWarning):
         QubitCalibration.model_validate(
             legacy | {"resonator": {"qudits_frequency": {"1": 6.2e9}}}
         )
+
+
+def test_legacy_dressed_frequency():
+    """Legacy resonator fields are merged in ``resonator.dressed_frequencies``."""
+    legacy = {"dressed_frequency": 7.001e9, "qudits_frequency": {"1": 7.0006e9}}
+    with pytest.warns(DeprecationWarning):
+        res = Resonator.model_validate(legacy)
+    assert res.dressed_frequencies == {0: 7.001e9, 1: 7.0006e9}
+    dumped = res.model_dump()
+    assert "dressed_frequency" not in dumped
+    assert "qudits_frequency" not in dumped
+    assert Resonator.model_validate(dumped) == res
+
+    # a null ground state frequency is not calibrated
+    with pytest.warns(DeprecationWarning):
+        res = Resonator.model_validate({"dressed_frequency": None})
+    assert res.dressed_frequencies == {}
+
+    # repeated consistent values are accepted, conflicting ones are not
+    with pytest.warns(DeprecationWarning):
+        res = Resonator.model_validate(legacy | {"dressed_frequencies": {"0": 7.001e9}})
+    assert res.dressed_frequencies == {0: 7.001e9, 1: 7.0006e9}
+    with pytest.raises(ValueError), pytest.warns(DeprecationWarning):
+        Resonator.model_validate(legacy | {"dressed_frequencies": {"0": 7.002e9}})
+    with pytest.raises(ValueError), pytest.warns(DeprecationWarning):
+        Resonator.model_validate(legacy | {"qudits_frequency": {"0": 7.002e9}})
+
+    # the readout legacy location is merged as well
+    with pytest.warns(DeprecationWarning):
+        cal = QubitCalibration.model_validate(
+            {"resonator": legacy, "readout": {"qudits_frequency": {"2": 7.0003e9}}}
+        )
+    assert cal.resonator.dressed_frequencies == {0: 7.001e9, 1: 7.0006e9, 2: 7.0003e9}
