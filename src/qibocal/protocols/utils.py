@@ -67,21 +67,14 @@ def readout_frequency(
 ) -> float:
     """Returns readout frequency depending on power level."""
     platform_frequency = platform.config(platform.qubits[target].probe).frequency
-    bare_frequency = platform.calibration.single_qubits[target].resonator.bare_frequency
-    dressed_frequency = platform.calibration.single_qubits[
-        target
-    ].resonator.dressed_frequency
+    resonator = platform.calibration.single_qubits[target].resonator
+    dressed_frequency = resonator.dressed_frequencies.get(0)
     if state == 1:
-        try:
-            state_frequency = platform.calibration.single_qubits[
-                target
-            ].readout.qudits_frequency[state]
-            if state_frequency is not None:
-                return state_frequency
-        except KeyError:
-            pass
-    if power_level is PowerLevel.high and bare_frequency is not None:
-        return bare_frequency
+        state_frequency = resonator.dressed_frequencies.get(state)
+        if state_frequency is not None:
+            return state_frequency
+    if power_level is PowerLevel.high and resonator.bare_frequency is not None:
+        return resonator.bare_frequency
     if dressed_frequency is not None:
         return dressed_frequency
     return platform_frequency

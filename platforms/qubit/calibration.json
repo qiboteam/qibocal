@@ -3,7 +3,9 @@
         "0": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 5200000000.0,
+                "dressed_frequencies": {
+                    "0": 5200000000.0
+                },
                 "depletion_time": 0
             },
             "qubit": {

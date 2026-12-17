@@ -3,7 +3,9 @@
         "0": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 5200000000.0,
+                "dressed_frequencies": {
+                    "0": 5200000000.0
+                },
                 "depletion_time": 0
             },
             "qubit": {
@@ -30,7 +32,9 @@
         "1": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 4900000000.0,
+                "dressed_frequencies": {
+                    "0": 4900000000.0
+                },
                 "depletion_time": 0
             },
             "qubit": {
@@ -57,7 +61,9 @@
         "2": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 6100000000.0,
+                "dressed_frequencies": {
+                    "0": 6100000000.0
+                },
                 "depletion_time": 0
             },
             "qubit": {
@@ -84,7 +90,9 @@
         "3": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 5800000000.0,
+                "dressed_frequencies": {
+                    "0": 5800000000.0
+                },
                 "depletion_time": 0
             },
             "qubit": {
@@ -111,7 +119,9 @@
         "4": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 5500000000.0,
+                "dressed_frequencies": {
+                    "0": 5500000000.0
+                },
                 "depletion_time": 0
             },
             "qubit": {

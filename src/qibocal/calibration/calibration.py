@@ -1,9 +1,17 @@
+import warnings
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import numpy as np
 import numpy.typing as npt
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    model_validator,
+)
 from scipy.sparse import lil_matrix
 
 from .serialize import NdArray, SparseArray
@@ -25,6 +33,27 @@ Measure = tuple[float, float | None]
 """Measured is represented as two values: mean and error."""
 
 
+_LEGACY_DRESSED = {"dressed_frequency", "qudits_frequency"}
+"""Legacy resonator fields, merged in :attr:`Resonator.dressed_frequencies`."""
+
+
+def _merge_states(target: dict[int, Any], source: dict) -> dict[int, Any]:
+    """Merge per-state values, normalizing the keys to integers.
+
+    The same state can not be assigned two different values.
+    """
+    merged = dict(target)
+    for state, value in source.items():
+        state = int(state)
+        if state in merged and merged[state] != value:
+            raise ValueError(
+                f"Dressed resonator frequency of state {state} defined twice, with "
+                f"different values: {merged[state]} and {value}."
+            )
+        merged[state] = value
+    return merged
+
+
 class Model(BaseModel):
     """Global model, holding common configurations."""
 
@@ -36,8 +65,19 @@ class Resonator(Model):
 
     bare_frequency: float | None = None
     """Bare resonator frequency [Hz]."""
-    dressed_frequency: float | None = None
-    """Dressed resonator frequency [Hz]."""
+    dressed_frequencies: dict[int, float] = Field(default_factory=dict)
+    r"""Dressed resonator frequencies [Hz].
+
+    It maps the state :math:`|j\rangle` of the qubit to the resonance frequency of the
+    resonator, with the qubit in that state, starting from the ground state
+    :math:`|0\rangle`.
+    """
+    kappa: float | None = None
+    r"""Loaded resonator linewidth :math:`\kappa / 2\pi` [Hz].
+
+    It is the full width at half maximum of the resonance, and the decay rate of the
+    resonator energy (thus of the photon number).
+    """
     depletion_time: int | None = None
     """Depletion time [ns]."""
     bare_frequency_amplitude: float | None = None
@@ -49,13 +89,58 @@ class Resonator(Model):
     later on, e.g. optimizing the readout fidelity.
     """
 
-    @property
-    def dispersive_shift(self):
-        """Dispersive shift."""
-        return self.bare_frequency - self.dressed_frequency
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_dressed_frequency(cls, data: Any) -> Any:
+        """Load ``dressed_frequency`` and ``qudits_frequency``, merged in
+        :attr:`dressed_frequencies`."""
+        if not isinstance(data, dict) or not _LEGACY_DRESSED.intersection(data):
+            return data
+        warnings.warn(
+            "'resonator.dressed_frequency' and 'resonator.qudits_frequency' are "
+            "deprecated, and loaded as 'resonator.dressed_frequencies'. Dump the "
+            "calibration again to update it.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        data = dict(data)
+        ground = data.pop("dressed_frequency", None)
+        qudits = data.pop("qudits_frequency", None) or {}
+        frequencies = _merge_states({}, data.get("dressed_frequencies") or {})
+        frequencies = _merge_states(frequencies, qudits)
+        if ground is not None:
+            frequencies = _merge_states(frequencies, {0: ground})
+        return data | {"dressed_frequencies": frequencies}
 
-    # TODO: Add setter for dispersive shift as well
-    # TODO: Add something related to resonator calibration
+    @property
+    def dressed_shift(self) -> float | None:
+        r"""Shift of the dressed resonator frequency from the bare one [Hz].
+
+        It is the pull of the resonator by the qubit in :math:`|0\rangle`, i.e. the gap
+        between the low and high power regimes of the punchout, approximately
+        :math:`-g^2 / \Delta` (cf. :func:`.dispersive.dressed_resonator_frequency`).
+
+        Null frequencies, used as placeholders, are not calibrated.
+        """
+        ground = self.dressed_frequencies.get(0)
+        if not ground or not self.bare_frequency:
+            return None
+        return ground - self.bare_frequency
+
+    @property
+    def dispersive_shift(self) -> float | None:
+        r"""Dispersive shift :math:`\chi` [Hz].
+
+        Half the separation of the dressed resonator frequencies, with the qubit in
+        :math:`|1\rangle` and :math:`|0\rangle` (cf. :func:`.dispersive.dispersive_shift`).
+
+        Null frequencies, used as placeholders, are not calibrated.
+        """
+        ground = self.dressed_frequencies.get(0)
+        excited = self.dressed_frequencies.get(1)
+        if not excited or not ground:
+            return None
+        return (excited - ground) / 2
 
 
 class Transmon(Model):
@@ -117,15 +202,13 @@ class Readout(Model):
     fidelity: float | None = None
     """Readout fidelity."""
     coupling: float | None = None
-    """Readout coupling [Hz]."""
+    r"""Qubit-resonator coupling :math:`g / 2\pi` [Hz]."""
     effective_temperature: float | None = None
     """Qubit effective temperature."""
     ground_state: list[float] = Field(default_factory=list)
     """Ground state position in IQ plane."""
     excited_state: list[float] = Field(default_factory=list)
     """Excited state position in IQ plane."""
-    qudits_frequency: dict[int, float] = Field(default_factory=dict)
-    """Dictionary mapping state with readout frequency."""
 
     @property
     def assignment_fidelity(self):
@@ -150,6 +233,47 @@ class QubitCalibration(Model):
     """T2 hanh echo [ns]."""
     rb_fidelity: Measure | None = None
     """Standard rb pulse fidelity."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_qudits_frequency(cls, data: Any) -> Any:
+        """Load ``readout.qudits_frequency``, moved to
+        :attr:`Resonator.dressed_frequencies`."""
+        if not isinstance(data, dict):
+            return data
+        readout = data.get("readout")
+        if not isinstance(readout, dict) or "qudits_frequency" not in readout:
+            return data
+        warnings.warn(
+            "'readout.qudits_frequency' is deprecated, and loaded as "
+            "'resonator.dressed_frequencies'. Dump the calibration again to update it.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        readout = dict(readout)
+        legacy = readout.pop("qudits_frequency") or {}
+        resonator = dict(data.get("resonator") or {})
+        # merged with the other legacy fields by the resonator validator
+        resonator["qudits_frequency"] = _merge_states(
+            resonator.get("qudits_frequency") or {}, legacy
+        )
+        return data | {"readout": readout, "resonator": resonator}
+
+    @property
+    def resonator_detuning(self) -> float | None:
+        r"""Detuning :math:`\Delta = \omega_{01} - \omega_r` of qubit and resonator [Hz].
+
+        The bare resonator frequency is used, falling back on the dressed one if the
+        former is not available. Their difference is of order :math:`g^2 / \Delta`, thus
+        negligible in the dispersive regime. Null frequencies, used as placeholders, are
+        not calibrated.
+        """
+        resonator = (
+            self.resonator.bare_frequency or self.resonator.dressed_frequencies.get(0)
+        )
+        if not self.qubit.frequency_01 or not resonator:
+            return None
+        return self.qubit.frequency_01 - resonator
 
 
 class CouplerCalibration(Model):
