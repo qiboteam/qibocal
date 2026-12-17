@@ -3,7 +3,9 @@
         "0": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 0.0,
+                "dressed_frequencies": {
+                    "0": 0.0
+                },
                 "depletion_time": 0,
                 "bare_frequency_amplitude": null
             },
@@ -26,8 +28,7 @@
                 "excited_state": [
                     1.0,
                     0.0
-                ],
-                "qudits_frequency": {}
+                ]
             },
             "t1": null,
             "t2": null,
@@ -37,7 +38,9 @@
         "1": {
             "resonator": {
                 "bare_frequency": 0.0,
-                "dressed_frequency": 0.0,
+                "dressed_frequencies": {
+                    "0": 0.0
+                },
                 "depletion_time": 0,
                 "bare_frequency_amplitude": null
             },
@@ -60,8 +63,7 @@
                 "excited_state": [
                     1.0,
                     0.0
-                ],
-                "qudits_frequency": {}
+                ]
             },
             "t1": null,
             "t2": null,
