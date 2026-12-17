@@ -214,12 +214,13 @@ class TwpaFrequencyOffsetData(Data):
             for p in range(self.reference_value_array(q).shape[0])
         ]
 
-    def _group_magnitudes(self, qubit: QubitId) -> tuple[npt.NDArray, npt.NDArray]:
-        """Pump on and off magnitudes of all the probes on the pump of `qubit`.
+    def _magnitudes(self, group: list[QubitId]) -> tuple[npt.NDArray, npt.NDArray]:
+        """Pump on and off magnitudes of all the probes of the `group` targets.
 
-        The shapes are ``(noffsets, nfrequencies, nprobes)`` and ``(nprobes,)``.
+        The probes are concatenated in the order of `group`, as in :meth:`group_probes`
+        for :meth:`group`. The shapes are ``(noffsets, nfrequencies, nprobes)`` and
+        ``(nprobes,)``.
         """
-        group = self.group(qubit)
         signal = np.concatenate([magnitude(self[q]) for q in group], axis=2)
         reference = np.concatenate([self.reference_magnitude(q) for q in group])
         return signal, reference
@@ -261,7 +262,7 @@ class TwpaFrequencyOffsetData(Data):
         The average runs over all the probes amplified by the pump of `qubit`, cf.
         :meth:`group_probes`.
         """
-        signal, reference = self._group_magnitudes(qubit)
+        signal, reference = self._magnitudes(self.group(qubit))
         reference = np.mean(reference)
         if not np.isfinite(reference) or np.isclose(reference, 0):
             raise ValueError(
@@ -278,7 +279,7 @@ class TwpaFrequencyOffsetData(Data):
         i.e. those of all the targets sharing it, as listed by :meth:`group_probes`.
         The shape is ``(noffsets, nfrequencies, nprobes)``.
         """
-        signal, reference = self._group_magnitudes(qubit)
+        signal, reference = self._magnitudes(self.group(qubit))
         if not np.all(np.isfinite(reference)) or np.any(np.isclose(reference, 0)):
             raise ValueError(
                 f"TWPA-off reference magnitude for qubit {qubit} must be finite "
