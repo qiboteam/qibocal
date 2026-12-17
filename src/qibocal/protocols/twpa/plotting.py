@@ -76,6 +76,33 @@ def fit_axes(fig: go.Figure, x: npt.NDArray, y: npt.NDArray):
             update(range=[np.min(values) - half, np.max(values) + half])
 
 
+def pump_axes(
+    data: "TwpaFrequencyOffsetData", target: QubitId
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """Pump frequencies [Hz] and offsets of the gain maps of `target`."""
+    return np.array(data.frequency[target]), np.array(data.offset[target])
+
+
+def fit_point(
+    fit: "TwpaFrequencyOffsetResults | None",
+    target: QubitId,
+    marker: dict,
+    name: str,
+    showlegend: bool = True,
+) -> go.Scatter | None:
+    """Marker of the point selected by the fit, if any."""
+    if fit is None or target not in fit:
+        return None
+    return go.Scatter(
+        x=[fit.frequency[target] * nano],
+        y=[fit.offset[target]],
+        mode="markers",
+        marker=marker,
+        name=name,
+        showlegend=showlegend,
+    )
+
+
 def gain_figure(
     data: "TwpaFrequencyOffsetData",
     fit: "TwpaFrequencyOffsetResults | None",
@@ -94,8 +121,7 @@ def gain_figure(
     fig = go.Figure()
     base_power = data.power.get(target, 0.0)
 
-    offsets = np.array(data.offset[target])
-    frequencies = np.array(data.frequency[target]) * nano
+    frequencies, offsets = pump_axes(data, target)
     valid_mask = np.abs(offsets) > 1e-12
     tickvals = offsets[valid_mask]
     if len(tickvals) > 8:
@@ -106,8 +132,8 @@ def gain_figure(
 
     fig.add_trace(
         go.Heatmap(
-            x=frequencies,
-            y=data.offset[target],
+            x=frequencies * nano,
+            y=offsets,
             z=gain,
             colorscale="inferno",
             # past the pump power axis, on its right
@@ -129,7 +155,7 @@ def gain_figure(
     i, j = np.unravel_index(np.argmax(gain), gain.shape)
     fig.add_trace(
         go.Scatter(
-            x=[frequencies[j]],
+            x=[frequencies[j] * nano],
             y=[offsets[i]],
             mode="markers",
             marker={
@@ -142,30 +168,27 @@ def gain_figure(
             showlegend=True,
         )
     )
-    if fit is not None and target in fit:
-        candidate = fit.is_candidate(target)
-        fig.add_trace(
-            go.Scatter(
-                x=[fit.frequency[target] * nano],
-                y=[fit.offset[target]],
-                mode="markers",
-                marker=(
-                    {
-                        "size": 16,
-                        "color": "magenta",
-                        "symbol": "circle-x-open",
-                        "line": {"width": 2},
-                    }
-                    if candidate
-                    else {"size": 10, "color": "black", "symbol": "cross"}
-                ),
-                name="Candidate Point (scan edge)" if candidate else "Optimal Point",
-                showlegend=True,
-            )
-        )
+    candidate = fit is not None and fit.is_candidate(target)
+    point = fit_point(
+        fit,
+        target,
+        marker=(
+            {
+                "size": 16,
+                "color": "magenta",
+                "symbol": "circle-x-open",
+                "line": {"width": 2},
+            }
+            if candidate
+            else {"size": 10, "color": "black", "symbol": "cross"}
+        ),
+        name="Candidate Point (scan edge)" if candidate else "Optimal Point",
+    )
+    if point is not None:
+        fig.add_trace(point)
     fig.update_xaxes(title_text="Pump Frequency [GHz]")
     fig.update_yaxes(title_text="Pump Amplitude")
-    fit_axes(fig, frequencies, offsets)
+    fit_axes(fig, frequencies * nano, offsets)
     fig.update_layout(
         showlegend=True,
         # above the plot, not to add a further band below the axis title
@@ -208,33 +231,29 @@ def probes_figure(
         horizontal_spacing=0.015,
         vertical_spacing=PROBE_TITLE_HEIGHT / height,
     )
-    frequencies = np.array(data.frequency[target]) * nano
+    frequencies, offsets = pump_axes(data, target)
     for p in range(nprobes):
         row, col = p // cols + 1, p % cols + 1
         fig.add_trace(
             go.Heatmap(
-                x=frequencies,
-                y=data.offset[target],
+                x=frequencies * nano,
+                y=offsets,
                 z=gain[:, :, p],
                 coloraxis="coloraxis",
             ),
             row=row,
             col=col,
         )
-        if fit is not None and target in fit:
-            fig.add_trace(
-                go.Scatter(
-                    x=[fit.frequency[target] * nano],
-                    y=[fit.offset[target]],
-                    mode="markers",
-                    marker={"size": 8, "color": "black", "symbol": "cross"},
-                    name="Selected Point",
-                    showlegend=False,
-                ),
-                row=row,
-                col=col,
-            )
-    fit_axes(fig, frequencies, np.array(data.offset[target]))
+        point = fit_point(
+            fit,
+            target,
+            marker={"size": 8, "color": "black", "symbol": "cross"},
+            name="Selected Point",
+            showlegend=False,
+        )
+        if point is not None:
+            fig.add_trace(point, row=row, col=col)
+    fit_axes(fig, frequencies * nano, offsets)
     fig.update_layout(
         coloraxis={"colorscale": "inferno", "colorbar": colorbar("TWPA Gain [dB]")},
         margin=margin,
