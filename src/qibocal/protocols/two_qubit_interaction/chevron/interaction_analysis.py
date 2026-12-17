@@ -436,5 +436,6 @@ def plot_two_qubits_state_energies(
         yaxis_title="Energy / h [GHz]",
         showlegend=True,
         margin={"b": 130},
+        height=600,
     )
     return fig

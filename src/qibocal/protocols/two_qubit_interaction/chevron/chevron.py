@@ -62,7 +62,9 @@ class ChevronParameters(Parameters):
     operating point, for both CZ and iSWAP.
     """
 
-    def amplitude_range(self) -> Range:
+    def amplitude_range(self) -> Range | None:
+        if self.energy_levels_analysis_only:
+            return
         if self.amplitude is not None:
             return to_range(self.amplitude)
         assert self.amplitude_min is not None
@@ -70,7 +72,9 @@ class ChevronParameters(Parameters):
         assert self.amplitude_step is not None
         return (self.amplitude_min, self.amplitude_max, self.amplitude_step)
 
-    def duration_range(self) -> Range:
+    def duration_range(self) -> Range | None:
+        if self.energy_levels_analysis_only:
+            return
         if self.duration is not None:
             return to_range(self.duration)
         assert self.duration_min is not None
@@ -106,9 +110,9 @@ class ChevronData(Data):
     iSWAP and CZ are the possible options.
 
     """
-    amplitude: Range
+    amplitude: Range | None
     """Swept amplitudes."""
-    duration: Range
+    duration: Range | None
     """Swept durations [ns]."""
     nshots: int
     """Shots per point, which set the binomial noise of the probabilities."""
@@ -185,10 +189,11 @@ def _aquisition(
         platform,
         data.sorted_pairs,
         params.native,
-        amplitude_range=None if params.energy_levels_analysis_only else amplitude,
+        amplitude_range=amplitude,
     )
 
     if not params.energy_levels_analysis_only:
+        assert amplitude and duration
         # pairs whose energy levels cannot be computed have no model: skipped
         for pair, model in data.interaction_model.items():
             # for CZ, the qubit receiving the final RX pulse (None for iSWAP)
@@ -245,6 +250,7 @@ def _fit(data: ChevronData) -> ChevronResults:
     duration = {}
     # fitting only well-defined sweeps, especially for CZ chevron
     for pair in data.data:
+        assert data.amplitude and data.duration
         try:
             amplitude[pair], duration[pair] = fit_gate_parameters(
                 data[pair],
@@ -379,14 +385,15 @@ def _update(
 ):
     # Fit results use the acquisition order
     reversed_target = (target[1], target[0])
-    result_target = target if target in results.amplitude else reversed_target
+    if any(t in results for t in [target, reversed_target]):
+        result_target = target if target in results.amplitude else reversed_target
 
-    getattr(update, f"{results.native}_duration")(
-        results.duration[result_target], platform, target
-    )
-    getattr(update, f"{results.native}_amplitude")(
-        results.amplitude[result_target], platform, target
-    )
+        getattr(update, f"{results.native}_duration")(
+            results.duration[result_target], platform, target
+        )
+        getattr(update, f"{results.native}_amplitude")(
+            results.amplitude[result_target], platform, target
+        )
 
 
 chevron = Protocol(_aquisition, _fit, _plot, _update, two_qubit_gates=True)

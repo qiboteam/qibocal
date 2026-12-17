@@ -641,16 +641,6 @@ actions:
       nshots: 1000
       parking: True
 
-  - id: chevron cz 11-20
-    operation: chevron
-    targets: [[0, 1]]
-    parameters:
-      amplitude: [0.37, 0.45, 0.005]
-      duration: [10, 50, 1]
-      native: CZ
-      nshots: 1000
-      parking: True
-
   - id: chevron cz signal
     operation: chevron_signal
     targets: [[0, 1]]

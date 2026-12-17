@@ -71,10 +71,11 @@ def _aquisition(
         platform,
         data.sorted_pairs,
         params.native,
-        amplitude_range=None if params.energy_levels_analysis_only else amplitude,
+        amplitude_range=amplitude,
     )
 
     if not params.energy_levels_analysis_only:
+        assert amplitude and duration
         # pairs whose energy levels cannot be computed have no model: skipped
         for pair, model in data.interaction_model.items():
             # for CZ, the qubit receiving the final RX pulse (None for iSWAP)
