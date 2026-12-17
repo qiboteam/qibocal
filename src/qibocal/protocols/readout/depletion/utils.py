@@ -1,0 +1,401 @@
+r"""Residual photons in the readout resonator, measured by a Ramsey on the qubit.
+
+The model and the procedure follow McClure et al., Phys. Rev. Applied 5, 011001 (2016)
+(https://arxiv.org/abs/1503.01456), Eq. (1) and Fig. 2.
+
+Conventions are the ones of :mod:`qibocal.calibration.dispersive`. In particular,
+:math:`\chi = (\omega_r^{(1)} - \omega_r^{(0)}) / 2` is half the separation of the dressed
+resonator frequencies, which is the same :math:`\chi` of the paper, where the cavity pull
+is :math:`2\chi`. A photon in the resonator thus shifts the qubit frequency by
+:math:`2\chi`.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+import numpy.typing as npt
+from qibolab import Delay, Envelope, Platform, PulseSequence, Readout
+from scipy.optimize import curve_fit
+
+from qibocal.auto.operation import QubitId
+from qibocal.calibration import CalibrationPlatform
+from qibocal.protocols.utils import angle_wrap
+
+__all__ = [
+    "N0_GRID",
+    "DispersiveConstants",
+    "RamseyGuess",
+    "ResidualPhotonsSequences",
+    "fit_residual_photons",
+    "populating_readout",
+    "residual_photons_model",
+    "residual_photons_sequences",
+]
+
+STATES = (0, 1)
+"""Qubit states prepared before the first measurement."""
+
+
+T2_GUESS = 10_000
+"""Initial guess for the Ramsey coherence time [ns], if not calibrated."""
+
+
+@dataclass
+class DispersiveConstants:
+    """Fixed parameters of the residual photons model, for a single qubit.
+
+    All the frequencies are ordinary frequencies [Hz].
+    """
+
+    kappa: float
+    r"""Loaded resonator linewidth :math:`\kappa / 2\pi` [Hz]."""
+    chi: float
+    r"""Dispersive shift :math:`\chi / 2\pi` [Hz]."""
+
+    @classmethod
+    def from_platform(
+        cls, platform: CalibrationPlatform, qubit: QubitId
+    ) -> "DispersiveConstants | None":
+        """Collect the constants from the platform calibration, if calibrated."""
+        resonator = platform.calibration.single_qubits[qubit].resonator
+        if resonator.kappa is None or resonator.dispersive_shift is None:
+            return None
+        return cls(kappa=resonator.kappa, chi=resonator.dispersive_shift)
+
+
+@dataclass
+class RamseyGuess:
+    """Initial guess for the Ramsey parameters, which are fitted."""
+
+    detuning: float
+    r"""Detuning :math:`\Delta / 2\pi` of the qubit from the drive [Hz].
+
+    It is the opposite of the Ramsey ``detuning``, which shifts the drive frequency,
+    assuming the drive to be resonant with the qubit.
+    """
+    t2: float
+    r"""Ramsey coherence time :math:`T_2^* = 1 / \Gamma_2` [ns]."""
+
+    @classmethod
+    def from_platform(
+        cls, platform: CalibrationPlatform, qubit: QubitId, detuning: float
+    ) -> "RamseyGuess":
+        """Guess from the platform calibration.
+
+        ``detuning`` is the shift of the drive frequency [Hz], as in the Ramsey
+        protocols. The coherence time is the Ramsey one, falling back on the spin echo
+        one, and on :data:`T2_GUESS`.
+        """
+        calibration = platform.calibration.single_qubits[qubit]
+        t2 = calibration.t2 or calibration.t2_spin_echo
+        return cls(detuning=-detuning, t2=t2[0] if t2 is not None else T2_GUESS)
+
+
+def residual_photons_model(
+    t: npt.ArrayLike,
+    n0: float,
+    phi0: float,
+    offset: float,
+    amplitude: float,
+    detuning: float,
+    decay: float,
+    stretch: float,
+    constants: DispersiveConstants,
+) -> npt.NDArray:
+    r"""Excited state probability after a Ramsey, during the resonator ring-down.
+
+    It is Eq. (1) of McClure et al.
+
+    .. math::
+
+        S(t) = \frac{1}{2} \left[ 1 - \operatorname{Im} \left(
+            e^{-(\Gamma_2 + i\Delta) t + i(\phi_0 - 2 n_0 \chi \tau)} \right) \right],
+        \qquad
+        \tau = \frac{1 - e^{-(\kappa + 2i\chi) t}}{\kappa + 2i\chi}
+
+    with :math:`n_0` the photons in the resonator at the beginning of the Ramsey, and
+    :math:`t` the delay between the two :math:`\pi/2` pulses [ns]. The real part of
+    :math:`\chi\tau` is the ac-Stark shift, its imaginary part the measurement-induced
+    dephasing.
+
+    ``detuning`` is :math:`\Delta / 2\pi` [Hz], the detuning of the qubit from the
+    drive, and ``decay`` is :math:`\Gamma_2` [1/ns].
+
+    The exponential decay :math:`e^{-\Gamma_2 t}` is generalized to
+    :math:`e^{-(\Gamma_2 t)^\beta}`, with the ``stretch`` exponent :math:`\beta`. Markovian
+    dephasing gives :math:`\beta = 1`, while quasi-static, e.g. :math:`1/f` flux, noise
+    gives a Gaussian decay, :math:`\beta = 2`. The model of McClure et al. is recovered
+    for :math:`\beta = 1`. The readout imperfections are
+    accounted for replacing the ideal ``1/2`` offset and amplitude of the oscillation by
+    ``offset`` and ``amplitude``.
+
+    Only the relative sign of :math:`\Delta` and :math:`\chi` is relevant, since a global
+    sign is absorbed by :math:`\phi_0`.
+    """
+    t = np.asarray(t, dtype=float)
+    return offset - amplitude * np.imag(
+        np.exp(1j * phi0) * _response(t, n0, detuning, decay, stretch, constants)
+    )
+
+
+def _response(
+    t: npt.NDArray,
+    n0: float,
+    detuning: float,
+    decay: float,
+    stretch: float,
+    constants: DispersiveConstants,
+) -> npt.NDArray:
+    """Complex Ramsey signal, without the initial phase."""
+    hz = 2 * np.pi * 1e-9  # Hz -> rad/ns
+    kappa = constants.kappa * hz
+    chi = constants.chi * hz
+    z = kappa + 2j * chi
+    tau = -np.expm1(-z * t) / z if z != 0 else t.astype(complex)
+    return np.exp(
+        -((decay * t) ** stretch) - 1j * detuning * hz * t - 2j * n0 * chi * tau
+    )
+
+
+N0_GRID = np.concatenate([[0.0], np.geomspace(1e-3, 1e3, 601)])
+"""Photon numbers scanned to initialize the fit."""
+
+
+def _linear_fit(
+    t: npt.NDArray, y: npt.NDArray, weights: npt.NDArray, response: npt.NDArray
+) -> tuple[float, npt.NDArray]:
+    r"""Best offset and oscillation, for a given complex response.
+
+    At fixed :math:`n_0`, :math:`\Delta` and :math:`\Gamma_2`, the model is linear in
+    the offset and in :math:`A \cos\phi_0, A \sin\phi_0`. The weighted residuals are
+    returned, together with the solution.
+    """
+    design = np.stack([np.ones_like(t), -response.imag, -response.real], axis=1)
+    coeffs, *_ = np.linalg.lstsq(design * weights[:, None], y * weights, rcond=None)
+    residuals = np.sum(((design @ coeffs - y) * weights) ** 2)
+    return float(residuals), coeffs
+
+
+def fit_residual_photons(
+    t: npt.ArrayLike,
+    y: npt.ArrayLike,
+    error: npt.ArrayLike | None,
+    constants: DispersiveConstants,
+    guess: RamseyGuess,
+) -> tuple[list[float], list[float]]:
+    r"""Fit the residual photons model, with :math:`\kappa` and :math:`\chi` fixed.
+
+    All the other parameters are fitted: :math:`n_0` and :math:`\phi_0`, the readout
+    offset and amplitude, the detuning, the decay rate, and its stretch exponent.
+
+    The information on :math:`n_0` is in the transient, within a few :math:`1/\kappa`,
+    while the photons leave only a constant phase and contrast afterwards. The detuning
+    and the decay are instead set by the whole trace, such that fitting them costs
+    little precision, and removes the bias of a drifted, or slightly miscalibrated,
+    qubit frequency and coherence time. Similarly, the stretch exponent removes the
+    bias of a non-exponential decay, which the measurement-induced dephasing would
+    otherwise compensate.
+
+    The fit is initialized by scanning :math:`n_0` on :data:`N0_GRID`, with the
+    detuning and the decay from ``guess``, solving the remaining linear problem for each
+    value (cf. :func:`_linear_fit`). It is then refined by a non-linear least squares,
+    first with an exponential decay, and finally on all the parameters.
+
+    Returns the parameters and their errors, in the order of
+    :func:`residual_photons_model`.
+    """
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    sigma = None
+    if error is not None:
+        error = np.asarray(error, dtype=float)
+        positive = error[error > 0]
+        if positive.size > 0:
+            sigma = np.where(error > 0, error, positive.min())
+    weights = 1 / sigma if sigma is not None else np.ones_like(t)
+
+    decay = 1 / guess.t2
+    scan = [
+        _linear_fit(
+            t, y, weights, _response(t, n0, guess.detuning, decay, 1.0, constants)
+        )
+        for n0 in N0_GRID
+    ]
+    best = int(np.argmin([residuals for residuals, _ in scan]))
+    offset, a_cos, a_sin = scan[best][1]
+
+    # detuning in MHz and decay in 1/us, for a better conditioning
+    def model(x, n0, phi0, offset, amplitude, detuning, decay, stretch):
+        return residual_photons_model(
+            x,
+            n0,
+            phi0,
+            offset,
+            amplitude,
+            detuning * 1e6,
+            decay * 1e-3,
+            stretch,
+            constants,
+        )
+
+    p0 = [
+        N0_GRID[best],
+        float(np.arctan2(a_sin, a_cos)),
+        float(np.clip(offset, 0, 1)),
+        float(np.clip(np.hypot(a_cos, a_sin), 0, 1)),
+        guess.detuning * 1e-6,
+        decay * 1e3,
+    ]
+    lower = [0, -np.inf, 0, 0, -np.inf, 0]
+    upper = [np.inf, np.inf, 1, 1, np.inf, np.inf]
+    options = {"sigma": sigma, "absolute_sigma": sigma is not None, "maxfev": 10000}
+
+    exponential, _ = curve_fit(
+        lambda x, *p: model(x, *p, 1.0), t, y, p0=p0, bounds=(lower, upper), **options
+    )
+    popt, pcov = curve_fit(
+        model,
+        t,
+        y,
+        p0=[*exponential, STRETCH_GUESS],
+        bounds=([*lower, 1], [*upper, 2]),
+        **options,
+    )
+    perr = np.sqrt(np.diag(pcov))
+    popt[1] = angle_wrap(popt[1])
+    scale = np.array([1, 1, 1, 1, 1e6, 1e-3, 1])
+    return (popt * scale).tolist(), (perr * scale).tolist()
+
+
+STRETCH_GUESS = 1.5
+"""Initial stretch exponent, halfway between exponential and Gaussian decays."""
+
+
+@dataclass
+class ResidualPhotonsSequences:
+    """Sequences of the residual photons experiment, with the handles to sweep them.
+
+    The same delays are shared by the sequences of both states, so that a single
+    sweeper acts on all of them.
+    """
+
+    sequences: dict[int, PulseSequence]
+    """Sequence for each prepared state."""
+    ramsey: list[Delay]
+    """Delays between the two :math:`\\pi/2` pulses."""
+    relax: list[Delay]
+    """Delays between the end of the first measurement and the Ramsey."""
+    populate: dict[int, dict[QubitId, Readout]]
+    """First measurement, populating the resonator, for each state and qubit."""
+    offset: dict[QubitId, float]
+    """Ring-down time before the Ramsey, in addition to the relax delay [ns].
+
+    It is the time between the end of the probe and the end of the first measurement,
+    i.e. the remaining acquisition time, including the time of flight.
+    """
+    measure: dict[int, dict[QubitId, Readout]]
+    """Final measurement of the qubit, for each state and qubit."""
+
+
+def residual_photons_sequences(
+    platform: Platform,
+    targets: list[QubitId],
+    relax: float,
+    buffer: float,
+    amplitude: float | None = None,
+    duration: float | None = None,
+    envelope: Envelope | None = None,
+) -> ResidualPhotonsSequences:
+    r"""Sequences of the residual photons experiment.
+
+    For each qubit, and each prepared state:
+
+    .. code-block:: text
+
+        drive:        [RX] ------------ relax -- RX90 -- wait -- RX90
+        acquisition:  ---- [populate] - relax ------------ wait --------- buffer -- MZ
+
+    The first measurement is the native one, populating the resonator, possibly with
+    the probe ``amplitude``, ``duration`` [ns] and ``envelope`` replaced (cf.
+    :func:`populating_readout`). ``relax`` [ns] is the wait time after the end of the
+    first measurement, before the Ramsey, and ``buffer`` [ns] separates the Ramsey from
+    the final measurement, to empty the resonator before it.
+    """
+    sequences = {state: PulseSequence() for state in STATES}
+    ramsey: list[Delay] = []
+    relax_delays: list[Delay] = []
+    populate: dict[int, dict[QubitId, Readout]] = {state: {} for state in STATES}
+    measure: dict[int, dict[QubitId, Readout]] = {state: {} for state in STATES}
+    offset: dict[QubitId, float] = {}
+
+    for qubit in targets:
+        natives = platform.natives.single_qubit[qubit]
+        drive = platform.qubits[qubit].drive
+        acquisition = platform.qubits[qubit].acquisition
+        rx = natives.RX()
+        rx90 = natives.R(theta=np.pi / 2)
+        wait = [Delay(duration=0), Delay(duration=0)]
+        rest = [Delay(duration=relax), Delay(duration=relax)]
+        ramsey += wait
+        relax_delays += rest
+
+        for state in STATES:
+            native = natives.MZ()[0][1]
+            m1 = populating_readout(native, amplitude, duration, envelope)
+            m2 = native.new()
+            offset[qubit] = m1.duration - m1.probe.duration
+            populate[state][qubit] = m1
+            measure[state][qubit] = m2
+
+            sequence = PulseSequence()
+            if state == 1:
+                sequence += rx
+                sequence.append((acquisition, Delay(duration=rx.duration)))
+            sequence.append((acquisition, m1))
+            sequence.append((drive, Delay(duration=m1.duration)))
+            sequence.append((drive, rest[0]))
+            sequence.append((acquisition, rest[1]))
+            sequence += rx90
+            sequence.append((drive, wait[0]))
+            sequence += rx90
+            sequence.append((acquisition, Delay(duration=2 * rx90.duration)))
+            sequence.append((acquisition, wait[1]))
+            sequence.append((acquisition, Delay(duration=buffer)))
+            sequence.append((acquisition, m2))
+            sequences[state] += sequence
+
+    return ResidualPhotonsSequences(
+        sequences=sequences,
+        ramsey=ramsey,
+        relax=relax_delays,
+        populate=populate,
+        offset=offset,
+        measure=measure,
+    )
+
+
+def populating_readout(
+    native: Readout,
+    amplitude: float | None = None,
+    duration: float | None = None,
+    envelope: Envelope | None = None,
+) -> Readout:
+    """First measurement, populating the resonator.
+
+    It is a new copy of the ``native`` readout, with the probe ``amplitude``,
+    ``duration`` [ns] and ``envelope`` replaced, if given. The acquisition is stretched
+    to the probe duration.
+
+    Only the first measurement is altered, so that the final one is always the
+    calibrated readout.
+    """
+    replace = {"amplitude": amplitude, "duration": duration, "envelope": envelope}
+    probe = native.probe.model_copy(
+        update={key: value for key, value in replace.items() if value is not None}
+    )
+    acquisition = (
+        native.acquisition.model_copy(update={"duration": duration})
+        if duration is not None
+        else native.acquisition
+    )
+    return native.model_copy(update={"probe": probe, "acquisition": acquisition}).new()

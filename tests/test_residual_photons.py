@@ -1,0 +1,311 @@
+"""Tests for the residual photons protocol."""
+
+from dataclasses import asdict, replace
+
+import numpy as np
+import pytest
+from qibolab import Delay, Readout, Rectangular
+
+from qibocal.protocols import PROTOCOLS
+from qibocal.protocols.readout.depletion.ramsey import (
+    ResidualPhotonsData,
+    ResidualPhotonsParameters,
+    ResidualPhotonsResults,
+    _acquisition,
+    _fit,
+    _plot,
+    _update,
+)
+from qibocal.protocols.readout.depletion.utils import (
+    STATES,
+    T2_GUESS,
+    DispersiveConstants,
+    RamseyGuess,
+    fit_residual_photons,
+    populating_readout,
+    residual_photons_model,
+    residual_photons_sequences,
+)
+
+CONSTANTS = DispersiveConstants(kappa=4.3e6, chi=-1.3e6)
+"""Close to the parameters of McClure et al."""
+GUESS = RamseyGuess(detuning=10e6, t2=5_000)
+"""Ramsey parameters, close to the ones of McClure et al."""
+
+WAITS = np.arange(0, 600, 4.0)
+
+
+def model(t, n0, phi0, offset=0.5, amplitude=0.45, detuning=None, t2=None, stretch=1.0):
+    """Residual photons model, with the default Ramsey parameters."""
+    detuning = GUESS.detuning if detuning is None else detuning
+    t2 = GUESS.t2 if t2 is None else t2
+    return residual_photons_model(
+        t, n0, phi0, offset, amplitude, detuning, 1 / t2, stretch, CONSTANTS
+    )
+
+
+def synthetic_data(n0, **kwargs) -> ResidualPhotonsData:
+    """Protocol data generated from the model, with ``n0`` for each state."""
+    data = ResidualPhotonsData(
+        constants={0: asdict(CONSTANTS)}, guess={0: asdict(GUESS)}
+    )
+    for state in STATES:
+        prob = model(WAITS, n0[state], state * np.pi, **kwargs)
+        data.data[0, state] = np.rec.fromarrays(
+            [WAITS, prob, np.full_like(WAITS, 1e-3)], names="wait,prob,error"
+        )
+    return data
+
+
+def test_registration():
+    assert PROTOCOLS["residual_photons"] is not None
+
+
+def test_model_without_photons():
+    """Without photons, the model is a standard damped Ramsey oscillation."""
+    phi0 = 0.3
+    expected = 0.5 - 0.5 * np.exp(-WAITS / GUESS.t2) * np.sin(
+        phi0 - 2 * np.pi * GUESS.detuning * 1e-9 * WAITS
+    )
+    np.testing.assert_allclose(model(WAITS, 0, phi0, 0.5, 0.5), expected)
+
+
+def test_model_stark_shift():
+    """Without decay, photons shift the qubit frequency by 2 chi each."""
+    n0, chi = 2, 1e5
+    constants = DispersiveConstants(kappa=0, chi=chi)
+    # dephasing is of order (chi t)^2, negligible at short times
+    waits = np.linspace(0, 100, 51)
+    np.testing.assert_allclose(
+        residual_photons_model(waits, n0, 0, 0.5, 0.5, 1e6, 0, 1, constants),
+        residual_photons_model(
+            waits, 0, 0, 0.5, 0.5, 1e6 + 2 * n0 * chi, 0, 1, replace(constants, chi=0)
+        ),
+        atol=1e-2,
+    )
+
+
+def test_model_global_sign():
+    """A global sign of detuning and dispersive shift is absorbed by the phase."""
+    flipped = replace(CONSTANTS, chi=-CONSTANTS.chi)
+    decay = 1 / GUESS.t2
+    np.testing.assert_allclose(
+        residual_photons_model(
+            WAITS, 3, 0.4, 0.5, 0.5, GUESS.detuning, decay, 1, CONSTANTS
+        ),
+        residual_photons_model(
+            WAITS, 3, np.pi - 0.4, 0.5, 0.5, -GUESS.detuning, decay, 1, flipped
+        ),
+        atol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("n0", [0.0, 0.5, 3.0, 10.0])
+@pytest.mark.parametrize("phi0", [-2.0, 0.0, 1.0, 3.0])
+def test_fit(n0, phi0):
+    rng = np.random.default_rng(42)
+    nshots = 2000
+    prob = model(WAITS, n0, phi0, 0.48, 0.42)
+    measured = rng.binomial(nshots, prob) / nshots
+    error = np.sqrt(measured * (1 - measured) / nshots)
+
+    popt, perr = fit_residual_photons(WAITS, measured, error, CONSTANTS, GUESS)
+
+    assert popt[0] == pytest.approx(n0, abs=max(5 * perr[0], 0.05))
+    assert np.angle(np.exp(1j * (popt[1] - phi0))) == pytest.approx(0, abs=0.1)
+    assert popt[2] == pytest.approx(0.48, abs=0.02)
+    assert popt[3] == pytest.approx(0.42, abs=0.02)
+
+
+@pytest.mark.parametrize("n0", [0.1, 1.0])
+@pytest.mark.parametrize(
+    "drift",
+    [
+        {"detuning": 10.05e6},
+        {"detuning": 9.98e6},
+        {"detuning": 11e6},
+        {"t2": 1_500},
+        {"t2": 2_000, "stretch": 2.0},
+        {"t2": 3_000, "stretch": 1.4},
+    ],
+)
+def test_fit_drifts(n0, drift):
+    """Drifted qubit frequency, T2, and decay shape do not bias n0."""
+    prob = model(WAITS, n0, 0.3, **drift)
+    popt, _ = fit_residual_photons(WAITS, prob, None, CONSTANTS, GUESS)
+    assert popt[0] == pytest.approx(n0, rel=1e-3)
+    assert popt[4] == pytest.approx(drift.get("detuning", GUESS.detuning), abs=1)
+    assert 1 / popt[5] == pytest.approx(drift.get("t2", GUESS.t2), rel=1e-3)
+    assert popt[6] == pytest.approx(drift.get("stretch", 1.0), abs=1e-3)
+
+
+def test_fit_without_errors():
+    popt, _ = fit_residual_photons(
+        WAITS, model(WAITS, 2.0, 0.5), None, CONSTANTS, GUESS
+    )
+    assert popt[0] == pytest.approx(2.0, rel=1e-4)
+
+
+def test_guess(platform):
+    calibration = platform.calibration.single_qubits[0]
+    calibration.t2 = None
+    calibration.t2_spin_echo = None
+    assert RamseyGuess.from_platform(platform, 0, 1e6) == RamseyGuess(-1e6, T2_GUESS)
+    calibration.t2_spin_echo = (3_000, None)
+    assert RamseyGuess.from_platform(platform, 0, 1e6).t2 == 3_000
+    calibration.t2 = (2_000, None)
+    assert RamseyGuess.from_platform(platform, 0, 1e6).t2 == 2_000
+
+
+def test_sequences(platform):
+    targets = [0, 1]
+    experiment = residual_photons_sequences(
+        platform,
+        targets,
+        relax=50,
+        buffer=400,
+        amplitude=0.1,
+        duration=1000,
+    )
+    assert len(experiment.ramsey) == len(experiment.relax) == 2 * len(targets)
+    assert all(delay.duration == 50 for delay in experiment.relax)
+
+    ids = set()
+    for state in STATES:
+        sequence = experiment.sequences[state]
+        for qubit in targets:
+            ids |= {
+                experiment.populate[state][qubit].id,
+                experiment.measure[state][qubit].id,
+            }
+            acquisition = list(sequence.channel(platform.qubits[qubit].acquisition))
+            readouts = [p for p in acquisition if isinstance(p, Readout)]
+            assert readouts == [
+                experiment.populate[state][qubit],
+                experiment.measure[state][qubit],
+            ]
+            assert readouts[0].probe.amplitude == 0.1
+            assert readouts[0].probe.duration == 1000
+            offset = experiment.offset[qubit]
+            assert readouts[0].duration == pytest.approx(1000 + offset)
+
+            # the Ramsey starts after the first measurement and the relax time
+            drive = list(sequence.channel(platform.qubits[qubit].drive))
+            first = next(i for i, p in enumerate(drive) if not isinstance(p, Delay))
+            if state == 0:
+                start = sum(p.duration for p in drive[:first])
+                assert start == pytest.approx(1000 + offset + 50)
+
+            # the final measurement waits for the Ramsey and the buffer
+            ramsey_end = sum(p.duration for p in drive)
+            final_start = sum(p.duration for p in acquisition[:-1])
+            assert final_start == pytest.approx(ramsey_end + 400)
+
+    # acquisitions are unique across sequences
+    assert len(ids) == 2 * len(STATES) * len(targets)
+
+
+def test_populating_readout(platform):
+    native = platform.natives.single_qubit[0].MZ()[0][1]
+    native = native.model_copy(update={"time_of_flight": 120.0})
+
+    same = populating_readout(native)
+    assert same.id != native.id
+    assert same.probe.id != native.probe.id
+    assert same.probe.envelope == native.probe.envelope
+    assert same.probe.amplitude == native.probe.amplitude
+    assert same.duration == native.duration
+
+    changed = populating_readout(native, amplitude=0.3, duration=1500)
+    assert changed.probe.envelope == native.probe.envelope
+    assert changed.probe.amplitude == 0.3
+    assert changed.probe.duration == changed.acquisition.duration == 1500
+    assert changed.time_of_flight == 120.0
+    assert native.probe.amplitude != 0.3
+
+    square = populating_readout(native, envelope=Rectangular())
+    assert square.probe.envelope == Rectangular()
+    assert native.probe.envelope != Rectangular()
+
+
+def test_envelope_parameter():
+    params = ResidualPhotonsParameters(
+        delay=(0, 10, 1), detuning=1e6, envelope={"kind": "rectangular"}
+    )
+    assert params.envelope == Rectangular()
+    assert ResidualPhotonsParameters(delay=(0, 10, 1), detuning=1e6).envelope is None
+
+
+def _calibrate(platform, qubit):
+    calibration = platform.calibration.single_qubits[qubit]
+    calibration.resonator.kappa = CONSTANTS.kappa
+    calibration.resonator.dressed_frequencies = {0: 7e9, 1: 7e9 + 2 * CONSTANTS.chi}
+    calibration.t2 = (GUESS.t2, None)
+
+
+def test_protocol(platform, tmp_path):
+    _calibrate(platform, 0)
+    params = ResidualPhotonsParameters(
+        delay=(0, 200, 20),
+        detuning=-GUESS.detuning,
+        amplitude=0.2,
+        envelope={"kind": "rectangular"},
+    )
+    params.nshots = 100
+    params.relaxation_time = 0
+
+    data = _acquisition(params, platform, [0, 1])
+    assert data.constants[0] == pytest.approx(asdict(CONSTANTS))
+    assert data.constants[1] is None
+    assert data.guess[0] == pytest.approx(asdict(GUESS))
+    assert data.amplitude == {0: 0.2, 1: 0.2}
+    assert data.envelope == {q: {"kind": "rectangular"} for q in [0, 1]}
+    assert set(data.data) == {(q, s) for q in [0, 1] for s in STATES}
+
+    data.save(tmp_path)
+    data = ResidualPhotonsData.load(tmp_path)
+    assert data.dispersive_constants(0) == CONSTANTS
+    assert data.ramsey_guess(0) == GUESS
+
+    results = _fit(data)
+    assert 1 not in results
+    results.save(tmp_path)
+    results = ResidualPhotonsResults.load(tmp_path)
+
+    for qubit in [0, 1]:
+        figures, report = _plot(data, qubit, results)
+        assert len(figures) == 1
+        assert (report != "") == (qubit == 0)
+
+
+def test_fit_synthetic_data():
+    """Fit the protocol data, generated from the model."""
+    n0 = [1.5, 2.5]
+    results = _fit(synthetic_data(n0, detuning=10.03e6, t2=3_000))
+    for state in STATES:
+        assert results.n0[0][state][0] == pytest.approx(n0[state], rel=1e-3)
+        assert results.detuning[0][state][0] == pytest.approx(10.03e6, abs=1)
+        assert results.t2[0][state][0] == pytest.approx(3_000, rel=1e-3)
+
+
+def test_update(platform):
+    data = synthetic_data([0.2, 1.2])
+    readout = platform.calibration.single_qubits[0].readout
+
+    # altered first measurement, or relax time: nothing stored
+    for altered in [{"native": False}, {"relax": 100}]:
+        _update(_fit(replace(data, **altered)), platform, 0)
+        assert readout.residual_photons == {}
+
+    _update(_fit(data), platform, 0)
+    assert set(readout.residual_photons) == set(STATES)
+    for state in STATES:
+        assert readout.residual_photons[state][0] == pytest.approx(
+            0.2 + state, rel=1e-3
+        )
+
+    # the calibration is serialized
+    dumped = type(platform.calibration).model_validate_json(
+        platform.calibration.model_dump_json()
+    )
+    assert dumped.single_qubits[0].readout.residual_photons == readout.residual_photons
