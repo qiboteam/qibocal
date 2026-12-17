@@ -366,13 +366,6 @@ def plot_two_qubits_state_energies(
                 name=f"|{state}⟩",
             )
         )
-    fig.add_vline(
-        x=sweet_spot,
-        line_dash="dot",
-        line_color="gray",
-        annotation_text="Sweet spot",
-        annotation_position="top left",
-    )
     for interaction, roots in interactions.items():
         states = "-".join(f"|{state}⟩" for state in interaction.split("-"))
         fig.add_trace(
@@ -388,7 +381,6 @@ def plot_two_qubits_state_energies(
                 ),
             )
         )
-    fig.add_vline(x=optimal, line_dash="dash", line_color="black")
     fig.add_trace(
         go.Scatter(
             x=[optimal],
@@ -408,16 +400,27 @@ def plot_two_qubits_state_energies(
         )
     )
     if amplitude_sweep is not None:
-        fig.add_vrect(
-            x0=min(amplitude_sweep),
-            x1=max(amplitude_sweep),
-            fillcolor="rgba(128, 128, 128, 0.2)",
-            # contour of the swept region
-            line={"color": "dimgray", "width": 2},
-            layer="below",
-            annotation_text="Swept amplitudes",
-            annotation_position="bottom left",
+        # The swept region is a filled trace, rather than a shape, so that it
+        # can be toggled from the legend. It lives on a hidden y axis spanning
+        # [0, 1], so that it covers the whole plot height whatever the energies.
+        sweep_min, sweep_max = min(amplitude_sweep), max(amplitude_sweep)
+        fig.add_trace(
+            go.Scatter(
+                x=[sweep_min, sweep_max, sweep_max, sweep_min, sweep_min],
+                y=[0, 0, 1, 1, 0],
+                yaxis="y2",
+                mode="lines",
+                fill="toself",
+                fillcolor="rgba(128, 128, 128, 0.2)",
+                # contour of the swept region
+                line={"color": "dimgray", "width": 2},
+                name="Swept amplitudes",
+                hoveron="fills",
+                hoverinfo="text",
+                text=f"Swept amplitudes: [{sweep_min:.4f}, {sweep_max:.4f}]",
+            )
         )
+        fig.update_layout(yaxis2={"overlaying": "y", "range": [0, 1], "visible": False})
     if gate_amplitude is not None:
         fig.add_vline(
             x=gate_amplitude,
