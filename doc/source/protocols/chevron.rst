@@ -43,7 +43,7 @@ Energy levels analysis
 
 Before the chevron, the report shows the energies of the states involved in the interaction as a function of the flux pulse amplitude :math:`A`, analitically computed from the calibration data.
 
-As we already discussed, this analysis is crucial for CZ gate, where it becomes necessary to know wi=hich state :math:`\ket{11}` is initeracting with.
+As we already discussed, this analysis is crucial for CZ gate, where it becomes necessary to know which state :math:`\ket{11}` is initeracting with.
 The higher-frequency qubit is fluxed, its frequency follows :math:`f_H(A)` as a function of the flux pulse amplitude :math:`A`, such that the two resonance conditions are
 
 .. math::
@@ -80,25 +80,37 @@ Below is an example runcard for this experiment.
 
     - id: chevron energy levels
       operation: chevron
+      targets: [[2,3]]
       parameters:
+        native: iSWAP
         energy_levels_analysis_only: true
 
 The expected output is the following:
+
+.. image:: 2q_interaction_analysis_iswap.png
 
 The plot is centred on the sweet spot of the higher-frequency qubit and covers all the interaction points, independently of the sweep, while the swept amplitudes are shaded.
 For both gates the interaction point with the smallest :math:`|A|` is suggested as the optimal operating point and it's compared with the fitted gate amplitude if present.
 Setting ``energy_levels_analysis_only: true`` performs only this analysis, without any acquisition, for example to choose the amplitude sweep of a following chevron.
 
+We can repeat the same run with CZ gate and also executing the pulse sequence by keeping `energy_levels_analysis_only=False` (default value):
+
 .. code-block:: yaml
 
     - id: chevron
       operation: chevron
+      targets: [[2,4]]
       parameters:
+        native:CZ
         amplitude: [0.245, 0.285, 0.0005]
         duration: [8, 100, 2]
         relaxation_time: 50000
 
-The energy levels analysis alone, without acquisition, is obtained with
+In this case the report will generate first the energy levels analysis:
+
+.. image:: 2q_interaction_analysis_cz.png
+
+and then plot the measured data with the eventual fit:
 
 .. image:: chevron.png
 

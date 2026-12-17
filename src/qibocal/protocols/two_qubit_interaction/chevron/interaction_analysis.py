@@ -10,14 +10,7 @@ from qibocal.config import log
 from qibocal.protocols.two_qubit_interaction.utils import order_pair
 from qibocal.protocols.utils import Range, solve_quadratic
 
-__all__ = [
-    "cz_interaction",
-    "cz_optimal_operating_point",
-    "cz_resonances",
-    "interaction_models",
-    "iswap_resonances",
-    "two_qubit_interaction_model",
-]
+__all__ = []
 
 
 def two_qubit_interaction_model(
@@ -29,8 +22,8 @@ def two_qubit_interaction_model(
 
     Qubits are ordered by frequency, and only the high frequency qubit is
     assumed to be flux pulsed. Returns the calibration values describing the
-    energies of the interacting states: the qubits, their frequencies and
-    ``"detuning"`` in Hz, and the flux coefficients of the high frequency qubit,
+    energies of the interacting states: the qubits, their frequencies in Hz,
+    and the flux coefficients of the high frequency qubit,
     also in Hz. For CZ, the anharmonicities ``"low_eta"`` and
     ``"high_eta"`` [Hz] are included as well.
     """
@@ -66,7 +59,6 @@ def two_qubit_interaction_model(
         "high_qubit": high_qubit,
         "low_f01": low_freq,
         "high_f01": high_freq,
-        "detuning": high_freq - low_freq,
         "flux_coefficients": list(high.flux_coefficients),
     }
 
@@ -135,7 +127,7 @@ def cz_optimal_operating_point(
     return min(points, key=lambda point: abs(point[1]))
 
 
-def cz_interaction(
+def cz_interacting_state(
     model: dict,
     amplitude_range: Range | None = None,
 ) -> dict:
@@ -187,7 +179,7 @@ def cz_interaction(
                 for state, roots in points.items()
             }
             closest_state = min(distances, key=distances.get)
-            if len(distances) > 1 and np.isclose(*distances.values()):
+            if len(distances) > 1:
                 log.warning(
                     f"The amplitude sweep {sweep} contains no interaction point, and "
                     f"the closest ones are equidistant from it ({describe(points)}): "
@@ -213,7 +205,7 @@ def interaction_models(
     ``None`` when no ``amplitude_range`` is given. For CZ, the model also holds
     ``"state2_qubit"``, the qubit receiving the final RX pulse of the chevron
     sequence, i.e. occupying level 2 in the state interacting with ``|11>`` within
-    ``amplitude_range``, see :func:`cz_interaction`. It is ``None`` when the
+    ``amplitude_range``, see :func:`cz_interacting_state`. It is ``None`` when the
     interaction is ambiguous, and the pair is not to be acquired. With no
     ``amplitude_range``, the optimal operating point selects the state.
 
@@ -227,8 +219,13 @@ def interaction_models(
     for pair in pairs:
         try:
             model = two_qubit_interaction_model(calibration_platform, pair, native)
+            # for CZ we need to determine if |11> is either interacting with |02> or |20>
+            # and define the pulse sequence accordingly. Determining theinteracting state is
+            # done by `cz_interacting_state`
+            # NOTE: for iSWAP there is only one transition allowed so there is not any analogous
+            # function for this interaction
             if native == "CZ":
-                model = cz_interaction(model, amplitude_range)
+                model = cz_interacting_state(model, amplitude_range)
         except (ValueError, KeyError) as error:
             log.warning(
                 f"Skipping acquisition for pair {pair}, its energy levels cannot be computed: "
