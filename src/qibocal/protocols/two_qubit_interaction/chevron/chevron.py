@@ -7,7 +7,15 @@ from typing import ClassVar, Literal
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
+from qibolab import (
+    AcquisitionType,
+    AveragingMode,
+    ParallelSweepers,
+    Parameter,
+    PulseId,
+    PulseSequence,
+    Sweeper,
+)
 
 from qibocal.auto.operation import (
     DATAFILE,
@@ -169,6 +177,12 @@ def _aquisition(
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
 
+    readout_high_ids: dict[QubitPairId, PulseId] = {}
+    readout_low_ids: dict[QubitPairId, PulseId] = {}
+
+    parsweepers_amplitude: ParallelSweepers = []
+    parsweepers_duration: ParallelSweepers = []
+    complete_sequence = PulseSequence()
     for pair in data.sorted_pairs:
         sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
             platform=platform,
@@ -178,35 +192,44 @@ def _aquisition(
             dt=params.dt,
             native=params.native,
         )
-        sweeper_amplitude = Sweeper(
-            parameter=Parameter.amplitude,
-            range=amplitude,
-            pulses=[flux_pulse],
+        parsweepers_amplitude.append(
+            Sweeper(
+                parameter=Parameter.amplitude,
+                range=amplitude,
+                pulses=[flux_pulse],
+            )
         )
-        sweeper_duration = Sweeper(
-            parameter=Parameter.duration,
-            range=duration,
-            pulses=[flux_pulse] + delays + parking_pulses,
+        parsweepers_duration.append(
+            Sweeper(
+                parameter=Parameter.duration,
+                range=duration,
+                pulses=[flux_pulse] + delays + parking_pulses,
+            )
         )
+        complete_sequence += sequence
 
         ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
         ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
 
-        results = platform.execute(
-            [sequence],
-            [[sweeper_duration], [sweeper_amplitude]],
-            nshots=params.nshots,
-            relaxation_time=params.relaxation_time,
-            acquisition_type=AcquisitionType.DISCRIMINATION,
-            averaging_mode=AveragingMode.CYCLIC,
-        )
+        readout_high_ids |= {pair: ro_high.id}
+        readout_low_ids |= {pair: ro_low.id}
 
+    results = platform.execute(
+        [complete_sequence],
+        [parsweepers_duration, parsweepers_amplitude],
+        nshots=params.nshots,
+        relaxation_time=params.relaxation_time,
+        acquisition_type=AcquisitionType.DISCRIMINATION,
+        averaging_mode=AveragingMode.CYCLIC,
+    )
+
+    for pair in data.sorted_pairs:
+        high_id = readout_high_ids[pair]
+        low_id = readout_low_ids[pair]
         data.data[pair[0], pair[1]] = np.stack(
             [
-                results[ro_low.id],
-                1 - results[ro_high.id]
-                if params.native == "CZ"
-                else results[ro_high.id],
+                results[low_id],
+                1 - results[high_id] if params.native == "CZ" else results[high_id],
             ]
         )
     return data
