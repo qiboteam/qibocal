@@ -477,6 +477,16 @@ actions:
       detuning: 2_000_000
       nshots: 10
 
+  - id: residual photons
+    operation: residual_photons
+    parameters:
+      delay: [0, 200, 20]
+      detuning: 10_000_000
+      relax: 100
+      envelope:
+        kind: rectangular
+      nshots: 10
+
   - id: single shot classification
     operation: single_shot_classification
     parameters:
