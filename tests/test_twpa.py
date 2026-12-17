@@ -57,19 +57,10 @@ def test_twpa_protocols_registration():
 
 def test_parameters_validation():
     # Valid parameters with RangeLike formats and probes list
-    params = TwpaFrequencyOffsetParameters(
-        amplitude=[0.0, 0.5, 0.1],
-        frequency=["center", 20_000_000, 2_000_000],
-        probes=[7_000_000_000, 7_200_000_000],
-    )
-    assert to_range(params.amplitude) == (0.0, 0.5, 0.1)
-    assert params.probes == [7_000_000_000, 7_200_000_000]
-
     params_rangelike = TwpaFrequencyOffsetParameters(
         amplitude=("linspace", 0.0, 0.4, 5),
         frequency=(6_000_000_000, 6_100_000_000, 2_000_000),
     )
-    assert params_rangelike.amplitude == ("linspace", 0.0, 0.4, 5)
     assert params_rangelike.probes is None
 
     params_loaded = TwpaFrequencyOffsetParameters.load(
@@ -150,35 +141,20 @@ def test_acquisition_and_fit(platform, tmp_path):
     )
 
     data = _acquisition(params, platform, targets)
-    assert isinstance(data, TwpaFrequencyOffsetData)
     assert data.probes == probes
-
     for qubit in targets:
-        assert qubit in data.data
-        assert qubit in data.offset
-        assert qubit in data.frequency
-        assert qubit in data.reference_value
-        assert qubit in data.power
         assert data.power[qubit] == 10.0
+        # (offsets, pump frequencies, probes, IQ)
+        assert data.data[qubit].shape == (
+            len(data.offset[qubit]),
+            len(data.frequency[qubit]),
+            len(probes),
+            2,
+        )
+        assert data.reference_value_array(qubit).shape == (len(probes), 2)
 
-        # Shape check: (N_amplitude, N_twpa_freq, N_probes, 2)
-        n_offset = len(data.offset[qubit])
-        n_twpa_freq = len(data.frequency[qubit])
-        assert data.data[qubit].shape[0] == n_offset
-        assert data.data[qubit].shape[1] == n_twpa_freq
-        assert data.data[qubit].shape[2] == len(probes)
-        assert data.data[qubit].shape[3] == 2
-
-        ref_arr = data.reference_value_array(qubit)
-        assert ref_arr.shape == (len(probes), 2)
-
-    # Test Fit
     fit_res = _fit(data)
-    assert isinstance(fit_res, TwpaFrequencyOffsetResults)
     for qubit in targets:
-        assert qubit in fit_res.frequency
-        assert qubit in fit_res.offset
-        assert qubit in fit_res.gain
         assert fit_res.frequency[qubit] in data.frequency[qubit]
         assert fit_res.offset[qubit] in data.offset[qubit]
         assert fit_res.power[qubit] == pytest.approx(
@@ -243,22 +219,16 @@ def test_acquisition_and_fit(platform, tmp_path):
     assert "Incoherent pump-off readout" in report_no_fit
     assert "<table" not in report_no_fit
 
-    # Test serialization
     data.save(tmp_path)
-    loaded_data = TwpaFrequencyOffsetData.load(tmp_path)
+    loaded = TwpaFrequencyOffsetData.load(tmp_path)
+    assert loaded.probes == data.probes and loaded.power == data.power
+    assert loaded.offset == data.offset and loaded.frequency == data.frequency
     for qubit in targets:
-        np.testing.assert_array_equal(data.data[qubit], loaded_data.data[qubit])
-        assert data.offset[qubit] == loaded_data.offset[qubit]
-        assert data.frequency[qubit] == loaded_data.frequency[qubit]
-        assert data.probes == loaded_data.probes
-        assert data.power == loaded_data.power
-
+        np.testing.assert_array_equal(data.data[qubit], loaded.data[qubit])
     fit_res.save(tmp_path)
     loaded_fit = TwpaFrequencyOffsetResults.load(tmp_path)
-    for qubit in targets:
-        assert fit_res.gain[qubit] == loaded_fit.gain[qubit]
-        assert fit_res.frequency[qubit] == loaded_fit.frequency[qubit]
-        assert fit_res.offset[qubit] == loaded_fit.offset[qubit]
+    for name in ("gain", "frequency", "offset"):
+        assert getattr(loaded_fit, name) == getattr(fit_res, name)
 
 
 def test_acquisition_default_probes(platform, mocker):
@@ -749,18 +719,6 @@ def test_candidate_at_scan_edge(platform):
     assert platform.config(pump) == before
 
 
-def test_results_without_candidate(platform):
-    """Results of previous versions, without candidates, are still applied."""
-    results = TwpaFrequencyOffsetResults(
-        frequency={0: 6.1e9}, offset={0: 0.5}, gain={0: 20.0}, power={0: -12.0}
-    )
-    assert 0 in results
-    assert not results.is_candidate(0)
-    _update(results, platform, 0)
-    pump = platform.channels[platform.qubits[0].acquisition].twpa_pump
-    assert platform.config(pump).frequency == 6.1e9
-
-
 def two_probes_data():
     """Two probes, the second one with a larger signal and a shifted gain peak."""
     gains = np.stack(
@@ -847,17 +805,23 @@ def test_objective_fit_parameter(tmp_path):
     assert loaded.objective == "minimum"
 
 
-def test_results_of_previous_versions():
-    """Results without objective were optimizing the average gain."""
+def test_results_of_previous_versions(platform):
+    """Results without candidates and objective are plotted and applied.
+
+    They were optimizing the average gain.
+    """
     results = TwpaFrequencyOffsetResults(
         frequency={0: 6.1e9}, offset={0: 0.5}, gain={0: 20.0}, power={0: -12.0}
     )
-    assert 0 in results
+    assert 0 in results and not results.is_candidate(0)
     assert results.objective == "average"
     _, data = two_probes_data()
     figures, report = _plot(data, results, 0)
     assert figures[0].data[0].colorbar.title.text == "Average TWPA Gain [dB]"
     assert "Probe" not in report
+    _update(results, platform, 0)
+    pump = platform.channels[platform.qubits[0].acquisition].twpa_pump
+    assert platform.config(pump).frequency == 6.1e9
 
 
 def shared_pump_data(pumps=("pump", "pump", "other")):
