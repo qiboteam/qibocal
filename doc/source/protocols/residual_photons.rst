@@ -43,6 +43,11 @@ The qubit is prepared either in :math:`\ket{0}` or in :math:`\ket{1}`. Then
 2. after a wait time ``relax``, a detuned Ramsey is played, sweeping the delay between the :math:`\pi/2` pulses;
 3. after a further ``buffer`` time, the qubit is measured.
 
+The ring-down before the Ramsey is ``relax``, plus the part of the first measurement following its probe, e.g. a longer
+acquisition, reported as an offset.
+The photons left right after the native measurement, i.e. without overrides and with ``relax = 0``, are stored in the
+readout calibration, for each prepared state.
+
 .. warning::
 
 	The first measurement is played at the native readout frequency :math:`f_{ro}`, shared with the final one, since
@@ -76,10 +81,55 @@ The photons only affect the transient within a few :math:`1/\kappa`, after which
 contrast, while :math:`\Delta` and :math:`\Gamma_2` are set by the whole trace.
 Thus, fitting them costs little precision, while even a small error on fixed values would bias :math:`n_0`: e.g. a
 residual detuning of 20 kHz hides 0.1 photons, which is the order of the typical target.
-In simulations with qubit frequency and :math:`T_2^*` fluctuating between runs, as for flux-tunable qubits, fitting them
-reduces the total error on :math:`n_0` by a factor 2-5, while costing up to 1.7 times the shots on a perfectly stable
-qubit.
-For the same reason, a delay range much longer than :math:`1/\kappa` should be used.
+For the same reason, fine steps over the first few :math:`1/\kappa` are more valuable than a long delay range.
+
+The following table compares the RMS error on :math:`n_0`, from simulations with the parameters of the paper (600 ns
+delay range, 4 ns steps, 1000 shots), fixing :math:`\Delta` and :math:`T_2^*` to the values of a preceding Ramsey, with
+an exponential decay, or fitting them, together with :math:`\beta`.
+The fluctuations are the spread between runs of the qubit frequency, and the relative one of :math:`T_2^*`, while a
+Gaussian decay models quasi-static noise.
+
+.. list-table::
+	:header-rows: 1
+
+	* - :math:`n_0`
+	  - fluctuations
+	  - decay
+	  - fixed
+	  - fitted
+	* - 0.1
+	  - none
+	  - exponential
+	  - 0.032
+	  - 0.042
+	* - 0.1
+	  - 10 kHz, 20%
+	  - exponential
+	  - 0.053
+	  - 0.042
+	* - 0.1
+	  - 30 kHz, 30%
+	  - exponential
+	  - 0.113
+	  - 0.050
+	* - 0.1
+	  - none
+	  - Gaussian
+	  - 0.100
+	  - 0.040
+	* - 1.0
+	  - none
+	  - exponential
+	  - 0.040
+	  - 0.049
+	* - 1.0
+	  - 30 kHz, 30%
+	  - Gaussian
+	  - 0.227
+	  - 0.045
+
+Fitting costs up to 1.7 times the shots on a perfectly stable qubit, while fixing leaves an error that more shots can
+not reduce.
 
 .. note::
 
