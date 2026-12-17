@@ -27,7 +27,7 @@ from .chevron import (
     _plot,
     _update,
 )
-from .utils import chevron_sequence
+from .utils import check_parking_overlap, chevron_sequence
 
 __all__ = ["chevron_signal"]
 
@@ -74,6 +74,9 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    check_parking_overlap(
+        platform, data.sorted_pairs, native=params.native, parking=params.parking
+    )
 
     readout_high_ids: dict[QubitPairId, PulseId] = {}
     readout_low_ids: dict[QubitPairId, PulseId] = {}

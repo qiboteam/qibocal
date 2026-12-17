@@ -1,3 +1,5 @@
+from itertools import combinations
+
 import numpy as np
 from numpy.typing import NDArray
 from qibolab import Delay, PulseSequence, VirtualZ
@@ -15,6 +17,56 @@ COUPLER_PULSE_START = 0
 """Start of coupler pulse."""
 COUPLER_PULSE_DURATION = 100
 """Duration of coupler pulse."""
+
+
+def check_parking_overlap(
+    platform: CalibrationPlatform,
+    pairs_list: list[QubitPairId],
+    native: str,
+    parking: bool,
+):
+    """Check that the pairs of a parallel chevron do not share flux channels.
+
+    All pairs are acquired in a single sequence. With ``parking`` enabled, the
+    sequence of each pair plays, besides the flux pulse on its high-frequency
+    qubit, all the other pulses of its ``native`` gate: the parking pulses on
+    spectator qubits. Two pairs interfere if they play on a common
+    flux channel, or if one of them parks a qubit of the other: in both cases
+    their pulses overlap on the same channel and if so this function raises a ValueError.
+    """
+    if not parking or len(pairs_list) < 2:
+        return
+
+    # Collect, for each pair, every flux channel its sequence touches:
+    # - the channels of both its qubits, even if the low-frequency qubit is never
+    # pulsed, since parking any of them shifts its frequency;
+    # - all the flux channels of the native gate (flux pulse and parking pulses)
+    gate_flux_channels: dict[QubitPairId, set] = {
+        pair: {q_flux for qubit in pair if (q_flux := platform.qubits[qubit].flux)}
+        | {
+            ch
+            for ch, pulse in getattr(platform.natives.two_qubit[pair], native)()
+            if not isinstance(pulse, VirtualZ)
+        }
+        for pair in pairs_list
+    }
+
+    # check if there is intersection between channels sets of different gates pulses
+    pairwise_intersection = {
+        (pair1, pair2): intersect
+        for pair1, pair2 in combinations(pairs_list, 2)
+        if (intersect := gate_flux_channels[pair1] & gate_flux_channels[pair2])
+    }
+    if pairwise_intersection:
+        details = "; ".join(
+            f"{pair1} and {pair2}" for pair1, pair2 in pairwise_intersection
+        )
+        raise ValueError(
+            f"With parking enabled, the {native} sequences of some pairs play on "
+            f"common flux channels ({details}), so their pulses would overlap and "
+            "the duration sweep would misalign them. Acquire the conflicting pairs "
+            "in separate executions, or set parking to False."
+        )
 
 
 def chevron_sequence(

@@ -31,7 +31,7 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 
 from .... import update
 from ..utils import order_pair
-from .utils import chevron_sequence, fit_gate_parameters
+from .utils import check_parking_overlap, chevron_sequence, fit_gate_parameters
 
 __all__ = ["chevron"]
 
@@ -176,6 +176,9 @@ def _aquisition(
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    check_parking_overlap(
+        platform, data.sorted_pairs, native=params.native, parking=params.parking
+    )
 
     readout_high_ids: dict[QubitPairId, PulseId] = {}
     readout_low_ids: dict[QubitPairId, PulseId] = {}
