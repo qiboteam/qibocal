@@ -399,10 +399,12 @@ def plot_two_qubits_state_energies(
             ),
         )
     )
+    # The swept region and the fitted amplitude are traces, rather than shapes,
+    # so that they can be toggled from the legend. They live on a hidden y axis
+    # spanning [0, 1], so that they cover the whole plot height whatever the
+    # energies.
+    fig.update_layout(yaxis2={"overlaying": "y", "range": [0, 1], "visible": False})
     if amplitude_sweep is not None:
-        # The swept region is a filled trace, rather than a shape, so that it
-        # can be toggled from the legend. It lives on a hidden y axis spanning
-        # [0, 1], so that it covers the whole plot height whatever the energies.
         sweep_min, sweep_max = min(amplitude_sweep), max(amplitude_sweep)
         fig.add_trace(
             go.Scatter(
@@ -420,14 +422,19 @@ def plot_two_qubits_state_energies(
                 text=f"Swept amplitudes: [{sweep_min:.4f}, {sweep_max:.4f}]",
             )
         )
-        fig.update_layout(yaxis2={"overlaying": "y", "range": [0, 1], "visible": False})
     if gate_amplitude is not None:
-        fig.add_vline(
-            x=gate_amplitude,
-            line_dash="dashdot",
-            line_color="purple",
-            annotation_text=f"Fitted {native} amplitude",
-            annotation_position="bottom right",
+        fig.add_trace(
+            go.Scatter(
+                x=[gate_amplitude, gate_amplitude],
+                y=[0, 1],
+                yaxis="y2",
+                mode="lines",
+                line={"color": "purple", "dash": "dashdot"},
+                name=f"Fitted {native} amplitude",
+                hovertemplate=(
+                    f"Fitted {native} amplitude: {gate_amplitude:.4f}<extra></extra>"
+                ),
+            )
         )
 
     fig.update_layout(
