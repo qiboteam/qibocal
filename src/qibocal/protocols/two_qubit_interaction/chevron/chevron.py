@@ -7,7 +7,7 @@ from typing import ClassVar, Literal
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
+from qibolab import AcquisitionType, AveragingMode
 
 from qibocal.auto.operation import (
     DATAFILE,
@@ -153,7 +153,7 @@ def _aquisition(
     Args:
         platform: CalibrationPlatform to use.
         params: Experiment parameters.
-        targets (list): List of pairs to use sequentially.
+        targets (list): List of pairs.
 
     Returns:
         ChevronData: Acquisition data.
@@ -168,45 +168,31 @@ def _aquisition(
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    sequence, sweepers, readout_ids = chevron_sequence(
+        platform=platform,
+        ordered_pairs=data.sorted_pairs,
+        amplitude=amplitude,
+        duration=duration,
+        parking=params.parking,
+        native=params.native,
+        dt=params.dt,
+    )
+
+    results = platform.execute(
+        [sequence],
+        sweepers,
+        nshots=params.nshots,
+        relaxation_time=params.relaxation_time,
+        acquisition_type=AcquisitionType.DISCRIMINATION,
+        averaging_mode=AveragingMode.CYCLIC,
+    )
 
     for pair in data.sorted_pairs:
-        sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
-            platform=platform,
-            ordered_pair=pair,
-            duration_max=duration[1],
-            parking=params.parking,
-            dt=params.dt,
-            native=params.native,
-        )
-        sweeper_amplitude = Sweeper(
-            parameter=Parameter.amplitude,
-            range=amplitude,
-            pulses=[flux_pulse],
-        )
-        sweeper_duration = Sweeper(
-            parameter=Parameter.duration,
-            range=duration,
-            pulses=[flux_pulse] + delays + parking_pulses,
-        )
-
-        ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
-        ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
-
-        results = platform.execute(
-            [sequence],
-            [[sweeper_duration], [sweeper_amplitude]],
-            nshots=params.nshots,
-            relaxation_time=params.relaxation_time,
-            acquisition_type=AcquisitionType.DISCRIMINATION,
-            averaging_mode=AveragingMode.CYCLIC,
-        )
-
+        low_id, high_id = readout_ids[pair]
         data.data[pair[0], pair[1]] = np.stack(
             [
-                results[ro_low.id],
-                1 - results[ro_high.id]
-                if params.native == "CZ"
-                else results[ro_high.id],
+                results[low_id],
+                1 - results[high_id] if params.native == "CZ" else results[high_id],
             ]
         )
     return data

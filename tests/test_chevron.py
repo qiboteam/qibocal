@@ -1,15 +1,21 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from conftest import approx_for_regression
+from qibolab import Pulse, PulseSequence, Rectangular, VirtualZ
 
+from qibocal.natives import canonical
 from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
     ChevronData,
     ChevronResults,
     _fit,
 )
-from qibocal.protocols.two_qubit_interaction.chevron.utils import fit_gate_parameters
+from qibocal.protocols.two_qubit_interaction.chevron.utils import (
+    chevron_sequence,
+    fit_gate_parameters,
+)
 
 PATH_TESTING_DATA = Path(__file__).resolve().parent / "tests_data"
 
@@ -53,3 +59,79 @@ def test_chevron_fit_synthetic(native, gate_time, signal):
     )
     assert amp == pytest.approx(0.275, abs=0.001)
     assert dur == pytest.approx(gate_time, rel=0.03)
+
+
+def _parking_platform(parked: dict):
+    """Fake platform whose CZ on each pair parks the given channels.
+
+    Qubits 5 and 6 are fixed-frequency, without a flux channel.
+    """
+    pulse = Pulse(duration=40, amplitude=0.1, envelope=Rectangular())
+
+    def cz(pair):
+        channels = [f"{pair[1]}/flux", *parked.get(pair, [])]
+        sequence = PulseSequence([(ch, pulse) for ch in channels])
+        sequence.append((f"{pair[0]}/drive", VirtualZ(phase=0.1)))
+        return lambda: sequence
+
+    def single_qubit(q):
+        return SimpleNamespace(
+            RX=lambda: PulseSequence([(f"{q}/drive", pulse)]),
+            MZ=lambda: PulseSequence([(f"{q}/acquisition", pulse)]),
+        )
+
+    qubits = range(8)
+    pairs = [(0, 1), (2, 3), (5, 4), (6, 7)]
+    return SimpleNamespace(
+        qubits={
+            q: SimpleNamespace(
+                flux=None if q in (5, 6) else f"{q}/flux",
+                acquisition=f"{q}/acquisition",
+            )
+            for q in qubits
+        },
+        natives=SimpleNamespace(
+            single_qubit={q: single_qubit(q) for q in qubits},
+            two_qubit={
+                canonical(pair): {"CZ": SimpleNamespace(create_sequence=cz(pair))}
+                for pair in pairs
+            },
+        ),
+    )
+
+
+def _chevron_sequence(platform, pairs, parking=True):
+    return chevron_sequence(
+        platform, pairs, (0.1, 0.2, 0.05), (10, 20, 5), parking=parking, native="CZ"
+    )
+
+
+@pytest.mark.parametrize(
+    "pairs,parked",
+    [
+        ([(0, 1), (2, 3)], {}),
+        ([(0, 1), (2, 3)], {(0, 1): ["4/flux"]}),
+        ([(0, 1), (2, 3)], {(0, 1): ["0/flux", "4/flux"]}),
+        # fixed-frequency qubits do not share a flux channel
+        ([(5, 4), (6, 7)], {}),
+    ],
+)
+def test_chevron_sequence_disjoint(pairs, parked):
+    _chevron_sequence(_parking_platform(parked), pairs)
+
+
+@pytest.mark.parametrize(
+    "pairs,parked",
+    [
+        ([(0, 1), (2, 3)], {(0, 1): ["2/flux"]}),
+        ([(0, 1), (2, 3)], {(0, 1): ["4/flux"], (2, 3): ["4/flux"]}),
+        # a conflict between two of three pairs
+        ([(0, 1), (2, 3), (6, 7)], {(0, 1): ["2/flux"]}),
+    ],
+)
+def test_chevron_sequence_shared(pairs, parked):
+    platform = _parking_platform(parked)
+    with pytest.raises(ValueError, match="parking"):
+        _chevron_sequence(platform, pairs)
+    _chevron_sequence(platform, pairs, parking=False)
+    _chevron_sequence(platform, pairs[:1])

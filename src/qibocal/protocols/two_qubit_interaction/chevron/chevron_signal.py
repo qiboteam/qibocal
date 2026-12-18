@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from qibolab import AcquisitionType, AveragingMode, Parameter, Sweeper
+from qibolab import AcquisitionType, AveragingMode
 
 from qibocal.auto.operation import Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
@@ -52,7 +52,7 @@ def _aquisition(
     Args:
         params: Experiment parameters.
         platform: CalibrationPlatform to use.
-        targets (list): List of pairs to use sequentially.
+        targets (list): List of pairs.
 
     Returns:
         ChevronData: Acquisition data.
@@ -66,53 +66,39 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    sequence, sweepers, readout_ids = chevron_sequence(
+        platform=platform,
+        ordered_pairs=data.sorted_pairs,
+        amplitude=amplitude,
+        duration=duration,
+        parking=params.parking,
+        native=params.native,
+        dt=params.dt,
+    )
+    updates = {
+        platform.qubits[q].probe: {"frequency": readout_frequency(q, platform)}
+        for pair in data.sorted_pairs
+        for q in pair
+    }
+
+    results = platform.execute(
+        [sequence],
+        sweepers,
+        updates=[updates],
+        nshots=params.nshots,
+        relaxation_time=params.relaxation_time,
+        acquisition_type=AcquisitionType.INTEGRATION,
+        averaging_mode=AveragingMode.CYCLIC,
+    )
 
     for pair in data.sorted_pairs:
-        sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
-            platform=platform,
-            ordered_pair=pair,
-            duration_max=duration[1],
-            parking=params.parking,
-            dt=params.dt,
-            native=params.native,
-        )
-        sweeper_amplitude = Sweeper(
-            parameter=Parameter.amplitude,
-            range=amplitude,
-            pulses=[flux_pulse],
-        )
-        sweeper_duration = Sweeper(
-            parameter=Parameter.duration,
-            range=duration,
-            pulses=[flux_pulse] + delays + parking_pulses,
-        )
-
-        ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
-        ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
-
-        results = platform.execute(
-            [sequence],
-            [[sweeper_duration], [sweeper_amplitude]],
-            updates=[
-                {
-                    platform.qubits[q].probe: {
-                        "frequency": readout_frequency(q, platform)
-                    }
-                }
-                for q in pair
-            ],
-            nshots=params.nshots,
-            relaxation_time=params.relaxation_time,
-            acquisition_type=AcquisitionType.INTEGRATION,
-            averaging_mode=AveragingMode.CYCLIC,
-        )
-
+        low_id, high_id = readout_ids[pair]
         data.data[pair[0], pair[1]] = np.stack(
             [
-                minmax_scaling(magnitude(results[ro_low.id]), axis=None),
-                1 - minmax_scaling(magnitude(results[ro_high.id]), axis=None)
+                minmax_scaling(magnitude(results[low_id]), axis=None),
+                1 - minmax_scaling(magnitude(results[high_id]), axis=None)
                 if params.native == "CZ"
-                else minmax_scaling(magnitude(results[ro_high.id]), axis=None),
+                else minmax_scaling(magnitude(results[high_id]), axis=None),
             ]
         )
 

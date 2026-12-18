@@ -1,6 +1,14 @@
 import numpy as np
 from numpy.typing import NDArray
-from qibolab import Delay, PulseSequence, VirtualZ
+from qibolab import (
+    Delay,
+    Parameter,
+    PulseId,
+    PulseLike,
+    PulseSequence,
+    Sweeper,
+    VirtualZ,
+)
 from scipy.ndimage import uniform_filter
 from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
@@ -17,7 +25,7 @@ COUPLER_PULSE_DURATION = 100
 """Duration of coupler pulse."""
 
 
-def chevron_sequence(
+def _pair_sequence(
     platform: CalibrationPlatform,
     ordered_pair: QubitPairId,
     duration_max: int | None = None,
@@ -93,6 +101,79 @@ def chevron_sequence(
         parking_pulses,
         [ro_low_delay, ro_high_delay, drive_delay],
     )
+
+
+def chevron_sequence(
+    platform: CalibrationPlatform,
+    ordered_pairs: list[QubitPairId],
+    amplitude: Range,
+    duration: Range,
+    parking: bool = False,
+    native: str = "CZ",
+    dt: int = 0,
+) -> tuple[
+    PulseSequence,
+    list[Sweeper],
+    dict[QubitPairId, tuple[PulseId, PulseId]],
+]:
+    """Chevron sequence and sweepers acquiring all ``ordered_pairs`` in parallel.
+
+    Raises a ValueError if two pairs play on a common channel, e.g. when one parks a
+    qubit of the other.
+
+    Returns:
+        The combined sequence, the ``[duration, amplitude]`` parallel sweepers to pass
+        to ``platform.execute``, and for each pair the ids of its low- and
+        high-frequency readouts.
+    """
+    complete_sequence = PulseSequence()
+    used_channels: set = set()
+    flux_pulses_list: list[PulseLike] = []
+    delays_list: list[PulseLike] = []
+    parking_pulses_list: list[PulseLike] = []
+    readout_ids: dict[QubitPairId, tuple[PulseId, PulseId]] = {}
+    for pair in ordered_pairs:
+        sequence, flux_pulse, parking_pulses, delays = _pair_sequence(
+            platform=platform,
+            ordered_pair=pair,
+            duration_max=duration[1],
+            parking=parking,
+            dt=dt,
+            native=native,
+        )
+        # a pulse on the flux channel of the non-fluxed qubit shifts it as well
+        channels = sequence.channels | {
+            flux for q in pair if (flux := platform.qubits[q].flux)
+        }
+        if shared := channels & used_channels:
+            raise ValueError(
+                f"The chevron sequence of {pair} plays on channels {sorted(shared)} "
+                "used by other pairs. Acquire them in separate executions, or set "
+                "parking to False."
+            )
+        used_channels |= channels
+
+        flux_pulses_list.append(flux_pulse)
+        parking_pulses_list += parking_pulses
+        delays_list += delays
+
+        complete_sequence += sequence
+
+        ro_low, ro_high = (
+            list(sequence.channel(platform.qubits[q].acquisition))[-1] for q in pair
+        )
+        readout_ids[pair] = (ro_low.id, ro_high.id)
+
+    amplitude_sweeper = Sweeper(
+        parameter=Parameter.amplitude, range=amplitude, pulses=flux_pulses_list
+    )
+    duration_sweeper = Sweeper(
+        parameter=Parameter.duration,
+        range=duration,
+        pulses=flux_pulses_list + delays_list + parking_pulses_list,
+    )
+
+    return complete_sequence, [duration_sweeper, amplitude_sweeper], readout_ids
 
 
 SNR_THRESHOLD = 2.0
