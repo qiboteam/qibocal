@@ -12,7 +12,7 @@ from scipy.stats import norm as scipy_norm
 from qibocal.auto.operation import Data, QubitId, Results
 from qibocal.fitting.classifier import run
 
-from ..plotting import transparent
+from ..plotting import series_color, transparent
 from ..utils import (
     LEGEND_FONT_SIZE,
     SPACING,
@@ -21,8 +21,6 @@ from ..utils import (
 
 __all__ = ["plot_results"]
 
-STATE_COLORS = px.colors.qualitative.Plotly
-"""Colors of the prepared states."""
 CLASSIFIER_COLORS = px.colors.qualitative.Dark2
 """Colors of the classifiers, in their decision boundaries and benchmarks."""
 BOUNDARY_DASHES = ["dash", "dot", "dashdot", "longdash"]
@@ -116,7 +114,7 @@ def _density(states: list[npt.NDArray], edges: npt.NDArray) -> go.Image:
     total = counts.sum(axis=0)
     weights = np.divide(counts, total, out=np.zeros_like(counts), where=total > 0)
     colors = np.array(
-        [hex_to_rgb(STATE_COLORS[state]) for state in range(len(states))], dtype=float
+        [hex_to_rgb(series_color(state)) for state in range(len(states))], dtype=float
     )
     rgb = np.rint(np.einsum("syx,sc->yxc", weights, colors))
     opacity = np.round((total / max(total.max(), 1)) ** OPACITY_EXPONENT, 3)
@@ -229,7 +227,7 @@ def _iq_plane(
     fig.add_trace(_density(states, edges))
     for state, points in enumerate(states):
         name = f"state {state}"
-        color = STATE_COLORS[state]
+        color = series_color(state)
         centroid = np.mean(points, axis=0)
         fig.add_trace(
             go.Scatter(
@@ -301,7 +299,7 @@ def _histogram(qubit: QubitId, states: list[npt.NDArray], fit: Results) -> go.Fi
     fig = go.Figure()
     for state, projection in enumerate(projections):
         name = f"state {state}"
-        color = STATE_COLORS[state]
+        color = series_color(state)
         hist, _ = np.histogram(projection, bins=edges, density=True)
         fig.add_trace(
             go.Bar(

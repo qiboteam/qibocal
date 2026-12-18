@@ -8,6 +8,7 @@ from qibolab import AcquisitionType, Delay, PulseSequence, Readout
 from ... import update
 from ...auto.operation import Data, Parameters, Protocol, QubitId, Results
 from ...calibration import CalibrationPlatform
+from ..plotting import series_color
 from ..utils import (
     classify,
     compute_assignment_fidelity,
@@ -178,7 +179,8 @@ def _plot(
     for state in range(2):
         for measure in range(2):
             shots = data.data[target, state, measure]
-
+            # a distinct colour for each prepared state and measurement
+            color = series_color(2 * state + measure)
             fig.add_trace(
                 go.Scatter(
                     x=shots[:, 0],
@@ -187,7 +189,7 @@ def _plot(
                     mode="markers",
                     showlegend=True,
                     opacity=0.7,
-                    marker={"size": 3},
+                    marker={"size": 3, "color": color},
                 )
             )
     fig.update_layout(
@@ -198,8 +200,8 @@ def _plot(
             "xanchor": "center",
             "yanchor": "top",
         },
-        xaxis_title="I",
-        yaxis_title="Q",
+        xaxis_title="I [a.u.]",
+        yaxis_title="Q [a.u.]",
     )
 
     figures.append(fig)
