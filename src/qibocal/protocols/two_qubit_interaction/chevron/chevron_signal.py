@@ -11,6 +11,7 @@ from qibocal.result import magnitude
 
 from ...utils import minmax_scaling, readout_frequency
 from ..utils import order_pair
+from . import interaction_analysis as interaction
 from .chevron import (
     ChevronData,
     ChevronParameters,
@@ -66,55 +67,75 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    data.interaction_model = interaction.interaction_models(
+        platform,
+        data.sorted_pairs,
+        params.native,
+        amplitude_range=amplitude,
+    )
 
-    for pair in data.sorted_pairs:
-        sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
-            platform=platform,
-            ordered_pair=pair,
-            duration_max=duration[1],
-            parking=params.parking,
-            dt=params.dt,
-            native=params.native,
-        )
-        sweeper_amplitude = Sweeper(
-            parameter=Parameter.amplitude,
-            range=amplitude,
-            pulses=[flux_pulse],
-        )
-        sweeper_duration = Sweeper(
-            parameter=Parameter.duration,
-            range=duration,
-            pulses=[flux_pulse] + delays + parking_pulses,
-        )
+    if not params.energy_levels_analysis_only:
+        assert amplitude and duration
+        # pairs whose energy levels cannot be computed have no model: skipped
+        for pair, model in data.interaction_model.items():
+            # for CZ, the qubit receiving the final RX pulse (None for iSWAP)
+            state2_qubit = model.get("state2_qubit")
+            if params.native == "CZ" and state2_qubit is None:
+                # ambiguous CZ interaction: only the energy levels analysis is shown
+                continue
 
-        ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
-        ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
+            sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
+                platform=platform,
+                ordered_pair=pair,
+                duration_max=duration[1],
+                parking=params.parking,
+                dt=params.dt,
+                native=params.native,
+                state2_qubit=state2_qubit,
+            )
+            sweeper_amplitude = Sweeper(
+                parameter=Parameter.amplitude,
+                range=amplitude,
+                pulses=[flux_pulse],
+            )
+            sweeper_duration = Sweeper(
+                parameter=Parameter.duration,
+                range=duration,
+                pulses=[flux_pulse] + delays + parking_pulses,
+            )
 
-        results = platform.execute(
-            [sequence],
-            [[sweeper_duration], [sweeper_amplitude]],
-            updates=[
-                {
-                    platform.qubits[q].probe: {
-                        "frequency": readout_frequency(q, platform)
+            ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
+            ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
+
+            results = platform.execute(
+                [sequence],
+                [[sweeper_duration], [sweeper_amplitude]],
+                updates=[
+                    {
+                        platform.qubits[q].probe: {
+                            "frequency": readout_frequency(q, platform)
+                        }
                     }
-                }
-                for q in pair
-            ],
-            nshots=params.nshots,
-            relaxation_time=params.relaxation_time,
-            acquisition_type=AcquisitionType.INTEGRATION,
-            averaging_mode=AveragingMode.CYCLIC,
-        )
+                    for q in pair
+                ],
+                nshots=params.nshots,
+                relaxation_time=params.relaxation_time,
+                acquisition_type=AcquisitionType.INTEGRATION,
+                averaging_mode=AveragingMode.CYCLIC,
+            )
 
-        data.data[pair[0], pair[1]] = np.stack(
-            [
-                minmax_scaling(magnitude(results[ro_low.id]), axis=None),
-                1 - minmax_scaling(magnitude(results[ro_high.id]), axis=None)
-                if params.native == "CZ"
-                else minmax_scaling(magnitude(results[ro_high.id]), axis=None),
+            # for CZ, the signal of the qubit receiving the final RX pulse is
+            # inverted, so that both traces follow the |11> population
+            signals = [
+                minmax_scaling(magnitude(results[ro.id]), axis=None)
+                for ro in (ro_low, ro_high)
             ]
-        )
+            data.data[pair[0], pair[1]] = np.stack(
+                [
+                    1 - signal if qubit == state2_qubit else signal
+                    for qubit, signal in zip(pair, signals)
+                ]
+            )
 
     return data
 

@@ -6,6 +6,7 @@ from qibocal.protocols.utils import (
     binomial_error,
     cumulative,
     eval_magnitude,
+    solve_quadratic,
     to_range,
 )
 
@@ -55,3 +56,22 @@ def test_binomial_error():
     assert edges == pytest.approx(np.sqrt((1 / 1002) * (1001 / 1002) / nshots))
     # away from the edges, the plain binomial error
     assert binomial_error(0.5, nshots) == pytest.approx(np.sqrt(0.25 / nshots))
+
+
+@pytest.mark.parametrize(
+    "coefficients,roots",
+    [
+        ((1, -3, 2), [1.0, 2.0]),
+        ((-2, 0.1, 0.001), [(0.1 - np.sqrt(0.018)) / 4, (0.1 + np.sqrt(0.018)) / 4]),
+        ((1, 2, 1), [-1.0]),
+        ((1, 0, 1), []),
+        ((0, 2, -1), [0.5]),
+        ((0, 0, 1), []),
+        # large b: the naive formula loses the small root to cancellation
+        ((1, 1e8, 1), [-1e8, -1e-8]),
+    ],
+)
+def test_solve_quadratic(coefficients, roots):
+    solution = solve_quadratic(*coefficients)
+    assert len(solution) == len(roots)
+    np.testing.assert_allclose(solution, roots, rtol=1e-12)
