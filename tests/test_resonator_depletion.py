@@ -1,0 +1,144 @@
+"""Tests for the resonator depletion protocol."""
+
+from dataclasses import asdict, replace
+
+import numpy as np
+import pytest
+
+from qibocal.protocols import PROTOCOLS
+from qibocal.protocols.readout.depletion.acquisition import (
+    ResidualPhotonsData,
+    ResidualPhotonsType,
+)
+from qibocal.protocols.readout.depletion.ringdown import (
+    ResonatorDepletionParameters,
+    ResonatorDepletionResults,
+    _acquisition,
+    _fit,
+    _plot,
+    _update,
+    fit_ringdown,
+    ringdown,
+)
+from qibocal.protocols.readout.depletion.utils import (
+    STATES,
+    DispersiveConstants,
+    RamseyGuess,
+    residual_photons_model,
+)
+
+CONSTANTS = DispersiveConstants(kappa=4.3e6, chi=-1.3e6)
+GUESS = RamseyGuess(detuning=10e6, t2=5_000)
+WAITS = np.arange(0, 600, 4.0)
+RELAXES = np.arange(0, 200, 20.0)
+PHOTONS = [3.0, 1.5]
+"""Photons left by the first measurement, for each state."""
+
+
+def synthetic_data(kappa=CONSTANTS.kappa, native=True) -> ResidualPhotonsData:
+    """Data generated from the model, with the true ``kappa``.
+
+    The calibrated one, used by the Ramsey fits, is the one of :data:`CONSTANTS`.
+    """
+    data = ResidualPhotonsData(
+        native=native, constants={0: asdict(CONSTANTS)}, guess={0: asdict(GUESS)}
+    )
+    for state in STATES:
+        for relax in RELAXES:
+            n0 = ringdown(relax, PHOTONS[state], kappa)
+            prob = residual_photons_model(
+                WAITS,
+                n0,
+                state * np.pi,
+                0.5,
+                0.45,
+                GUESS.detuning,
+                1 / GUESS.t2,
+                1.0,
+                replace(CONSTANTS, kappa=kappa),
+            )
+            data.register_qubit(
+                ResidualPhotonsType,
+                (0, state),
+                {
+                    "relax": np.full_like(WAITS, relax),
+                    "wait": WAITS,
+                    "prob": prob,
+                    "error": np.full_like(WAITS, 1e-3),
+                },
+            )
+    return data
+
+
+def test_registration():
+    assert PROTOCOLS["resonator_depletion"] is not None
+
+
+def test_fit_ringdown():
+    kappa = 3e6
+    relax = [RELAXES, RELAXES[::2]]
+    n0 = [ringdown(r, n, kappa) for r, n in zip(relax, PHOTONS)]
+    error = [np.full_like(r, 0.01) for r in relax]
+    popt, perr = fit_ringdown(relax, n0, error)
+    assert popt[:2] == pytest.approx(PHOTONS, rel=1e-6)
+    assert popt[2] == pytest.approx(kappa, rel=1e-6)
+    assert all(e >= 0 for e in perr)
+
+
+@pytest.mark.parametrize("kappa", [3.0e6, 6.0e6])
+def test_fit(kappa):
+    """The ring-down gives kappa, even if 30% off from the calibrated one."""
+    results = _fit(synthetic_data(kappa=kappa))
+    assert results.kappa[0][0] == pytest.approx(kappa, rel=1e-3)
+    for state in STATES:
+        assert results.photons[0][state][0] == pytest.approx(PHOTONS[state], rel=1e-3)
+        assert len(results.n0[0][state]) == len(RELAXES)
+
+
+def test_fit_consistent():
+    """With the calibrated kappa, the ring-down is exact."""
+    results = _fit(synthetic_data())
+    assert results.kappa[0][0] == pytest.approx(CONSTANTS.kappa, rel=1e-3)
+    for state in STATES:
+        assert results.photons[0][state][0] == pytest.approx(PHOTONS[state], rel=1e-3)
+
+
+def test_update(platform):
+    calibration = platform.calibration.single_qubits[0]
+    results = _fit(synthetic_data(native=False))
+    _update(results, platform, 0)
+    assert calibration.resonator.kappa == pytest.approx(CONSTANTS.kappa, rel=1e-3)
+    assert calibration.readout.residual_photons == {}
+
+    _update(_fit(synthetic_data()), platform, 0)
+    for state in STATES:
+        assert calibration.readout.residual_photons[state][0] == pytest.approx(
+            PHOTONS[state], rel=1e-3
+        )
+
+
+def test_protocol(platform, tmp_path):
+    calibration = platform.calibration.single_qubits[0]
+    calibration.resonator.kappa = CONSTANTS.kappa
+    calibration.resonator.dressed_frequencies = {0: 7e9, 1: 7e9 + 2 * CONSTANTS.chi}
+    params = ResonatorDepletionParameters(
+        delay=(0, 200, 20), detuning=-GUESS.detuning, relax=(0, 100, 50)
+    )
+    params.nshots = 100
+    params.relaxation_time = 0
+
+    data = _acquisition(params, platform, [0, 1])
+    assert data.relaxes.tolist() == [0, 50]
+    for values in data.data.values():
+        assert len(values) == 2 * 10
+        assert set(values.relax) == {0, 50}
+
+    data.save(tmp_path)
+    data = ResidualPhotonsData.load(tmp_path)
+    results = _fit(data)
+    assert 1 not in results.n0
+    results.save(tmp_path)
+    results = ResonatorDepletionResults.load(tmp_path)
+    for qubit in [0, 1]:
+        figures, _ = _plot(data, qubit, results)
+        assert len(figures) == 1

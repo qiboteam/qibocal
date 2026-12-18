@@ -1,6 +1,6 @@
 """Residual photons after a measurement, from a Ramsey on the qubit."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import plotly.graph_objects as go
@@ -108,13 +108,20 @@ class TraceFit:
 
 
 def fit_ramsey(
-    data: ResidualPhotonsData, qubit: QubitId, state: int, relax: float
+    data: ResidualPhotonsData,
+    qubit: QubitId,
+    state: int,
+    relax: float,
+    kappa: float | None = None,
 ) -> TraceFit | None:
     """Fit a single Ramsey trace.
 
-    ``None`` is returned if the constants are not calibrated, or the fit fails.
+    ``kappa`` [Hz] replaces the calibrated linewidth, if given. ``None`` is returned if
+    the constants are not calibrated, or the fit fails.
     """
     constants = data.dispersive_constants(qubit)
+    if constants is not None and kappa is not None:
+        constants = replace(constants, kappa=kappa)
     if constants is None:
         return None
     values = data.trace(qubit, state, relax)
