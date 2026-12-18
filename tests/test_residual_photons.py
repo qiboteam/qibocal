@@ -4,7 +4,7 @@ from dataclasses import asdict, replace
 
 import numpy as np
 import pytest
-from qibolab import Custom, Delay, Readout, Rectangular
+from qibolab import Custom, Delay, Parameter, Readout, Rectangular
 
 from qibocal.protocols import PROTOCOLS
 from qibocal.protocols.readout.depletion.acquisition import ResidualPhotonsType
@@ -391,6 +391,32 @@ def test_sequences_phase(platform):
     phase = {p.id for p in experiment.phase}
     assert phase == {p.id for p in pulses[-len(phase) :]}
     assert not phase & {p.id for p in pulses[: -len(phase)]}
+
+
+def test_sweepers_fixed_step(platform, monkeypatch):
+    """The sweepers have a fixed step, even when the phase ramp exceeds a period.
+
+    Real-time sweeps, e.g. on Qblox, are compiled from :attr:`qibolab.Sweeper.irange`,
+    which requires a fixed step. The emulator does not, so it is checked explicitly.
+    """
+    _calibrate(platform, 0)
+    sweepers = []
+    execute = platform.execute
+
+    def spy(sequences, parallel_sweepers, **kwargs):
+        sweepers.extend(s for parallel in parallel_sweepers for s in parallel)
+        return execute(sequences, parallel_sweepers, **kwargs)
+
+    monkeypatch.setattr(platform, "execute", spy)
+    params = ResidualPhotonsParameters(delay=(0, 600, 40), detuning=10e6)
+    params.nshots = 10
+    params.relaxation_time = 0
+    _acquisition(params, platform, [0])
+
+    for sweeper in sweepers:
+        assert len(sweeper.irange) == 3
+    phase = next(s for s in sweepers if s.parameter is Parameter.relative_phase)
+    assert phase.values[-1] > 2 * np.pi
 
 
 def test_custom_envelope_data(tmp_path):
