@@ -7,6 +7,7 @@ import pytest
 from qibolab import Delay, Readout, Rectangular
 
 from qibocal.protocols import PROTOCOLS
+from qibocal.protocols.readout.depletion.acquisition import ResidualPhotonsType
 from qibocal.protocols.readout.depletion.ramsey import (
     ResidualPhotonsData,
     ResidualPhotonsParameters,
@@ -44,15 +45,22 @@ def model(t, n0, phi0, offset=0.5, amplitude=0.45, detuning=None, t2=None, stret
     )
 
 
-def synthetic_data(n0, **kwargs) -> ResidualPhotonsData:
+def synthetic_data(n0, relax=0.0, native=True, **kwargs) -> ResidualPhotonsData:
     """Protocol data generated from the model, with ``n0`` for each state."""
     data = ResidualPhotonsData(
-        constants={0: asdict(CONSTANTS)}, guess={0: asdict(GUESS)}
+        native=native, constants={0: asdict(CONSTANTS)}, guess={0: asdict(GUESS)}
     )
     for state in STATES:
         prob = model(WAITS, n0[state], state * np.pi, **kwargs)
-        data.data[0, state] = np.rec.fromarrays(
-            [WAITS, prob, np.full_like(WAITS, 1e-3)], names="wait,prob,error"
+        data.register_qubit(
+            ResidualPhotonsType,
+            (0, state),
+            {
+                "relax": np.full_like(WAITS, relax),
+                "wait": WAITS,
+                "prob": prob,
+                "error": np.full_like(WAITS, 1e-3),
+            },
         )
     return data
 
@@ -293,8 +301,8 @@ def test_update(platform):
     readout = platform.calibration.single_qubits[0].readout
 
     # altered first measurement, or relax time: nothing stored
-    for altered in [{"native": False}, {"relax": 100}]:
-        _update(_fit(replace(data, **altered)), platform, 0)
+    for altered in [{"native": False}, {"relax": 100.0}]:
+        _update(_fit(synthetic_data([0.2, 1.2], **altered)), platform, 0)
         assert readout.residual_photons == {}
 
     _update(_fit(data), platform, 0)
