@@ -86,10 +86,13 @@ class TraceFit:
         return [self.popt[4], self.perr[4]]
 
     @property
-    def t2(self) -> list[float | None]:
-        """Ramsey coherence time [ns], and its error."""
+    def t2(self) -> list[float] | None:
+        """Ramsey coherence time [ns], and its error.
+
+        ``None`` if no decay is observed, i.e. it is much longer than the delays.
+        """
         decay, error = self.popt[5], self.perr[5]
-        return [1 / decay, error / decay**2] if decay > 0 else [float("inf"), None]
+        return [1 / decay, error / decay**2] if decay > 0 else None
 
     @property
     def stretch(self) -> list[float]:
@@ -136,7 +139,7 @@ def _fit(data: ResidualPhotonsData) -> ResidualPhotonsResults:
     Qubits whose constants are not calibrated are skipped.
     """
     (relax,) = data.relaxes
-    results = ResidualPhotonsResults(native=data.native and relax == 0)
+    results = ResidualPhotonsResults(native=bool(data.native and relax == 0))
     for qubit in data.qubits:
         if data.dispersive_constants(qubit) is None:
             continue
@@ -192,20 +195,18 @@ def _plot(
                 legendgroup=name,
             )
         )
-        names += [
-            f"{name} n0",
-            f"{name} phi0 [rad]",
-            f"{name} detuning [Hz]",
-            f"{name} T2* [ns]",
-            f"{name} decay exponent",
-        ]
-        values += [
-            fit.n0[target][state],
-            fit.phi0[target][state],
-            fit.detuning[target][state],
-            fit.t2[target][state],
-            fit.stretch[target][state],
-        ]
+        rows = {
+            "n0": fit.n0,
+            "phi0 [rad]": fit.phi0,
+            "detuning [Hz]": fit.detuning,
+            "T2* [ns]": fit.t2,
+            "decay exponent": fit.stretch,
+        }
+        for label, quantity in rows.items():
+            # e.g. no T2* is reported, if no decay is observed
+            if quantity[target][state] is not None:
+                names.append(f"{name} {label}")
+                values.append(quantity[target][state])
 
     fig.update_layout(
         showlegend=True,

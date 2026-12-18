@@ -4,7 +4,7 @@ from dataclasses import asdict, replace
 
 import numpy as np
 import pytest
-from qibolab import Delay, Readout, Rectangular
+from qibolab import Custom, Delay, Readout, Rectangular
 
 from qibocal.protocols import PROTOCOLS
 from qibocal.protocols.readout.depletion.acquisition import ResidualPhotonsType
@@ -48,7 +48,13 @@ def model(t, n0, phi0, offset=0.5, amplitude=0.45, detuning=None, t2=None, stret
 def synthetic_data(n0, relax=0.0, native=True, **kwargs) -> ResidualPhotonsData:
     """Protocol data generated from the model, with ``n0`` for each state."""
     data = ResidualPhotonsData(
-        native=native, constants={0: asdict(CONSTANTS)}, guess={0: asdict(GUESS)}
+        amplitude={0: 0.1},
+        duration={0: 1000.0},
+        envelope={0: {"kind": "rectangular"}},
+        native=native,
+        offset={0: 0.0},
+        constants={0: asdict(CONSTANTS)},
+        guess={0: asdict(GUESS)},
     )
     for state in STATES:
         prob = model(WAITS, n0[state], state * np.pi, **kwargs)
@@ -120,7 +126,13 @@ def test_fit(n0, phi0):
     popt, perr = fit_residual_photons(WAITS, measured, error, CONSTANTS, GUESS)
 
     assert popt[0] == pytest.approx(n0, abs=max(5 * perr[0], 0.05))
-    assert np.angle(np.exp(1j * (popt[1] - phi0))) == pytest.approx(0, abs=0.1)
+    # without photons, the detuning sign is not determined, and flipping it maps the
+    # phase to pi - phi0
+    sign = np.sign(popt[4] / GUESS.detuning)
+    expected = phi0 if sign > 0 else np.pi - phi0
+    assert np.angle(np.exp(1j * (popt[1] - expected))) == pytest.approx(0, abs=0.1)
+    if n0 > 0:
+        assert sign > 0
     assert popt[2] == pytest.approx(0.48, abs=0.02)
     assert popt[3] == pytest.approx(0.42, abs=0.02)
 
@@ -145,6 +157,15 @@ def test_fit_drifts(n0, drift):
     assert popt[4] == pytest.approx(drift.get("detuning", GUESS.detuning), abs=1)
     assert 1 / popt[5] == pytest.approx(drift.get("t2", GUESS.t2), rel=1e-3)
     assert popt[6] == pytest.approx(drift.get("stretch", 1.0), abs=1e-3)
+
+
+@pytest.mark.parametrize("n0", [0.1, 1.0])
+def test_fit_detuning_sign(n0):
+    """The sign of the virtual detuning is found by the fit."""
+    prob = model(WAITS, n0, 0.3, detuning=-GUESS.detuning)
+    popt, _ = fit_residual_photons(WAITS, prob, None, CONSTANTS, GUESS)
+    assert popt[0] == pytest.approx(n0, rel=1e-3)
+    assert popt[4] == pytest.approx(-GUESS.detuning, abs=1)
 
 
 def test_fit_without_errors():
@@ -227,7 +248,10 @@ def test_populating_readout(platform):
     changed = populating_readout(native, amplitude=0.3, duration=1500)
     assert changed.probe.envelope == native.probe.envelope
     assert changed.probe.amplitude == 0.3
-    assert changed.probe.duration == changed.acquisition.duration == 1500
+    assert changed.probe.duration == 1500
+    assert changed.acquisition == native.acquisition.model_copy(
+        update={"id_": changed.acquisition.id_}
+    )
     assert changed.time_of_flight == 120.0
     assert native.probe.amplitude != 0.3
 
@@ -317,3 +341,62 @@ def test_update(platform):
         platform.calibration.model_dump_json()
     )
     assert dumped.single_qubits[0].readout.residual_photons == readout.residual_photons
+
+
+def test_results_save_native(tmp_path):
+    """Results of a native measurement are serializable."""
+    results = _fit(synthetic_data([0.2, 1.2]))
+    assert results.native is True
+    results.save(tmp_path)
+    assert ResidualPhotonsResults.load(tmp_path).native is True
+
+
+def test_report_without_decay():
+    """No T2* is reported if no decay is observed, without failing."""
+    data = synthetic_data([0.2, 1.2], t2=1e12)
+    results = _fit(data)
+    _, report = _plot(data, 0, results)
+    assert "n0" in report
+
+
+def test_guess_invalid(platform):
+    calibration = platform.calibration.single_qubits[0]
+    calibration.t2 = (0.0, None)
+    calibration.t2_spin_echo = (-1.0, None)
+    assert RamseyGuess.from_platform(platform, 0, 1e6).t2 == T2_GUESS
+    calibration.t2_spin_echo = (3_000, None)
+    assert RamseyGuess.from_platform(platform, 0, 1e6).t2 == 3_000
+
+
+def test_sequences_long_probe(platform):
+    """The Ramsey starts after the probe, even if longer than the acquisition."""
+    native = platform.natives.single_qubit[0].MZ()[0][1]
+    duration = native.duration + 1000
+    experiment = residual_photons_sequences(
+        platform, [0], relax=0, buffer=400, duration=duration
+    )
+    m1 = experiment.populate[0][0]
+    assert m1.acquisition.duration == native.acquisition.duration
+    drive = list(experiment.sequences[0].channel(platform.qubits[0].drive))
+    first = next(i for i, p in enumerate(drive) if not isinstance(p, Delay))
+    assert sum(p.duration for p in drive[:first]) == pytest.approx(duration)
+    assert experiment.offset[0] == 0
+
+
+def test_sequences_phase(platform):
+    """The phase of the second pi/2 pulse can be swept alone."""
+    experiment = residual_photons_sequences(platform, [0], relax=0, buffer=400)
+    drive = list(experiment.sequences[0].channel(platform.qubits[0].drive))
+    pulses = [p for p in drive if not isinstance(p, Delay)]
+    phase = {p.id for p in experiment.phase}
+    assert phase == {p.id for p in pulses[-len(phase) :]}
+    assert not phase & {p.id for p in pulses[: -len(phase)]}
+
+
+def test_custom_envelope_data(tmp_path):
+    """Data with a custom envelope are serializable."""
+    envelope = Custom(i_=np.ones(10), q_=np.zeros(10)).model_dump(mode="json")
+    data = synthetic_data([0.2, 1.2])
+    data.envelope = {0: envelope}
+    data.save(tmp_path)
+    assert ResidualPhotonsData.load(tmp_path).envelope[0]["kind"] == "custom"
