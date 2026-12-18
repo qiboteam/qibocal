@@ -52,7 +52,7 @@ def _aquisition(
     Args:
         params: Experiment parameters.
         platform: CalibrationPlatform to use.
-        targets (list): List of pairs to use sequentially.
+        targets (list): List of pairs.
 
     Returns:
         ChevronData: Acquisition data.

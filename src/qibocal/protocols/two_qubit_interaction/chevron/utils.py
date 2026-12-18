@@ -25,7 +25,7 @@ COUPLER_PULSE_DURATION = 100
 """Duration of coupler pulse."""
 
 
-def single_qubit_chevron_sequence(
+def _pair_sequence(
     platform: CalibrationPlatform,
     ordered_pair: QubitPairId,
     duration_max: int | None = None,
@@ -133,7 +133,7 @@ def chevron_sequence(
     parking_pulses_list: list[PulseLike] = []
     readout_ids: dict[QubitPairId, tuple[PulseId, PulseId]] = {}
     for pair in ordered_pairs:
-        sequence, flux_pulse, parking_pulses, delays = single_qubit_chevron_sequence(
+        sequence, flux_pulse, parking_pulses, delays = _pair_sequence(
             platform=platform,
             ordered_pair=pair,
             duration_max=duration[1],
