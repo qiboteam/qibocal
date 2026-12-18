@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from scipy.optimize import curve_fit
 
 from qibocal import update
@@ -12,16 +13,13 @@ from qibocal.auto.operation import Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 
-from ...plotting import data_trace, fit_trace
+from ...plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from ...utils import RangeLike, table_dict, table_html
 from .acquisition import DepletionParameters, ResidualPhotonsData, acquire
 from .ramsey import STATE_NAMES, fit_ramsey
-from .utils import STATES
+from .utils import HZ_TO_RAD_NS, STATES, regularize_errors
 
 __all__ = ["resonator_depletion"]
-
-TIME_TO_RATE = 2 * np.pi * 1e-9
-"""Conversion of an ordinary frequency [Hz] to a rate [1/ns]."""
 
 
 @dataclass(kw_only=True)
@@ -51,10 +49,11 @@ class ResonatorDepletionResults(Results):
     kappa: dict[QubitId, list[float]] = field(default_factory=dict)
     r"""Resonator linewidth :math:`\kappa / 2\pi` [Hz], from the ring-down, and its
     error."""
-    photons: dict[QubitId, list[list[float]]] = field(default_factory=dict)
+    photons: dict[QubitId, list[list[float] | None]] = field(default_factory=dict)
     """Photons left right after the first measurement, and their error.
 
-    They are the ring-down extrapolated to ``relax = 0``, for each prepared state.
+    They are the ring-down extrapolated to ``relax = 0``, for each prepared state, with
+    ``None`` where not enough Ramsey traces are fitted.
     """
     native: bool = False
     """Whether the first measurement is the native one.
@@ -68,28 +67,32 @@ def ringdown(relax: npt.ArrayLike, photons: float, kappa: float) -> npt.NDArray:
 
     ``kappa`` is :math:`\kappa / 2\pi` [Hz].
     """
-    return photons * np.exp(-kappa * TIME_TO_RATE * np.asarray(relax))
+    return photons * np.exp(-kappa * HZ_TO_RAD_NS * np.asarray(relax))
 
 
 def fit_ringdown(
     relax: list[npt.NDArray], n0: list[npt.NDArray], error: list[npt.NDArray]
 ) -> tuple[list[float], list[float]]:
-    r"""Fit the ring-down of all the prepared states, with a shared :math:`\kappa`.
+    r"""Fit the ring-down of several prepared states, with a shared :math:`\kappa`.
 
-    The arguments are lists over the prepared states. Returns the photons at
-    ``relax = 0`` for each state, followed by :math:`\kappa / 2\pi` [Hz], and their
-    errors.
+    The arguments are lists over the states. Returns the photons at ``relax = 0`` for
+    each state, followed by :math:`\kappa / 2\pi` [Hz], and their errors.
     """
     nstates = len(relax)
-    x = np.concatenate([np.full(len(r), i) for i, r in enumerate(relax)])
-    t = np.concatenate(relax)
+    # the state index is packed with the relax time, as independent variable
+    xdata = np.stack(
+        [
+            np.concatenate(relax),
+            np.concatenate([np.full(len(r), i) for i, r in enumerate(relax)]),
+        ]
+    )
     y = np.concatenate(n0)
-    sigma = np.concatenate(error)
-    sigma = np.where(sigma > 0, sigma, sigma[sigma > 0].min() if any(sigma > 0) else 1)
+    sigma = regularize_errors(np.concatenate(error))
 
     # kappa in MHz, for a better conditioning
-    def model(_, *params):
-        return ringdown(t, np.asarray(params[:nstates])[x], params[-1] * 1e6)
+    def model(x, *params):
+        photons = np.asarray(params[:nstates])[x[1].astype(int)]
+        return ringdown(x[0], photons, params[-1] * 1e6)
 
     # initial kappa from the decay of the most populated state
     best = int(np.argmax([np.max(n) for n in n0]))
@@ -100,15 +103,15 @@ def fit_ringdown(
         else -1e-2
     )
     p0 = [max(float(np.max(n)), 1e-3) for n in n0] + [
-        max(-slope / TIME_TO_RATE * 1e-6, 1e-3)
+        max(-slope / HZ_TO_RAD_NS * 1e-6, 1e-3)
     ]
     popt, pcov = curve_fit(
         model,
-        t,
+        xdata,
         y,
         p0=p0,
         sigma=sigma,
-        absolute_sigma=True,
+        absolute_sigma=sigma is not None,
         bounds=(0, np.inf),
         maxfev=10000,
     )
@@ -132,31 +135,54 @@ KAPPA_TOLERANCE = 1e-4
 """Relative change of the linewidth, below which it is considered converged."""
 
 
+@dataclass
+class _Ringdown:
+    """Ramsey fits of all the traces of a qubit, with a given linewidth, and their
+    ring-down."""
+
+    n0: list[list[list[float] | None]]
+    """Photons of each trace, for each state and relax time."""
+    photons: list[list[float] | None]
+    """Photons at ``relax = 0``, for each state, if its ring-down is fitted."""
+    kappa: list[float]
+    """Linewidth from the ring-down [Hz], and its error."""
+
+
 def _ringdown(
     data: ResidualPhotonsData, qubit: QubitId, kappa: float
-) -> tuple[list, tuple[list[float], list[float]] | None]:
+) -> _Ringdown | None:
     """Fit all the Ramsey traces of a qubit with ``kappa`` [Hz], then their ring-down.
 
-    Returns the photons of each trace, and the ring-down fit, if successful.
+    The ring-down is fitted for the states with at least two Ramsey fits, sharing the
+    linewidth. ``None`` is returned if there is none, or the fit fails.
     """
     relaxes = data.relaxes
     n0 = []
     for state in STATES:
         fits = [fit_ramsey(data, qubit, state, r, kappa=kappa) for r in relaxes]
         n0.append([fit.n0 if fit is not None else None for fit in fits])
-    valid = [[i for i, n in enumerate(ns) if n is not None] for ns in n0]
-    if any(len(v) < 2 for v in valid):
+    valid = {
+        state: [i for i, n in enumerate(n0[state]) if n is not None] for state in STATES
+    }
+    states = [state for state in STATES if len(valid[state]) >= 2]
+    if not states:
         log.warning(f"Not enough Ramsey fits for the ring-down of qubit {qubit}.")
-        return n0, None
+        return None
     try:
-        return n0, fit_ringdown(
-            [relaxes[v] for v in valid],
-            [np.array([ns[i][0] for i in v]) for ns, v in zip(n0, valid)],
-            [np.array([ns[i][1] for i in v]) for ns, v in zip(n0, valid)],
+        popt, perr = fit_ringdown(
+            [relaxes[valid[s]] for s in states],
+            [np.array([n0[s][i][0] for i in valid[s]]) for s in states],
+            [np.array([n0[s][i][1] for i in valid[s]]) for s in states],
         )
     except (RuntimeError, ValueError) as e:
         log.warning(f"Ring-down fit failed for qubit {qubit}: {e}")
-        return n0, None
+        return None
+    photons = {s: [p, e] for s, p, e in zip(states, popt[:-1], perr[:-1])}
+    return _Ringdown(
+        n0=n0,
+        photons=[photons.get(state) for state in STATES],
+        kappa=[popt[-1], perr[-1]],
+    )
 
 
 def _fit(data: ResidualPhotonsData) -> ResonatorDepletionResults:
@@ -165,32 +191,61 @@ def _fit(data: ResidualPhotonsData) -> ResonatorDepletionResults:
     The photons fitted from each Ramsey depend on :math:`\kappa` (cf.
     :func:`.utils.residual_photons_model`), which is in turn fitted from their
     ring-down. Thus, the Ramsey fits start from the calibrated :math:`\kappa`, and are
-    repeated with the one of the ring-down, until it converges. Qubits whose constants
-    are not calibrated are skipped.
+    repeated with the one of the ring-down, until it converges. If it does not, no
+    linewidth is reported. Qubits whose constants are not calibrated are skipped.
     """
     results = ResonatorDepletionResults(native=data.native)
     for qubit in data.qubits:
         constants = data.dispersive_constants(qubit)
         if constants is None:
             continue
-        kappa = constants.kappa
-        for _ in range(KAPPA_ITERATIONS):
-            n0, ringdown_fit = _ringdown(data, qubit, kappa)
-            if ringdown_fit is None:
-                break
-            previous, kappa = kappa, ringdown_fit[0][-1]
-            if abs(kappa - previous) < KAPPA_TOLERANCE * previous:
-                break
-        else:
-            log.warning(f"Linewidth not converged for qubit {qubit}.")
         results.relax[qubit] = data.relaxes.tolist()
-        results.n0[qubit] = n0
-        if ringdown_fit is None:
+        kappa, last, converged = constants.kappa, None, False
+        for _ in range(KAPPA_ITERATIONS):
+            current = _ringdown(data, qubit, kappa)
+            if current is None:
+                break
+            last = current
+            previous, kappa = kappa, current.kappa[0]
+            if abs(kappa - previous) <= KAPPA_TOLERANCE * max(previous, kappa):
+                converged = True
+                break
+        if last is None:
             continue
-        popt, perr = ringdown_fit
-        results.photons[qubit] = [[p, e] for p, e in zip(popt[:-1], perr[:-1])]
-        results.kappa[qubit] = [popt[-1], perr[-1]]
+        # the photons of the last pass, which used the previous linewidth
+        results.n0[qubit] = last.n0
+        if not converged:
+            log.warning(f"Linewidth not converged for qubit {qubit}: not reported.")
+            continue
+        results.photons[qubit] = last.photons
+        results.kappa[qubit] = last.kappa
     return results
+
+
+def _data_figure(data: ResidualPhotonsData, target: QubitId) -> go.Figure:
+    """Excited state probability, as a function of relax time and Ramsey delay."""
+    fig = make_subplots(
+        rows=1,
+        cols=len(STATES),
+        shared_yaxes=True,
+        subplot_titles=[STATE_NAMES[s] for s in STATES],
+    )
+    for state in STATES:
+        values = data.data[target, state]
+        fig.add_trace(
+            go.Heatmap(
+                x=values.wait,
+                y=values.relax,
+                z=values.prob,
+                coloraxis="coloraxis",
+            ),
+            row=1,
+            col=state + 1,
+        )
+        fig.update_xaxes(title_text=TIME_NS, row=1, col=state + 1)
+    fig.update_yaxes(title_text="Relax time [ns]", row=1, col=1)
+    fig.update_layout(coloraxis={"colorbar": {"title": PROB_STATE_1}})
+    return fig
 
 
 def _plot(
@@ -198,12 +253,18 @@ def _plot(
     target: QubitId,
     fit: ResonatorDepletionResults | None = None,
 ) -> tuple[list[go.Figure], str]:
-    """Residual photons as a function of the relax time, with the ring-down fit."""
-    fig = go.Figure()
+    """Residual photons as a function of the relax time, with the ring-down fit, and
+    the acquired data."""
+    figures = [_data_figure(data, target)]
     if fit is None or target not in fit.n0:
-        return [fig], ""
+        return figures, ""
+    fig = go.Figure()
     relaxes = np.array(fit.relax[target])
     fitted = target in fit.kappa
+    names, values = [], []
+    if fitted:
+        names.append("Kappa [Hz]")
+        values.append(fit.kappa[target])
     for state in STATES:
         name = STATE_NAMES[state]
         n0 = fit.n0[target][state]
@@ -218,27 +279,32 @@ def _plot(
                 legendgroup=name,
             )
         )
-        if fitted:
-            grid = np.linspace(relaxes.min(), relaxes.max(), 200)
-            fig.add_trace(
-                fit_trace(
-                    grid,
-                    ringdown(grid, fit.photons[target][state][0], fit.kappa[target][0]),
-                    index=state,
-                    name=f"{name} fit",
-                    legendgroup=name,
-                )
+        photons = fit.photons[target][state] if fitted else None
+        if photons is None:
+            continue
+        grid = np.linspace(relaxes.min(), relaxes.max(), 200)
+        fig.add_trace(
+            fit_trace(
+                grid,
+                ringdown(grid, photons[0], fit.kappa[target][0]),
+                index=state,
+                name=f"{name} fit",
+                legendgroup=name,
             )
+        )
+        names.append(f"{name} photons")
+        values.append(photons)
     fig.update_layout(
         showlegend=True,
         xaxis_title="Relax time [ns]",
         yaxis_title="Residual photons",
     )
-    if not fitted:
-        return [fig], ""
-    names = ["Kappa [Hz]"] + [f"{STATE_NAMES[s]} photons" for s in STATES]
-    values = [fit.kappa[target]] + fit.photons[target]
-    return [fig], table_html(table_dict(target, names, values, display_error=True))
+    report = (
+        table_html(table_dict(target, names, values, display_error=True))
+        if names
+        else ""
+    )
+    return [fig, *figures], report
 
 
 def _update(
@@ -249,9 +315,12 @@ def _update(
         return
     update.resonator_linewidth(results.kappa[target][0], platform, target)
     if results.native:
-        update.residual_photons(
-            dict(zip(STATES, results.photons[target])), platform, target
-        )
+        photons = {
+            state: n
+            for state, n in zip(STATES, results.photons[target])
+            if n is not None
+        }
+        update.residual_photons(photons, platform, target)
 
 
 resonator_depletion = Protocol(_acquisition, _fit, _plot, _update)

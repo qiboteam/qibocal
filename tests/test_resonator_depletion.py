@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from qibocal.protocols import PROTOCOLS
+from qibocal.protocols.readout.depletion import ringdown as ringdown_module
 from qibocal.protocols.readout.depletion.acquisition import (
     ResidualPhotonsData,
     ResidualPhotonsType,
@@ -141,4 +142,56 @@ def test_protocol(platform, tmp_path):
     results = ResonatorDepletionResults.load(tmp_path)
     for qubit in [0, 1]:
         figures, _ = _plot(data, qubit, results)
-        assert len(figures) == 1
+        assert len(figures) == (2 if qubit in results.n0 else 1)
+
+
+def test_fit_ringdown_single_state():
+    kappa = 3e6
+    popt, _ = fit_ringdown(
+        [RELAXES], [ringdown(RELAXES, 2.0, kappa)], [np.full_like(RELAXES, 0.01)]
+    )
+    assert popt == pytest.approx([2.0, kappa], rel=1e-6)
+
+
+def test_fit_missing_state(monkeypatch):
+    """If only one state is fitted, kappa comes from it alone."""
+    original = ringdown_module.fit_ramsey
+
+    def fit_ground(data, qubit, state, relax, kappa=None):
+        return original(data, qubit, state, relax, kappa) if state == 0 else None
+
+    monkeypatch.setattr(ringdown_module, "fit_ramsey", fit_ground)
+    results = _fit(synthetic_data(kappa=3.5e6))
+    assert results.kappa[0][0] == pytest.approx(3.5e6, rel=1e-3)
+    assert results.photons[0][0][0] == pytest.approx(PHOTONS[0], rel=1e-3)
+    assert results.photons[0][1] is None
+
+
+def test_update_missing_state(platform, monkeypatch):
+    original = ringdown_module.fit_ramsey
+    monkeypatch.setattr(
+        ringdown_module,
+        "fit_ramsey",
+        lambda data, qubit, state, relax, kappa=None: (
+            original(data, qubit, state, relax, kappa) if state == 0 else None
+        ),
+    )
+    _update(_fit(synthetic_data()), platform, 0)
+    assert set(platform.calibration.single_qubits[0].readout.residual_photons) == {0}
+
+
+def test_fit_not_converged(monkeypatch):
+    """An unconverged linewidth is not reported, nor stored."""
+    monkeypatch.setattr(ringdown_module, "KAPPA_ITERATIONS", 1)
+    results = _fit(synthetic_data(kappa=3.5e6))
+    assert 0 not in results.kappa
+    assert len(results.n0[0][0]) == len(RELAXES)
+
+
+def test_plot_without_fit():
+    """The acquired data are always shown."""
+    data = synthetic_data()
+    figures, report = _plot(data, 0, None)
+    assert len(figures) == 1 and report == ""
+    figures, report = _plot(data, 0, _fit(data))
+    assert len(figures) == 2 and "Kappa" in report
