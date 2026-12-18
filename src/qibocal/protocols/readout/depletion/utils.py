@@ -37,6 +37,24 @@ __all__ = [
 STATES = (0, 1)
 """Qubit states prepared before the first measurement."""
 
+HZ_TO_RAD_NS = 2 * np.pi * 1e-9
+"""Conversion of an ordinary frequency [Hz] to an angular rate [rad/ns]."""
+
+
+def regularize_errors(error: npt.ArrayLike | None) -> npt.NDArray | None:
+    """Replace non-positive errors with the smallest positive one.
+
+    ``None`` is returned if no error is given, or none is positive, for an unweighted
+    fit.
+    """
+    if error is None:
+        return None
+    error = np.asarray(error, dtype=float)
+    positive = error[error > 0]
+    if positive.size == 0:
+        return None
+    return np.where(error > 0, error, positive.min())
+
 
 T2_GUESS = 10_000
 """Initial guess for the Ramsey coherence time [ns], if not calibrated."""
@@ -195,13 +213,14 @@ def _response(
     constants: DispersiveConstants,
 ) -> npt.NDArray:
     """Complex Ramsey signal, without the initial phase."""
-    hz = 2 * np.pi * 1e-9  # Hz -> rad/ns
-    kappa = constants.kappa * hz
-    chi = constants.chi * hz
+    kappa = constants.kappa * HZ_TO_RAD_NS
+    chi = constants.chi * HZ_TO_RAD_NS
     z = kappa + 2j * chi
     tau = -np.expm1(-z * t) / z if z != 0 else t.astype(complex)
     return np.exp(
-        -((decay * t) ** stretch) - 1j * detuning * hz * t - 2j * n0 * chi * tau
+        -((decay * t) ** stretch)
+        - 1j * detuning * HZ_TO_RAD_NS * t
+        - 2j * n0 * chi * tau
     )
 
 
@@ -263,12 +282,7 @@ def fit_residual_photons(
     """
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
-    sigma = None
-    if error is not None:
-        error = np.asarray(error, dtype=float)
-        positive = error[error > 0]
-        if positive.size > 0:
-            sigma = np.where(error > 0, error, positive.min())
+    sigma = regularize_errors(error)
     weights = 1 / sigma if sigma is not None else np.ones_like(t)
 
     # detuning in MHz and decay in 1/us, for a better conditioning
