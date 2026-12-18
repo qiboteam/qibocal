@@ -50,23 +50,18 @@ readout calibration, for each prepared state.
 
 .. warning::
 
-	The first measurement is played at the native readout frequency :math:`f_{ro}`, shared with the final one, since
-	they use the same probe channel.
+	The first measurement is played at the native readout frequency, shared with the final one, since they use the same
+	probe channel.
 	:cite:t:`McClure_2016` instead drive the resonator at the midpoint of the dressed frequencies,
-	:math:`(f_r^{(0)} + f_r^{(1)}) / 2 = f_r^{(0)} + \chi`, such that the steady-state photon number is the same for both
-	qubit states.
-	Away from the midpoint, the two states are populated differently: in the linear regime,
+	:math:`f_r^{(0)} + \chi`, such that both qubit states reach the same number of photons.
+	Away from the midpoint, the two states are populated differently, so that :math:`n_0` differs between them, unlike in
+	the paper.
 
-	.. math::
-
-		\frac{n_{ss}^{(1)}}{n_{ss}^{(0)}} = \frac{(f_{ro} - f_r^{(0)})^2 + (\kappa / 2)^2}{(f_{ro} - f_r^{(1)})^2 + (\kappa / 2)^2}
-
-	e.g. 0.41, with the parameters of the paper, for a readout at :math:`f_r^{(0)}`.
-	Thus, :math:`n_0` is expected to differ between the prepared states, and in an amplitude sweep the two states
-	follow :math:`n_0 \propto A^2` with different slopes.
-	Moreover, the ring-up of a detuned drive oscillates, before settling, such that a short first measurement may end
-	far from the steady state.
-	The ring-down rate :math:`\kappa`, and the model of the Ramsey, are instead unaffected.
+	The analysis is not affected.
+	During the Ramsey, the field with the qubit in :math:`\ket{0}` and the one in :math:`\ket{1}` both start from the
+	field left by the first measurement, and the qubit only senses their product, :math:`n_0 e^{-(\kappa + 2i\chi) t}`.
+	Thus, only the number of photons :math:`n_0` enters Eq. (1), whatever frequency, envelope and duration produced it,
+	and the ring-down rate is :math:`\kappa` in any case.
 
 For each prepared state, :math:`n_0` and :math:`\phi_0` are fitted, while :math:`\kappa` and :math:`\chi` are fixed,
 from the platform calibration.
