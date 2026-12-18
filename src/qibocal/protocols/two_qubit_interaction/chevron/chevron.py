@@ -168,7 +168,7 @@ def _aquisition(
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
-    sequence, sweepers, readout_ids = chevron_sequence(
+    sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
         ordered_pairs=data.sorted_pairs,
         amplitude=amplitude,
@@ -177,10 +177,11 @@ def _aquisition(
         native=params.native,
         dt=params.dt,
     )
+    duration_sweeper, amplitude_sweeper = sweepers_list
 
     results = platform.execute(
         [sequence],
-        sweepers,
+        [[duration_sweeper], [amplitude_sweeper]],
         nshots=params.nshots,
         relaxation_time=params.relaxation_time,
         acquisition_type=AcquisitionType.DISCRIMINATION,
@@ -245,7 +246,7 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
             col=1 + i,
         )
 
-    if fit is not None:
+    if fit is not None and data_target in fit:
         amplitude0, duration0 = fit.amplitude[data_target], fit.duration[data_target]
         x_range = [duration[0], duration[-1]]
         y_range = [amplitude[0], amplitude[-1]]
@@ -290,7 +291,7 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
         fig.update_xaxes(showticklabels=True, showline=True, row=1, col=j)
         fig.update_yaxes(showticklabels=True, showline=True, row=1, col=j)
 
-    if fit is not None:
+    if fit is not None and data_target in fit:
         fitting_report = table_html(
             table_dict(
                 data_target[1],
@@ -311,6 +312,9 @@ def _update(
     # Fit results use the acquisition order
     reversed_target = (target[1], target[0])
     result_target = target if target in results.amplitude else reversed_target
+
+    if result_target not in results:
+        return
 
     getattr(update, f"{results.native}_duration")(
         results.duration[result_target], platform, target

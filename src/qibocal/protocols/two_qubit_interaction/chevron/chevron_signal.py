@@ -66,7 +66,7 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
-    sequence, sweepers, readout_ids = chevron_sequence(
+    sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
         ordered_pairs=data.sorted_pairs,
         amplitude=amplitude,
@@ -75,6 +75,8 @@ def _aquisition(
         native=params.native,
         dt=params.dt,
     )
+    duration_sweeper, amplitude_sweeper = sweepers_list
+
     updates = {
         platform.qubits[q].probe: {"frequency": readout_frequency(q, platform)}
         for pair in data.sorted_pairs
@@ -83,7 +85,7 @@ def _aquisition(
 
     results = platform.execute(
         [sequence],
-        sweepers,
+        [[duration_sweeper], [amplitude_sweeper]],
         updates=[updates],
         nshots=params.nshots,
         relaxation_time=params.relaxation_time,
