@@ -6,8 +6,8 @@ from qibocal.protocols.utils import (
     binomial_error,
     cumulative,
     eval_magnitude,
+    solve_quadratic,
     to_range,
-    solve_quadratic
 )
 
 
@@ -48,7 +48,6 @@ def test_range_conversion():
         to_range(("asym", -10, 10, 20))
 
 
-<<<<<<< HEAD
 def test_binomial_error():
     nshots = 1000
     edges = binomial_error(np.array([0.0, 1.0]), nshots)
@@ -57,7 +56,8 @@ def test_binomial_error():
     assert edges == pytest.approx(np.sqrt((1 / 1002) * (1001 / 1002) / nshots))
     # away from the edges, the plain binomial error
     assert binomial_error(0.5, nshots) == pytest.approx(np.sqrt(0.25 / nshots))
-=======
+
+
 @pytest.mark.parametrize(
     "coefficients,roots",
     [
@@ -75,46 +75,3 @@ def test_solve_quadratic(coefficients, roots):
     solution = solve_quadratic(*coefficients)
     assert len(solution) == len(roots)
     np.testing.assert_allclose(solution, roots, rtol=1e-12)
-<<<<<<< HEAD
-<<<<<<< HEAD
->>>>>>> 2310963ea (Remove sympy dependency from CZ hybridization analysis)
-=======
-
-
-# interaction points of the mock platform pair (0, 1)
-MOCK_RESONANCES = {"02": [-0.2011, 0.2511], "20": [-0.3637, 0.4137]}
-
-
-@pytest.mark.parametrize(
-    "amplitude_range,state",
-    [
-        # a single interaction point in the sweep
-        ((0.15, 0.35), "02"),
-        ((0.37, 0.45), "20"),
-        # both 11-02 points in the sweep: the interaction is still unambiguous
-        ((-0.25, 0.3), "02"),
-        # no point in the sweep: the closest to its extremes is selected
-        ((0.0, 0.2), "02"),
-        ((0.43, 0.6), "20"),
-        # extremes given in decreasing order
-        ((0.35, 0.15), "02"),
-    ],
-)
-def test_cz_sweep_interaction(amplitude_range, state):
-    assert _cz_sweep_interaction(MOCK_RESONANCES, amplitude_range) == state
-
-
-@pytest.mark.parametrize(
-    "resonances,amplitude_range,message",
-    [
-        (MOCK_RESONANCES, (0.1, 0.6), "both states"),
-        ({"02": [0.2], "20": [0.4]}, (0.29, 0.31), "equidistant"),
-        ({"02": [], "20": []}, (0.1, 0.6), "No 11-02 or 11-20"),
-    ],
-)
-def test_cz_sweep_interaction_ambiguous(resonances, amplitude_range, message):
-    with pytest.raises(ValueError, match=message):
-        _cz_sweep_interaction(resonances, amplitude_range)
->>>>>>> feb6f9a2f (Select chevron interaction from the sweep and add energy level analyses)
-=======
->>>>>>> 29890026a (Fix chevron energy levels analysis and skip ambiguous CZ sweeps)
