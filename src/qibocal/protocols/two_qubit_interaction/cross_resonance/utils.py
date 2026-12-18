@@ -25,7 +25,7 @@ def cross_resonance_pulses(
     cr_channel = platform.qubits[control].drive_extra[target]
 
     # CNOT sequence present in the platform parameters.json
-    cnot_cal_seq = platform.parameters.native_gates.two_qubit[(control, target)].CNOT
+    cnot_cal_seq = platform.natives.two_qubit.get((control, target), {}).get("CNOT")
 
     cr_params = None
     canc_params = None
