@@ -13,7 +13,7 @@ from qibocal.config import log
 from ...plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from ...utils import table_dict, table_html
 from .acquisition import DepletionParameters, ResidualPhotonsData, acquire
-from .utils import STATES, fit_residual_photons, residual_photons_model
+from .utils import STATES, fit_residual_photons, fix_decay, residual_photons_model
 
 __all__ = ["residual_photons"]
 
@@ -50,6 +50,11 @@ class ResidualPhotonsResults(Results):
 
     It is 1 for an exponential decay, and 2 for a Gaussian one.
     """
+    decay_fixed: dict[QubitId, bool] = field(default_factory=dict)
+    """Whether the decay was fixed to the calibrated one, instead of fitted.
+
+    In this case, :attr:`t2` and :attr:`stretch` are not fitted, and have no error.
+    """
     fitted_parameters: dict[QubitId, list[list[float] | None]] = field(
         default_factory=dict
     )
@@ -69,6 +74,8 @@ class TraceFit:
     """Parameters of :func:`.utils.residual_photons_model`."""
     perr: list[float]
     """Errors of the parameters."""
+    fixed: bool = False
+    """Whether the decay was fixed, cf. :func:`.utils.fix_decay`."""
 
     @property
     def n0(self) -> list[float]:
@@ -111,9 +118,11 @@ def fit_ramsey(
     if constants is None:
         return None
     values = data.trace(qubit, state, relax)
+    guess = data.ramsey_guess(qubit)
+    fixed = fix_decay(values.wait, guess, data.freeze_decay)
     try:
         popt, perr = fit_residual_photons(
-            values.wait, values.prob, values.error, constants, data.ramsey_guess(qubit)
+            values.wait, values.prob, values.error, constants, guess, fixed=fixed
         )
     except (RuntimeError, ValueError) as e:
         log.warning(
@@ -121,7 +130,7 @@ def fit_ramsey(
             f"{relax} ns: {e}"
         )
         return None
-    return TraceFit(popt, perr)
+    return TraceFit(popt, perr, fixed)
 
 
 def _acquisition(
@@ -151,6 +160,7 @@ def _fit(data: ResidualPhotonsData) -> ResidualPhotonsResults:
         results.fitted_parameters[qubit] = [
             fit.popt if fit is not None else None for fit in fits
         ]
+        results.decay_fixed[qubit] = any(fit is not None and fit.fixed for fit in fits)
     return results
 
 
@@ -199,9 +209,9 @@ def _plot(
             "n0": fit.n0,
             "phi0 [rad]": fit.phi0,
             "detuning [Hz]": fit.detuning,
-            "T2* [ns]": fit.t2,
-            "decay exponent": fit.stretch,
         }
+        if not fit.decay_fixed.get(target, False):
+            rows |= {"T2* [ns]": fit.t2, "decay exponent": fit.stretch}
         for label, quantity in rows.items():
             # e.g. no T2* is reported, if no decay is observed
             if quantity[target][state] is not None:
@@ -232,6 +242,7 @@ def _plot(
                 "Chi [Hz]",
                 "Expected detuning [Hz]",
                 "Expected T2* [ns]",
+                "Decay",
             ],
             [
                 data.amplitude[target],
@@ -243,10 +254,18 @@ def _plot(
                 constants.chi,
                 data.guess[target]["detuning"],
                 data.guess[target]["t2"],
+                _decay_label(fit, target),
             ],
         )
     )
     return [fig], report
+
+
+def _decay_label(fit: ResidualPhotonsResults | None, target: QubitId) -> str:
+    """Whether the decay was fixed to the expected one, or fitted."""
+    if fit is None or target not in fit:
+        return "-"
+    return "fixed (expected T2*)" if fit.decay_fixed.get(target, False) else "fitted"
 
 
 def _update(

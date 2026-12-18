@@ -76,8 +76,9 @@ quasi-static noise, e.g. :math:`1/f` flux noise in flux-tunable qubits, gives a 
 which an exponential model would compensate with a spurious measurement-induced dephasing, i.e. biasing :math:`n_0`.
 The photons only affect the transient within a few :math:`1/\kappa`, after which they leave a constant phase and
 contrast, while :math:`\Delta` and :math:`\Gamma_2` are set by the whole trace.
-Thus, fitting them costs little precision, while even a small error on fixed values would bias :math:`n_0`: e.g. a
-residual detuning of 20 kHz hides 0.1 photons, which is the order of the typical target.
+Thus, fitting them costs little precision, as long as the delays resolve them, while even a small error on fixed
+values would bias :math:`n_0`: e.g. a residual detuning of 20 kHz hides 0.1 photons, which is the order of the typical
+target.
 For the same reason, fine steps over the first few :math:`1/\kappa` are more valuable than a long delay range.
 
 The following table compares the RMS error on :math:`n_0`, from simulations with the parameters of the paper (600 ns
@@ -127,6 +128,53 @@ Gaussian decay models quasi-static noise.
 
 Fitting costs up to 1.7 times the shots on a perfectly stable qubit, while fixing leaves an error that more shots can
 not reduce.
+
+The decay is the exception, when :math:`T_2^*` is much longer than the delay range.
+Over the delays, it is then a slow, nearly constant envelope, which the fitted amplitude absorbs, such that even a
+rough :math:`T_2^*` leaves a negligible bias.
+Fitting :math:`\Gamma_2` and :math:`\beta` instead is not constrained by the data, and trades them with the
+measurement-induced dephasing, increasing the error on :math:`n_0`.
+Thus, the decay is fixed to the calibrated :math:`T_2^*`, with an exponential decay, if it exceeds ``freeze_decay``
+times the delay range (30 by default), while :math:`\Delta` is always fitted.
+The decay is only fixed to a Ramsey :math:`T_2^*`, not to the fallbacks of the initial guess.
+
+The following table compares the RMS error on :math:`n_0`, fitting the decay or fixing it, from simulations with a
+600 ns delay range, 12 ns steps, a 10 MHz detuning, :math:`n_0 = 0.3` and 300 shots, :math:`\kappa / 2\pi =` 642 kHz
+and :math:`\chi / 2\pi = -` 323 kHz.
+The ranges span exponential and Gaussian decays, with the fixed :math:`T_2^*` off by :math:`\pm` 30%.
+
+.. list-table::
+	:header-rows: 1
+
+	* - :math:`T_2^*` / delay range
+	  - fitted
+	  - fixed
+	* - 1
+	  - 0.15 -- 0.18
+	  - 0.08 -- 0.30
+	* - 5
+	  - 0.11 -- 0.14
+	  - 0.09 -- 0.30
+	* - 10
+	  - 0.10 -- 0.12
+	  - 0.07 -- 0.19
+	* - 20
+	  - 0.10 -- 0.11
+	  - 0.06 -- 0.11
+	* - 30
+	  - 0.09 -- 0.12
+	  - 0.05 -- 0.09
+	* - 50
+	  - 0.10
+	  - 0.05 -- 0.07
+	* - 100
+	  - 0.09 -- 0.11
+	  - 0.05 -- 0.06
+
+Above 30, fixing the decay is never worse, and halves the error, which is worth four times the shots.
+Below, the worst case is a Gaussian decay with an underestimated :math:`T_2^*`, against which the fixed exponential
+decay is too fast.
+For fixed-frequency qubits, whose decay is exponential, ``freeze_decay`` may be lowered to about 10.
 
 .. note::
 
