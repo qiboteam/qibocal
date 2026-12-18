@@ -1,28 +1,19 @@
 """Residual photons after a measurement, from a Ramsey on the qubit."""
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
 import numpy as np
-import numpy.typing as npt
 import plotly.graph_objects as go
-from pydantic import TypeAdapter
-from qibolab import AcquisitionType, AveragingMode, Envelope, Parameter, Sweeper
 
 from qibocal import update
-from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
+from qibocal.auto.operation import Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 
 from ...plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
-from ...utils import RangeLike, binomial_error, table_dict, table_html, to_range
-from .utils import (
-    STATES,
-    DispersiveConstants,
-    RamseyGuess,
-    fit_residual_photons,
-    residual_photons_model,
-    residual_photons_sequences,
-)
+from ...utils import table_dict, table_html
+from .acquisition import DepletionParameters, ResidualPhotonsData, acquire
+from .utils import STATES, fit_residual_photons, residual_photons_model
 
 __all__ = ["residual_photons"]
 
@@ -31,48 +22,11 @@ STATE_NAMES = {0: "Ground", 1: "Excited"}
 
 
 @dataclass
-class ResidualPhotonsParameters(Parameters):
+class ResidualPhotonsParameters(DepletionParameters):
     """Residual photons inputs."""
 
-    delay: RangeLike
-    """Delay between the two RX90 pulses of the Ramsey [ns]."""
-    detuning: float
-    """Ramsey detuning [Hz], added to the drive frequency.
-
-    It should be large compared to the ac-Stark shift of the residual photons, in order
-    to separate the frequency modulation from the oscillation. The actual detuning of
-    the qubit is fitted, such that only a rough drive frequency calibration is needed.
-    """
-    amplitude: float | None = None
-    """Probe amplitude of the first measurement, populating the resonator.
-
-    The first measurement is the native one, and its amplitude is kept, if not given.
-    """
-    duration: float | None = None
-    """Probe duration of the first measurement [ns].
-
-    The native one is kept, if not given. The acquisition is stretched to the same
-    duration.
-    """
-    envelope: Envelope | None = None
-    """Probe envelope of the first measurement.
-
-    The native one is kept, if not given. E.g. ``{kind: rectangular}`` gives the square
-    pulse of a passive depletion, while a shaped envelope assesses a depletion pulse,
-    before promoting it to the native readout. The final measurement is never altered.
-    """
     relax: float = 0
     """Wait time between the end of the first measurement and the Ramsey [ns]."""
-    buffer: float = 400
-    """Wait time between the end of the Ramsey and the final measurement [ns].
-
-    It prevents the photons left from the first measurement from affecting the final
-    one.
-    """
-
-    def __post_init__(self):
-        if self.envelope is not None:
-            self.envelope = TypeAdapter(Envelope).validate_python(self.envelope)
 
 
 @dataclass
@@ -107,48 +61,64 @@ class ResidualPhotonsResults(Results):
     """
 
 
-ResidualPhotonsType = np.dtype(
-    [("wait", np.float64), ("prob", np.float64), ("error", np.float64)]
-)
-"""Excited state probability, as a function of the Ramsey delay [ns]."""
-
-
 @dataclass
-class ResidualPhotonsData(Data):
-    """Residual photons acquisition outputs."""
+class TraceFit:
+    """Fit of a single Ramsey trace, cf. :func:`.utils.fit_residual_photons`."""
 
-    amplitude: dict[QubitId, float] = field(default_factory=dict)
-    """Probe amplitude of the first measurement."""
-    duration: dict[QubitId, float] = field(default_factory=dict)
-    """Probe duration of the first measurement [ns]."""
-    envelope: dict[QubitId, dict] = field(default_factory=dict)
-    """Probe envelope of the first measurement, serialized."""
-    relax: float = 0
-    """Wait time between the first measurement and the Ramsey [ns]."""
-    native: bool = True
-    """Whether the first measurement is the native one, without overrides."""
-    offset: dict[QubitId, float] = field(default_factory=dict)
-    """Further ring-down time before the Ramsey [ns].
+    popt: list[float]
+    """Parameters of :func:`.utils.residual_photons_model`."""
+    perr: list[float]
+    """Errors of the parameters."""
 
-    Cf. :attr:`.utils.ResidualPhotonsSequences.offset`.
+    @property
+    def n0(self) -> list[float]:
+        """Photons at the beginning of the Ramsey, and their error."""
+        return [self.popt[0], self.perr[0]]
+
+    @property
+    def phi0(self) -> list[float]:
+        """Initial phase [rad], and its error."""
+        return [self.popt[1], self.perr[1]]
+
+    @property
+    def detuning(self) -> list[float]:
+        """Detuning of the qubit from the drive [Hz], and its error."""
+        return [self.popt[4], self.perr[4]]
+
+    @property
+    def t2(self) -> list[float | None]:
+        """Ramsey coherence time [ns], and its error."""
+        decay, error = self.popt[5], self.perr[5]
+        return [1 / decay, error / decay**2] if decay > 0 else [float("inf"), None]
+
+    @property
+    def stretch(self) -> list[float]:
+        """Stretch exponent of the decay, and its error."""
+        return [self.popt[6], self.perr[6]]
+
+
+def fit_ramsey(
+    data: ResidualPhotonsData, qubit: QubitId, state: int, relax: float
+) -> TraceFit | None:
+    """Fit a single Ramsey trace.
+
+    ``None`` is returned if the constants are not calibrated, or the fit fails.
     """
-    constants: dict[QubitId, dict[str, float] | None] = field(default_factory=dict)
-    """Fixed model parameters, cf. :class:`.utils.DispersiveConstants`."""
-    guess: dict[QubitId, dict[str, float]] = field(default_factory=dict)
-    """Initial guess of the Ramsey parameters, cf. :class:`.utils.RamseyGuess`."""
-    data: dict[tuple[QubitId, int], npt.NDArray[ResidualPhotonsType]] = field(
-        default_factory=dict
-    )
-    """Raw data, for each qubit and prepared state."""
-
-    def dispersive_constants(self, qubit: QubitId) -> DispersiveConstants | None:
-        """Fixed model parameters of a qubit, if calibrated."""
-        constants = self.constants.get(qubit)
-        return DispersiveConstants(**constants) if constants is not None else None
-
-    def ramsey_guess(self, qubit: QubitId) -> RamseyGuess:
-        """Initial guess of the Ramsey parameters of a qubit."""
-        return RamseyGuess(**self.guess[qubit])
+    constants = data.dispersive_constants(qubit)
+    if constants is None:
+        return None
+    values = data.trace(qubit, state, relax)
+    try:
+        popt, perr = fit_residual_photons(
+            values.wait, values.prob, values.error, constants, data.ramsey_guess(qubit)
+        )
+    except (RuntimeError, ValueError) as e:
+        log.warning(
+            f"Residual photons fit failed for qubit {qubit}, state {state}, relax "
+            f"{relax} ns: {e}"
+        )
+        return None
+    return TraceFit(popt, perr)
 
 
 def _acquisition(
@@ -157,79 +127,7 @@ def _acquisition(
     targets: list[QubitId],
 ) -> ResidualPhotonsData:
     """Ramsey after a measurement, for the qubit prepared in both states."""
-    constants = {}
-    for qubit in targets:
-        qubit_constants = DispersiveConstants.from_platform(platform, qubit)
-        if qubit_constants is None:
-            log.warning(
-                f"Resonator linewidth or dispersive shift not calibrated for qubit "
-                f"{qubit}: the residual photons will not be fitted."
-            )
-        constants[qubit] = (
-            asdict(qubit_constants) if qubit_constants is not None else None
-        )
-
-    experiment = residual_photons_sequences(
-        platform,
-        targets,
-        relax=params.relax,
-        buffer=params.buffer,
-        amplitude=params.amplitude,
-        duration=params.duration,
-        envelope=params.envelope,
-    )
-
-    updates = []
-    for qubit in targets:
-        channel = platform.qubits[qubit].drive
-        frequency = platform.config(channel).frequency
-        updates.append({channel: {"frequency": frequency + params.detuning}})
-
-    sweeper = Sweeper(
-        parameter=Parameter.duration,
-        range=to_range(params.delay),
-        pulses=experiment.ramsey,
-    )
-    results = platform.execute(
-        [experiment.sequences[state] for state in STATES],
-        [[sweeper]],
-        nshots=params.nshots,
-        relaxation_time=params.relaxation_time,
-        updates=updates,
-        acquisition_type=AcquisitionType.DISCRIMINATION,
-        averaging_mode=AveragingMode.CYCLIC,
-    )
-
-    populate = experiment.populate[STATES[0]]
-    data = ResidualPhotonsData(
-        amplitude={q: populate[q].probe.amplitude for q in targets},
-        duration={q: populate[q].probe.duration for q in targets},
-        envelope={q: populate[q].probe.envelope.model_dump() for q in targets},
-        relax=params.relax,
-        native=all(
-            value is None
-            for value in (params.amplitude, params.duration, params.envelope)
-        ),
-        offset=experiment.offset,
-        constants=constants,
-        guess={
-            q: asdict(RamseyGuess.from_platform(platform, q, params.detuning))
-            for q in targets
-        },
-    )
-    for qubit in targets:
-        for state in STATES:
-            prob = results[experiment.measure[state][qubit].id]
-            data.register_qubit(
-                ResidualPhotonsType,
-                (qubit, state),
-                {
-                    "wait": sweeper.values,
-                    "prob": prob,
-                    "error": binomial_error(prob, params.nshots),
-                },
-            )
-    return data
+    return acquire(params, platform, targets, params.relax)
 
 
 def _fit(data: ResidualPhotonsData) -> ResidualPhotonsResults:
@@ -237,45 +135,19 @@ def _fit(data: ResidualPhotonsData) -> ResidualPhotonsResults:
 
     Qubits whose constants are not calibrated are skipped.
     """
-    results = ResidualPhotonsResults(native=data.native and data.relax == 0)
+    (relax,) = data.relaxes
+    results = ResidualPhotonsResults(native=data.native and relax == 0)
     for qubit in data.qubits:
-        constants = data.dispersive_constants(qubit)
-        if constants is None:
+        if data.dispersive_constants(qubit) is None:
             continue
-        n0, phi0, detuning, t2, stretch, popts = [], [], [], [], [], []
-        for state in STATES:
-            values = data[qubit, state]
-            try:
-                popt, perr = fit_residual_photons(
-                    values.wait,
-                    values.prob,
-                    values.error,
-                    constants,
-                    data.ramsey_guess(qubit),
-                )
-            except (RuntimeError, ValueError) as e:
-                log.warning(
-                    f"Residual photons fit failed for qubit {qubit}, state {state}: {e}"
-                )
-                for values_ in (n0, phi0, detuning, t2, stretch, popts):
-                    values_.append(None)
-                continue
-            n0.append([popt[0], perr[0]])
-            phi0.append([popt[1], perr[1]])
-            detuning.append([popt[4], perr[4]])
-            t2.append(
-                [1 / popt[5], perr[5] / popt[5] ** 2]
-                if popt[5] > 0
-                else [float("inf"), None]
-            )
-            stretch.append([popt[6], perr[6]])
-            popts.append(popt)
-        results.n0[qubit] = n0
-        results.phi0[qubit] = phi0
-        results.detuning[qubit] = detuning
-        results.t2[qubit] = t2
-        results.stretch[qubit] = stretch
-        results.fitted_parameters[qubit] = popts
+        fits = [fit_ramsey(data, qubit, state, relax) for state in STATES]
+        for name in ("n0", "phi0", "detuning", "t2", "stretch"):
+            getattr(results, name)[qubit] = [
+                getattr(fit, name) if fit is not None else None for fit in fits
+            ]
+        results.fitted_parameters[qubit] = [
+            fit.popt if fit is not None else None for fit in fits
+        ]
     return results
 
 
@@ -287,9 +159,10 @@ def _plot(
     """Excited state probability, for both prepared states, with their fits."""
     fig = go.Figure()
     constants = data.dispersive_constants(target)
+    (relax,) = data.relaxes
     names, values = [], []
     for state in STATES:
-        values_ = data[target, state]
+        values_ = data.trace(target, state, relax)
         name = STATE_NAMES[state]
         fig.add_trace(
             data_trace(
@@ -363,7 +236,7 @@ def _plot(
                 data.amplitude[target],
                 data.duration[target],
                 data.envelope[target]["kind"],
-                data.relax,
+                relax,
                 data.offset[target],
                 constants.kappa,
                 constants.chi,
