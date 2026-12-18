@@ -1,12 +1,10 @@
-from itertools import combinations
-
 import numpy as np
 from numpy.typing import NDArray
 from qibolab import (
     Delay,
-    ParallelSweepers,
     Parameter,
     PulseId,
+    PulseLike,
     PulseSequence,
     Sweeper,
     VirtualZ,
@@ -27,57 +25,7 @@ COUPLER_PULSE_DURATION = 100
 """Duration of coupler pulse."""
 
 
-def check_parking_overlap(
-    platform: CalibrationPlatform,
-    pairs_list: list[QubitPairId],
-    native: str,
-    parking: bool,
-):
-    """Check that the pairs of a parallel chevron do not share flux channels.
-
-    All pairs are acquired in a single sequence. With ``parking`` enabled, the
-    sequence of each pair plays, besides the flux pulse on its high-frequency
-    qubit, all the other pulses of its ``native`` gate: the parking pulses on
-    spectator qubits. Two pairs interfere if they play on a common
-    flux channel, or if one of them parks a qubit of the other: in both cases
-    their pulses overlap on the same channel and if so this function raises a ValueError.
-    """
-    if not parking or len(pairs_list) < 2:
-        return
-
-    # Collect, for each pair, every flux channel its sequence touches:
-    # - the channels of both its qubits, even if the low-frequency qubit is never
-    # pulsed, since parking any of them shifts its frequency;
-    # - all the flux channels of the native gate (flux pulse and parking pulses)
-    gate_flux_channels: dict[QubitPairId, set] = {
-        pair: {q_flux for qubit in pair if (q_flux := platform.qubits[qubit].flux)}
-        | {
-            ch
-            for ch, pulse in getattr(platform.natives.two_qubit[pair], native)()
-            if not isinstance(pulse, VirtualZ)
-        }
-        for pair in pairs_list
-    }
-
-    # check if there is intersection between channels sets of different gates pulses
-    pairwise_intersection = {
-        (pair1, pair2): intersect
-        for pair1, pair2 in combinations(pairs_list, 2)
-        if (intersect := gate_flux_channels[pair1] & gate_flux_channels[pair2])
-    }
-    if pairwise_intersection:
-        details = "; ".join(
-            f"{pair1} and {pair2}" for pair1, pair2 in pairwise_intersection
-        )
-        raise ValueError(
-            f"With parking enabled, the {native} sequences of some pairs play on "
-            f"common flux channels ({details}), so their pulses would overlap and "
-            "the duration sweep would misalign them. Acquire the conflicting pairs "
-            "in separate executions, or set parking to False."
-        )
-
-
-def chevron_sequence(
+def single_qubit_chevron_sequence(
     platform: CalibrationPlatform,
     ordered_pair: QubitPairId,
     duration_max: int | None = None,
@@ -155,7 +103,7 @@ def chevron_sequence(
     )
 
 
-def parallel_chevron_sequence(
+def chevron_sequence(
     platform: CalibrationPlatform,
     ordered_pairs: list[QubitPairId],
     amplitude: Range,
@@ -165,27 +113,27 @@ def parallel_chevron_sequence(
     dt: int = 0,
 ) -> tuple[
     PulseSequence,
-    list[ParallelSweepers],
+    list[Sweeper],
     dict[QubitPairId, tuple[PulseId, PulseId]],
 ]:
     """Chevron sequence and sweepers acquiring all ``ordered_pairs`` in parallel.
 
-    Checks first that the pairs do not overlap on flux channels, see
-    :func:`check_parking_overlap`.
+    Raises a ValueError if two pairs play on a common channel, e.g. when one parks a
+    qubit of the other.
 
     Returns:
         The combined sequence, the ``[duration, amplitude]`` parallel sweepers to pass
         to ``platform.execute``, and for each pair the ids of its low- and
         high-frequency readouts.
     """
-    check_parking_overlap(platform, ordered_pairs, native=native, parking=parking)
-
     complete_sequence = PulseSequence()
-    sweepers_amplitude: ParallelSweepers = []
-    sweepers_duration: ParallelSweepers = []
+    used_channels: set = set()
+    flux_pulses_list: list[PulseLike] = []
+    delays_list: list[PulseLike] = []
+    parking_pulses_list: list[PulseLike] = []
     readout_ids: dict[QubitPairId, tuple[PulseId, PulseId]] = {}
     for pair in ordered_pairs:
-        sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
+        sequence, flux_pulse, parking_pulses, delays = single_qubit_chevron_sequence(
             platform=platform,
             ordered_pair=pair,
             duration_max=duration[1],
@@ -193,16 +141,22 @@ def parallel_chevron_sequence(
             dt=dt,
             native=native,
         )
-        sweepers_amplitude.append(
-            Sweeper(parameter=Parameter.amplitude, range=amplitude, pulses=[flux_pulse])
-        )
-        sweepers_duration.append(
-            Sweeper(
-                parameter=Parameter.duration,
-                range=duration,
-                pulses=[flux_pulse] + delays + parking_pulses,
+        # a pulse on the flux channel of the non-fluxed qubit shifts it as well
+        channels = sequence.channels | {
+            flux for q in pair if (flux := platform.qubits[q].flux)
+        }
+        if shared := channels & used_channels:
+            raise ValueError(
+                f"The chevron sequence of {pair} plays on channels {sorted(shared)} "
+                "used by other pairs. Acquire them in separate executions, or set "
+                "parking to False."
             )
-        )
+        used_channels |= channels
+
+        flux_pulses_list.append(flux_pulse)
+        parking_pulses_list += parking_pulses
+        delays_list += delays
+
         complete_sequence += sequence
 
         ro_low, ro_high = (
@@ -210,7 +164,16 @@ def parallel_chevron_sequence(
         )
         readout_ids[pair] = (ro_low.id, ro_high.id)
 
-    return complete_sequence, [sweepers_duration, sweepers_amplitude], readout_ids
+    amplitude_sweeper = Sweeper(
+        parameter=Parameter.amplitude, range=amplitude, pulses=flux_pulses_list
+    )
+    duration_sweeper = Sweeper(
+        parameter=Parameter.duration,
+        range=duration,
+        pulses=flux_pulses_list + delays_list + parking_pulses_list,
+    )
+
+    return complete_sequence, [duration_sweeper, amplitude_sweeper], readout_ids
 
 
 SNR_THRESHOLD = 2.0

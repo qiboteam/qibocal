@@ -23,7 +23,7 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 
 from .... import update
 from ..utils import order_pair
-from .utils import fit_gate_parameters, parallel_chevron_sequence
+from .utils import chevron_sequence, fit_gate_parameters
 
 __all__ = ["chevron"]
 
@@ -153,7 +153,7 @@ def _aquisition(
     Args:
         platform: CalibrationPlatform to use.
         params: Experiment parameters.
-        targets (list): List of pairs to use sequentially.
+        targets (list): List of pairs.
 
     Returns:
         ChevronData: Acquisition data.
@@ -168,7 +168,7 @@ def _aquisition(
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
-    sequence, sweepers, readout_ids = parallel_chevron_sequence(
+    sequence, sweepers, readout_ids = chevron_sequence(
         platform=platform,
         ordered_pairs=data.sorted_pairs,
         amplitude=amplitude,

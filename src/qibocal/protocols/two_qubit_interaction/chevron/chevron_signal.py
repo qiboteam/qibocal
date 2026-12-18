@@ -19,7 +19,7 @@ from .chevron import (
     _plot,
     _update,
 )
-from .utils import parallel_chevron_sequence
+from .utils import chevron_sequence
 
 __all__ = ["chevron_signal"]
 
@@ -66,7 +66,7 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
-    sequence, sweepers, readout_ids = parallel_chevron_sequence(
+    sequence, sweepers, readout_ids = chevron_sequence(
         platform=platform,
         ordered_pairs=data.sorted_pairs,
         amplitude=amplitude,

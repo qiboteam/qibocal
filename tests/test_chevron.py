@@ -12,7 +12,7 @@ from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
     _fit,
 )
 from qibocal.protocols.two_qubit_interaction.chevron.utils import (
-    check_parking_overlap,
+    chevron_sequence,
     fit_gate_parameters,
 )
 
@@ -61,7 +61,10 @@ def test_chevron_fit_synthetic(native, gate_time, signal):
 
 
 def _parking_platform(parked: dict):
-    """Fake four-qubit platform whose CZ on each pair parks the given channels."""
+    """Fake platform whose CZ on each pair parks the given channels.
+
+    Qubits 5 and 6 are fixed-frequency, without a flux channel.
+    """
     pulse = Pulse(duration=40, amplitude=0.1, envelope=Rectangular())
 
     def cz(pair):
@@ -70,32 +73,61 @@ def _parking_platform(parked: dict):
         sequence.append((f"{pair[0]}/drive", VirtualZ(phase=0.1)))
         return lambda: sequence
 
-    pairs = [(0, 1), (2, 3)]
+    def single_qubit(q):
+        return SimpleNamespace(
+            RX=lambda: PulseSequence([(f"{q}/drive", pulse)]),
+            MZ=lambda: PulseSequence([(f"{q}/acquisition", pulse)]),
+        )
+
+    qubits = range(8)
+    pairs = [(0, 1), (2, 3), (5, 4), (6, 7)]
     return SimpleNamespace(
-        qubits={q: SimpleNamespace(flux=f"{q}/flux") for q in range(5)},
+        qubits={
+            q: SimpleNamespace(
+                flux=None if q in (5, 6) else f"{q}/flux",
+                acquisition=f"{q}/acquisition",
+            )
+            for q in qubits
+        },
         natives=SimpleNamespace(
-            two_qubit={pair: SimpleNamespace(CZ=cz(pair)) for pair in pairs}
+            single_qubit={q: single_qubit(q) for q in qubits},
+            two_qubit={pair: SimpleNamespace(CZ=cz(pair)) for pair in pairs},
         ),
     )
 
 
-@pytest.mark.parametrize(
-    "parked",
-    [{}, {(0, 1): ["4/flux"]}, {(0, 1): ["0/flux", "4/flux"]}],
-)
-def test_check_parking_overlap_disjoint(parked):
-    check_parking_overlap(
-        _parking_platform(parked), [(0, 1), (2, 3)], native="CZ", parking=True
+def _chevron_sequence(platform, pairs, parking=True):
+    return chevron_sequence(
+        platform, pairs, (0.1, 0.2, 0.05), (10, 20, 5), parking=parking, native="CZ"
     )
 
 
 @pytest.mark.parametrize(
-    "parked",
-    [{(0, 1): ["2/flux"]}, {(0, 1): ["4/flux"], (2, 3): ["4/flux"]}],
+    "pairs,parked",
+    [
+        ([(0, 1), (2, 3)], {}),
+        ([(0, 1), (2, 3)], {(0, 1): ["4/flux"]}),
+        ([(0, 1), (2, 3)], {(0, 1): ["0/flux", "4/flux"]}),
+        # fixed-frequency qubits do not share a flux channel
+        ([(5, 4), (6, 7)], {}),
+    ],
 )
-def test_check_parking_overlap_shared(parked):
+def test_chevron_sequence_disjoint(pairs, parked):
+    _chevron_sequence(_parking_platform(parked), pairs)
+
+
+@pytest.mark.parametrize(
+    "pairs,parked",
+    [
+        ([(0, 1), (2, 3)], {(0, 1): ["2/flux"]}),
+        ([(0, 1), (2, 3)], {(0, 1): ["4/flux"], (2, 3): ["4/flux"]}),
+        # a conflict between two of three pairs
+        ([(0, 1), (2, 3), (6, 7)], {(0, 1): ["2/flux"]}),
+    ],
+)
+def test_chevron_sequence_shared(pairs, parked):
     platform = _parking_platform(parked)
     with pytest.raises(ValueError, match="parking"):
-        check_parking_overlap(platform, [(0, 1), (2, 3)], native="CZ", parking=True)
-    check_parking_overlap(platform, [(0, 1), (2, 3)], native="CZ", parking=False)
-    check_parking_overlap(platform, [(0, 1)], native="CZ", parking=True)
+        _chevron_sequence(platform, pairs)
+    _chevron_sequence(platform, pairs, parking=False)
+    _chevron_sequence(platform, pairs[:1])
