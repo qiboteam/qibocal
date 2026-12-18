@@ -7,15 +7,7 @@ from typing import ClassVar, Literal
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-from qibolab import (
-    AcquisitionType,
-    AveragingMode,
-    ParallelSweepers,
-    Parameter,
-    PulseId,
-    PulseSequence,
-    Sweeper,
-)
+from qibolab import AcquisitionType, AveragingMode
 
 from qibocal.auto.operation import (
     DATAFILE,
@@ -31,7 +23,7 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 
 from .... import update
 from ..utils import order_pair
-from .utils import check_parking_overlap, chevron_sequence, fit_gate_parameters
+from .utils import fit_gate_parameters, parallel_chevron_sequence
 
 __all__ = ["chevron"]
 
@@ -176,50 +168,19 @@ def _aquisition(
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
-    check_parking_overlap(
-        platform, data.sorted_pairs, native=params.native, parking=params.parking
+    sequence, sweepers, readout_ids = parallel_chevron_sequence(
+        platform=platform,
+        ordered_pairs=data.sorted_pairs,
+        amplitude=amplitude,
+        duration=duration,
+        parking=params.parking,
+        native=params.native,
+        dt=params.dt,
     )
 
-    readout_high_ids: dict[QubitPairId, PulseId] = {}
-    readout_low_ids: dict[QubitPairId, PulseId] = {}
-
-    parsweepers_amplitude: ParallelSweepers = []
-    parsweepers_duration: ParallelSweepers = []
-    complete_sequence = PulseSequence()
-    for pair in data.sorted_pairs:
-        sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
-            platform=platform,
-            ordered_pair=pair,
-            duration_max=duration[1],
-            parking=params.parking,
-            dt=params.dt,
-            native=params.native,
-        )
-        parsweepers_amplitude.append(
-            Sweeper(
-                parameter=Parameter.amplitude,
-                range=amplitude,
-                pulses=[flux_pulse],
-            )
-        )
-        parsweepers_duration.append(
-            Sweeper(
-                parameter=Parameter.duration,
-                range=duration,
-                pulses=[flux_pulse] + delays + parking_pulses,
-            )
-        )
-        complete_sequence += sequence
-
-        ro_high = list(sequence.channel(platform.qubits[pair[1]].acquisition))[-1]
-        ro_low = list(sequence.channel(platform.qubits[pair[0]].acquisition))[-1]
-
-        readout_high_ids |= {pair: ro_high.id}
-        readout_low_ids |= {pair: ro_low.id}
-
     results = platform.execute(
-        [complete_sequence],
-        [parsweepers_duration, parsweepers_amplitude],
+        [sequence],
+        sweepers,
         nshots=params.nshots,
         relaxation_time=params.relaxation_time,
         acquisition_type=AcquisitionType.DISCRIMINATION,
@@ -227,8 +188,7 @@ def _aquisition(
     )
 
     for pair in data.sorted_pairs:
-        high_id = readout_high_ids[pair]
-        low_id = readout_low_ids[pair]
+        low_id, high_id = readout_ids[pair]
         data.data[pair[0], pair[1]] = np.stack(
             [
                 results[low_id],

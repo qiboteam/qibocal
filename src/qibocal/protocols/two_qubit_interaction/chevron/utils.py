@@ -2,7 +2,15 @@ from itertools import combinations
 
 import numpy as np
 from numpy.typing import NDArray
-from qibolab import Delay, PulseSequence, VirtualZ
+from qibolab import (
+    Delay,
+    ParallelSweepers,
+    Parameter,
+    PulseId,
+    PulseSequence,
+    Sweeper,
+    VirtualZ,
+)
 from scipy.ndimage import uniform_filter
 from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
@@ -145,6 +153,64 @@ def chevron_sequence(
         parking_pulses,
         [ro_low_delay, ro_high_delay, drive_delay],
     )
+
+
+def parallel_chevron_sequence(
+    platform: CalibrationPlatform,
+    ordered_pairs: list[QubitPairId],
+    amplitude: Range,
+    duration: Range,
+    parking: bool = False,
+    native: str = "CZ",
+    dt: int = 0,
+) -> tuple[
+    PulseSequence,
+    list[ParallelSweepers],
+    dict[QubitPairId, tuple[PulseId, PulseId]],
+]:
+    """Chevron sequence and sweepers acquiring all ``ordered_pairs`` in parallel.
+
+    Checks first that the pairs do not overlap on flux channels, see
+    :func:`check_parking_overlap`.
+
+    Returns:
+        The combined sequence, the ``[duration, amplitude]`` parallel sweepers to pass
+        to ``platform.execute``, and for each pair the ids of its low- and
+        high-frequency readouts.
+    """
+    check_parking_overlap(platform, ordered_pairs, native=native, parking=parking)
+
+    complete_sequence = PulseSequence()
+    sweepers_amplitude: ParallelSweepers = []
+    sweepers_duration: ParallelSweepers = []
+    readout_ids: dict[QubitPairId, tuple[PulseId, PulseId]] = {}
+    for pair in ordered_pairs:
+        sequence, flux_pulse, parking_pulses, delays = chevron_sequence(
+            platform=platform,
+            ordered_pair=pair,
+            duration_max=duration[1],
+            parking=parking,
+            dt=dt,
+            native=native,
+        )
+        sweepers_amplitude.append(
+            Sweeper(parameter=Parameter.amplitude, range=amplitude, pulses=[flux_pulse])
+        )
+        sweepers_duration.append(
+            Sweeper(
+                parameter=Parameter.duration,
+                range=duration,
+                pulses=[flux_pulse] + delays + parking_pulses,
+            )
+        )
+        complete_sequence += sequence
+
+        ro_low, ro_high = (
+            list(sequence.channel(platform.qubits[q].acquisition))[-1] for q in pair
+        )
+        readout_ids[pair] = (ro_low.id, ro_high.id)
+
+    return complete_sequence, [sweepers_duration, sweepers_amplitude], readout_ids
 
 
 SNR_THRESHOLD = 2.0
