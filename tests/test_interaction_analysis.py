@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from qibocal.protocols.two_qubit_interaction.chevron.interaction_analysis import (
-    cz_interaction,
+    cz_interacting_state,
     cz_optimal_operating_point,
     cz_resonances,
     interaction_models,
@@ -21,7 +21,6 @@ MODEL = {
     "high_qubit": 1,
     "low_f01": 4.0e9,
     "high_f01": 4.2e9,
-    "detuning": 0.2e9,
     "flux_coefficients": [-2.0e9, 0.1e9, 0.001e9],
     "low_eta": -0.1e9,
     "high_eta": -0.1e9,
@@ -46,7 +45,6 @@ def test_interaction_model(platform):
     # qubits are ordered by frequency, independently of the pair order
     assert two_qubit_interaction_model(platform, (1, 0), "CZ") == cz
     assert cz["low_f01"] < cz["high_f01"]
-    assert cz["detuning"] == cz["high_f01"] - cz["low_f01"]
     assert len(cz["flux_coefficients"]) == 3
     # anharmonicities only enter the CZ interaction
     assert {"low_eta", "high_eta"} <= cz.keys()
@@ -109,15 +107,15 @@ def test_cz_optimal_operating_point():
         ((0.37, 0.45, 0.005), MODEL["low_qubit"]),
         # sweep given in decreasing order
         ((0.35, 0.15, -0.01), MODEL["high_qubit"]),
-        # both 11-02 points in the sweep: still a single state
+        # both 11-02 points in the sweep: we can determine the interacting state
         ((-0.25, 0.3, 0.01), MODEL["high_qubit"]),
         # no point in the sweep: the closest to its extremes is selected
         ((0.0, 0.2, 0.01), MODEL["high_qubit"]),
         ((0.43, 0.6, 0.01), MODEL["low_qubit"]),
     ],
 )
-def test_cz_interaction(amplitude_range, state2_qubit):
-    model = cz_interaction(MODEL, amplitude_range)
+def test_cz_interacting_state(amplitude_range, state2_qubit):
+    model = cz_interacting_state(MODEL, amplitude_range)
     assert model["state2_qubit"] == state2_qubit
     # the energy model is preserved
     assert {k: v for k, v in model.items() if k != "state2_qubit"} == MODEL
@@ -138,9 +136,9 @@ def equidistant_sweep():
         (equidistant_sweep(), "equidistant"),
     ],
 )
-def test_cz_interaction_ambiguous(amplitude_range, message, caplog):
+def test_cz_interacting_state_ambiguous(amplitude_range, message, caplog):
     with caplog.at_level(logging.WARNING, logger="qibocal"):
-        model = cz_interaction(MODEL, amplitude_range)
+        model = cz_interacting_state(MODEL, amplitude_range)
     # no qubit to rotate: the pair is not acquired
     assert model["state2_qubit"] is None
     assert message in caplog.text

@@ -25,7 +25,7 @@ def chevron_sequence(
 
     For CZ, the final RX pulse is applied to ``state2_qubit``, the qubit occupying
     level 2 in the interacting non-computational state (``|02>`` or ``|20>``),
-    see :func:`~.interaction_analysis.cz_interaction`. It is required for CZ, and
+    see :func:`~.interaction_analysis.cz_interacting_state`. It is required for CZ, and
     ignored for iSWAP, which has no final RX pulse.
     """
     sequence = PulseSequence()

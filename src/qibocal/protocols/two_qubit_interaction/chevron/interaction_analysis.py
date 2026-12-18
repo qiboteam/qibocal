@@ -179,7 +179,7 @@ def cz_interacting_state(
                 for state, roots in points.items()
             }
             closest_state = min(distances, key=distances.get)
-            if len(distances) > 1:
+            if len(distances) > 1 and np.isclose(*distances.values()):
                 log.warning(
                     f"The amplitude sweep {sweep} contains no interaction point, and "
                     f"the closest ones are equidistant from it ({describe(points)}): "
