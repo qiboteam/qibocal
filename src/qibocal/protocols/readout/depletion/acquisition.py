@@ -17,7 +17,13 @@ from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 
 from ...utils import RangeLike, binomial_error, to_range
-from .utils import STATES, DispersiveConstants, RamseyGuess, residual_photons_sequences
+from .utils import (
+    FREEZE_DECAY,
+    STATES,
+    DispersiveConstants,
+    RamseyGuess,
+    residual_photons_sequences,
+)
 
 __all__ = ["DepletionParameters", "ResidualPhotonsData", "acquire"]
 
@@ -62,6 +68,14 @@ class DepletionParameters(Parameters):
 
     It prevents the photons left from the first measurement from affecting the final
     one.
+    """
+    freeze_decay: float | None = FREEZE_DECAY
+    """Ratio of the calibrated :math:`T_2^*` to the delay range, above which the decay
+    is fixed, instead of fitted.
+
+    Delays much shorter than :math:`T_2^*` do not constrain the decay, which would only
+    increase the error on the photons, cf. :func:`.utils.fix_decay`. If ``None``, the
+    decay is always fitted.
     """
 
     def __post_init__(self):
@@ -108,6 +122,8 @@ class ResidualPhotonsData(Data):
     """Fixed model parameters, cf. :class:`.utils.DispersiveConstants`."""
     guess: dict[QubitId, dict[str, float]] = field(default_factory=dict)
     """Initial guess of the Ramsey parameters, cf. :class:`.utils.RamseyGuess`."""
+    freeze_decay: float | None = FREEZE_DECAY
+    """Cf. :attr:`DepletionParameters.freeze_decay`."""
     data: dict[tuple[QubitId, int], npt.NDArray[ResidualPhotonsType]] = field(
         default_factory=dict
     )
@@ -210,6 +226,7 @@ def acquire(
             q: populate[q].probe.envelope.model_dump(mode="json") for q in targets
         },
         native=params.native,
+        freeze_decay=params.freeze_decay,
         offset=experiment.offset,
         constants=constants,
         guess={

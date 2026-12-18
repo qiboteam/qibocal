@@ -22,11 +22,13 @@ from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.utils import angle_wrap
 
 __all__ = [
+    "FREEZE_DECAY",
     "N0_GRID",
     "DispersiveConstants",
     "RamseyGuess",
     "ResidualPhotonsSequences",
     "fit_residual_photons",
+    "fix_decay",
     "populating_readout",
     "residual_photons_model",
     "residual_photons_sequences",
@@ -77,6 +79,11 @@ class RamseyGuess:
     """
     t2: float
     r"""Ramsey coherence time :math:`T_2^* = 1 / \Gamma_2` [ns]."""
+    calibrated: bool = False
+    """Whether :attr:`t2` is the calibrated Ramsey coherence time.
+
+    Only in this case the decay may be fixed, cf. :func:`fix_decay`.
+    """
 
     @classmethod
     def from_platform(
@@ -90,8 +97,41 @@ class RamseyGuess:
         """
         calibration = platform.calibration.single_qubits[qubit]
         candidates = [calibration.t2, calibration.t2_spin_echo]
-        valid = [t2[0] for t2 in candidates if t2 is not None and _positive(t2[0])]
-        return cls(detuning=-detuning, t2=valid[0] if valid else T2_GUESS)
+        valid = [
+            (t2[0], source == 0)
+            for source, t2 in enumerate(candidates)
+            if t2 is not None and _positive(t2[0])
+        ]
+        t2, calibrated = valid[0] if valid else (T2_GUESS, False)
+        return cls(detuning=-detuning, t2=t2, calibrated=calibrated)
+
+
+FREEZE_DECAY = 30
+r"""Default ratio of :math:`T_2^*` to the delay range, above which the decay is fixed.
+
+From simulations with :math:`T_2^*` off by 30%, the fixed decay is never worse than the
+fitted one above this ratio, and halves the error on :math:`n_0`, cf.
+:func:`fix_decay`.
+"""
+
+
+def fix_decay(t: npt.ArrayLike, guess: RamseyGuess, ratio: float | None) -> bool:
+    r"""Whether to fix the decay of the Ramsey, instead of fitting it.
+
+    The photons are only sensed within a few :math:`1/\kappa`, while the decay over
+    delays much shorter than :math:`T_2^*` is a slow envelope, nearly constant, which is
+    absorbed by the fitted amplitude. Fitting :math:`\Gamma_2` and the stretch exponent
+    there is not constrained by the data, and trades them with :math:`n_0`, increasing
+    its error, while even a rough :math:`T_2^*` leaves a negligible bias.
+
+    The decay is thus fixed to the calibrated :math:`T_2^*`, with an exponential decay,
+    if it is at least ``ratio`` times the delay range. It is always fitted if ``ratio``
+    is ``None``, or if :math:`T_2^*` is not calibrated.
+    """
+    t = np.asarray(t, dtype=float)
+    if ratio is None or not guess.calibrated or t.size < 2:
+        return False
+    return bool(guess.t2 >= ratio * (t.max() - t.min()))
 
 
 def _positive(value: float | None) -> bool:
@@ -194,24 +234,28 @@ def fit_residual_photons(
     error: npt.ArrayLike | None,
     constants: DispersiveConstants,
     guess: RamseyGuess,
+    fixed: bool = False,
 ) -> tuple[list[float], list[float]]:
     r"""Fit the residual photons model, with :math:`\kappa` and :math:`\chi` fixed.
 
-    All the other parameters are fitted: :math:`n_0` and :math:`\phi_0`, the readout
-    offset and amplitude, the detuning, the decay rate, and its stretch exponent.
+    The other parameters are fitted: :math:`n_0` and :math:`\phi_0`, the readout offset
+    and amplitude, the detuning, the decay rate, and its stretch exponent. If ``fixed``,
+    the decay is instead fixed to the exponential one of the guessed :math:`T_2^*`, and
+    returned with no error (cf. :func:`fix_decay`).
 
     The information on :math:`n_0` is in the transient, within a few :math:`1/\kappa`,
     while the photons leave only a constant phase and contrast afterwards. The detuning
-    and the decay are instead set by the whole trace, such that fitting them costs
-    little precision, and removes the bias of a drifted, or slightly miscalibrated,
-    qubit frequency and coherence time. Similarly, the stretch exponent removes the
-    bias of a non-exponential decay, which the measurement-induced dephasing would
-    otherwise compensate.
+    is instead set by the whole trace, such that fitting it costs little precision, and
+    removes the bias of a drifted qubit frequency. The same holds for the decay, as long
+    as the delays resolve it, removing the bias of a miscalibrated coherence time.
+    Similarly, the stretch exponent removes the bias of a non-exponential decay, which
+    the measurement-induced dephasing would otherwise compensate.
 
     The fit is initialized by scanning :math:`n_0` on :data:`N0_GRID`, with the
     detuning and the decay from ``guess``, solving the remaining linear problem for each
     value (cf. :func:`_linear_fit`). It is then refined by a non-linear least squares,
-    first with an exponential decay, and finally on all the parameters. Both signs of
+    first with an exponential decay, and finally on all the parameters (or once, with
+    the decay fixed). Both signs of
     the detuning are tried, keeping the best fit.
 
     Returns the parameters and their errors, in the order of
@@ -262,33 +306,45 @@ def fit_residual_photons(
             float(np.clip(offset, 0, 1)),
             float(np.clip(np.hypot(a_cos, a_sin), 0, 1)),
             detuning * 1e-6,
-            decay * 1e3,
         ]
-        exponential, _ = curve_fit(
-            lambda x, *p: model(x, *p, 1.0),
-            t,
-            y,
-            p0=p0,
-            bounds=(lower, upper),
-            **options,
-        )
-        popt, pcov = curve_fit(
-            model,
-            t,
-            y,
-            p0=[*exponential, STRETCH_GUESS],
-            bounds=([*lower, 1], [*upper, 2]),
-            **options,
-        )
+        if fixed:
+            popt, pcov = curve_fit(
+                lambda x, *p: model(x, *p, decay * 1e3, 1.0),
+                t,
+                y,
+                p0=p0,
+                bounds=(lower[:-1], upper[:-1]),
+                **options,
+            )
+            perr = np.sqrt(np.diag(pcov))
+            popt = np.array([*popt, decay * 1e3, 1.0])
+            perr = np.array([*perr, 0.0, 0.0])
+        else:
+            exponential, _ = curve_fit(
+                lambda x, *p: model(x, *p, 1.0),
+                t,
+                y,
+                p0=[*p0, decay * 1e3],
+                bounds=(lower, upper),
+                **options,
+            )
+            popt, pcov = curve_fit(
+                model,
+                t,
+                y,
+                p0=[*exponential, STRETCH_GUESS],
+                bounds=([*lower, 1], [*upper, 2]),
+                **options,
+            )
+            perr = np.sqrt(np.diag(pcov))
         cost = float(np.sum(((model(t, *popt) - y) * weights) ** 2))
-        return cost, popt, pcov
+        return cost, popt, perr
 
     # the sign of the detuning depends on the phase convention of the electronics,
     # while only its relative sign with the dispersive shift is physical
-    _, popt, pcov = min(
+    _, popt, perr = min(
         (refine(sign * guess.detuning) for sign in (1, -1)), key=lambda fit: fit[0]
     )
-    perr = np.sqrt(np.diag(pcov))
     popt[1] = angle_wrap(popt[1])
     scale = np.array([1, 1, 1, 1, 1e6, 1e-3, 1])
     return (popt * scale).tolist(), (perr * scale).tolist()

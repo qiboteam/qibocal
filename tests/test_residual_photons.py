@@ -23,6 +23,7 @@ from qibocal.protocols.readout.depletion.utils import (
     DispersiveConstants,
     RamseyGuess,
     fit_residual_photons,
+    fix_decay,
     populating_readout,
     residual_photons_model,
     residual_photons_sequences,
@@ -182,8 +183,52 @@ def test_guess(platform):
     assert RamseyGuess.from_platform(platform, 0, 1e6) == RamseyGuess(-1e6, T2_GUESS)
     calibration.t2_spin_echo = (3_000, None)
     assert RamseyGuess.from_platform(platform, 0, 1e6).t2 == 3_000
+    assert not RamseyGuess.from_platform(platform, 0, 1e6).calibrated
     calibration.t2 = (2_000, None)
-    assert RamseyGuess.from_platform(platform, 0, 1e6).t2 == 2_000
+    assert RamseyGuess.from_platform(platform, 0, 1e6) == RamseyGuess(
+        -1e6, 2_000, calibrated=True
+    )
+
+
+def test_fix_decay():
+    """The decay is fixed only for a calibrated T2* much longer than the delays."""
+    guess = RamseyGuess(detuning=10e6, t2=30_000, calibrated=True)
+    assert fix_decay(WAITS, guess, 30)
+    assert not fix_decay(WAITS, guess, 100)
+    assert not fix_decay(WAITS, guess, None)
+    assert not fix_decay(WAITS, replace(guess, calibrated=False), 30)
+    assert not fix_decay(WAITS[:1], guess, 30)
+
+
+@pytest.mark.parametrize("n0", [0.1, 1.0])
+def test_fit_fixed_decay(n0):
+    """With the decay fixed, the other parameters are still fitted."""
+    t2 = 30_000
+    guess = RamseyGuess(detuning=GUESS.detuning, t2=t2, calibrated=True)
+    prob = model(WAITS, n0, 0.3, detuning=GUESS.detuning + 20e3, t2=t2)
+    popt, perr = fit_residual_photons(WAITS, prob, None, CONSTANTS, guess, fixed=True)
+    assert popt[0] == pytest.approx(n0, rel=1e-3)
+    assert popt[4] == pytest.approx(GUESS.detuning + 20e3, abs=1)
+    assert popt[5:] == pytest.approx([1 / t2, 1.0])
+    assert perr[5:] == [0.0, 0.0]
+
+
+def test_fit_decay_fixed_report():
+    """The protocol fixes the decay of a long calibrated T2*, and reports it."""
+    t2 = 30_000
+    data = synthetic_data([0.2, 1.2], t2=t2)
+    data.guess = {0: asdict(RamseyGuess(GUESS.detuning, t2, calibrated=True))}
+    results = _fit(data)
+    assert results.decay_fixed[0]
+    for state, n0 in enumerate([0.2, 1.2]):
+        assert results.n0[0][state][0] == pytest.approx(n0, rel=1e-3)
+    _, report = _plot(data, 0, results)
+    assert "fixed" in report
+    assert "T2*" in report  # only the expected one
+    assert "Ground T2*" not in report
+
+    data.freeze_decay = None
+    assert not _fit(data).decay_fixed[0]
 
 
 def test_sequences(platform):
@@ -289,7 +334,7 @@ def test_protocol(platform, tmp_path):
     data = _acquisition(params, platform, [0, 1])
     assert data.constants[0] == pytest.approx(asdict(CONSTANTS))
     assert data.constants[1] is None
-    assert data.guess[0] == pytest.approx(asdict(GUESS))
+    assert data.guess[0] == pytest.approx(asdict(replace(GUESS, calibrated=True)))
     assert data.amplitude == {0: 0.2, 1: 0.2}
     assert data.envelope == {q: {"kind": "rectangular"} for q in [0, 1]}
     assert set(data.data) == {(q, s) for q in [0, 1] for s in STATES}
@@ -297,7 +342,7 @@ def test_protocol(platform, tmp_path):
     data.save(tmp_path)
     data = ResidualPhotonsData.load(tmp_path)
     assert data.dispersive_constants(0) == CONSTANTS
-    assert data.ramsey_guess(0) == GUESS
+    assert data.ramsey_guess(0) == replace(GUESS, calibrated=True)
 
     results = _fit(data)
     assert 1 not in results
