@@ -19,6 +19,7 @@ from qibolab import (
 from scipy.optimize import curve_fit
 from scipy.special import erf
 
+from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.config import log
 from qibocal.protocols.plotting import (
@@ -135,6 +136,9 @@ def _acquisition(
     between the RX pulse and the readout is the same for every tau. This way the qubit
     decays by the same amount before every measurement, and the decay does not distort
     the shape of the dip.
+
+    The latencies of the flux and drive lines are set to zero during the experiment, so
+    that the measured flux delay does not depend on the latencies currently applied.
     """
     sampling_rate = platform.sampling_rate
     assert sampling_rate is not None
@@ -207,6 +211,13 @@ def _acquisition(
         relaxation_time=params.relaxation_time,
         acquisition_type=AcquisitionType.DISCRIMINATION,
         averaging_mode=AveragingMode.CYCLIC,
+        updates=[
+            {
+                platform.qubits[qubit].flux: {"latency": 0.0},
+                platform.qubits[qubit].drive: {"latency": 0.0},
+            }
+            for qubit in targets
+        ],
     )
 
     for qubit in targets:
@@ -302,4 +313,17 @@ def _plot(data: DriveFluxTimingData, fit: DriveFluxTimingResults, target: QubitI
     return [fig], fitting_report
 
 
-drive_flux_timing = Protocol(_acquisition, _fit, _plot)
+def _update(results: DriveFluxTimingResults, platform: Platform, target: QubitId):
+    """Compensate the flux delay with the latencies of the flux and drive lines.
+
+    The flux delay is measured with both latencies set to zero, so it replaces the
+    current latencies. Latencies cannot be negative, so a flux line arriving early is
+    postponed with the flux latency, and one arriving late by postponing the drive line
+    instead.
+    """
+    delay = results.flux_delay[target][0]
+    update.flux_latency(max(-delay, 0.0), platform, target)
+    update.drive_latency(max(delay, 0.0), platform, target)
+
+
+drive_flux_timing = Protocol(_acquisition, _fit, _plot, _update)

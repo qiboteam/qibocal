@@ -6,8 +6,10 @@ from qibocal.protocols.flux_dependence.drive_flux_timing import (
     INITIAL_DELAY,
     DriveFluxTimingData,
     DriveFluxTimingParameters,
+    DriveFluxTimingResults,
     _acquisition,
     _fit,
+    _update,
     drive_flux_timing_fit,
 )
 
@@ -50,14 +52,18 @@ def test_drive_flux_timing_timeline(platform, monkeypatch):
     execute = platform.execute
 
     def spy(*args, **kwargs):
-        calls.append(args)
+        calls.append((args, kwargs))
         return execute(*args, **kwargs)
 
     monkeypatch.setattr(platform, "execute", spy)
     _acquisition(_params(8, 4), platform, [0])
-    [(sequences, sweepers)] = calls
+    [((sequences, sweepers), kwargs)] = calls
     sequence = sequences[0].align_to_delays()
     qubit = platform.qubits[0]
+    # the latencies are cleared during the experiment
+    assert kwargs["updates"] == [
+        {qubit.flux: {"latency": 0.0}, qubit.drive: {"latency": 0.0}}
+    ]
 
     def starts(channel):
         """Start time of every non-delay event on a channel."""
@@ -89,3 +95,23 @@ def test_drive_flux_timing_default_shift_max(platform):
 def test_drive_flux_timing_too_few_points(platform):
     with pytest.raises(ValueError, match="shift_max"):
         _acquisition(_params(4, 4), platform, [0])
+
+
+def test_drive_flux_timing_update(platform):
+    qubit = platform.qubits[0]
+
+    def update(flux_delay):
+        results = DriveFluxTimingResults(flux_delay={0: [flux_delay, 0.1]})
+        _update(results, platform, 0)
+        return (
+            platform.config(qubit.flux).latency,
+            platform.config(qubit.drive).latency,
+        )
+
+    # a flux line arriving early is postponed
+    assert update(-2.0) == (2, 0)
+    # a following measurement replaces the latencies already applied
+    assert update(-1.0) == (1, 0)
+    # a flux line arriving late postpones the drive line instead
+    assert update(3.0) == (0, 3)
+    assert update(-5.0) == (5, 0)
