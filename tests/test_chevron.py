@@ -6,6 +6,7 @@ import pytest
 from conftest import approx_for_regression
 from qibolab import Pulse, PulseSequence, Rectangular, VirtualZ
 
+from qibocal.natives import canonical
 from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
     ChevronData,
     ChevronResults,
@@ -91,7 +92,10 @@ def _parking_platform(parked: dict):
         },
         natives=SimpleNamespace(
             single_qubit={q: single_qubit(q) for q in qubits},
-            two_qubit={pair: SimpleNamespace(CZ=cz(pair)) for pair in pairs},
+            two_qubit={
+                canonical(pair): {"CZ": SimpleNamespace(create_sequence=cz(pair))}
+                for pair in pairs
+            },
         ),
     )
 
