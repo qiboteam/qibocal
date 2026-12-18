@@ -312,15 +312,9 @@ def _plot(data: CalibrateMixersData, target: QubitId, fit: CalibrateMixersResult
         data.final_calibration,
     )
     for module_key in sorted(initial_calibration):
-        initial = initial_calibration[module_key]
-        final = final_calibration[module_key]
-
-        # Need this when loading from JSON
-        if isinstance(initial, ModuleCalibrationData) or isinstance(
-            final, ModuleCalibrationData
-        ):
-            initial = ModuleCalibrationData.from_dict(initial)
-            final = ModuleCalibrationData.from_dict(final)
+        # data loaded from disk hold plain dicts, freshly acquired data dataclasses
+        initial = ModuleCalibrationData.from_dict(initial_calibration[module_key])
+        final = ModuleCalibrationData.from_dict(final_calibration[module_key])
 
         # Add module header
         table_rows.append(
