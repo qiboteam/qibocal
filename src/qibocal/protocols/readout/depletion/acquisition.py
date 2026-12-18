@@ -29,7 +29,11 @@ class DepletionParameters(Parameters):
     delay: RangeLike
     """Delay between the two RX90 pulses of the Ramsey [ns]."""
     detuning: float
-    """Ramsey detuning [Hz], added to the drive frequency.
+    """Ramsey detuning [Hz].
+
+    It is implemented by the phase of the second RX90 pulse, which advances by
+    :math:`2\\pi \\Delta t` with the delay :math:`t`, keeping the drive frequency, and
+    thus the preparation of the excited state, calibrated.
 
     It should be large compared to the ac-Stark shift of the residual photons, in order
     to separate the frequency modulation from the oscillation. The actual detuning of
@@ -165,18 +169,19 @@ def acquire(
         envelope=params.envelope,
     )
 
-    updates = []
-    for qubit in targets:
-        channel = platform.qubits[qubit].drive
-        frequency = platform.config(channel).frequency
-        updates.append({channel: {"frequency": frequency + params.detuning}})
-
     wait = Sweeper(
         parameter=Parameter.duration,
         range=to_range(params.delay),
         pulses=experiment.ramsey,
     )
-    sweepers = [[wait]]
+    # the detuning is a phase ramp of the second pi/2 pulse, keeping the drive
+    # frequency, and thus the preparation of the excited state, calibrated
+    phase = Sweeper(
+        parameter=Parameter.relative_phase,
+        values=np.mod(2 * np.pi * params.detuning * wait.values * 1e-9, 2 * np.pi),
+        pulses=experiment.phase,
+    )
+    sweepers = [[wait, phase]]
     relaxes = np.array([relax], dtype=float)
     if swept:
         relax_sweeper = Sweeper(
@@ -191,7 +196,6 @@ def acquire(
         sweepers,
         nshots=params.nshots,
         relaxation_time=params.relaxation_time,
-        updates=updates,
         acquisition_type=AcquisitionType.DISCRIMINATION,
         averaging_mode=AveragingMode.CYCLIC,
     )
@@ -200,7 +204,9 @@ def acquire(
     data = ResidualPhotonsData(
         amplitude={q: populate[q].probe.amplitude for q in targets},
         duration={q: populate[q].probe.duration for q in targets},
-        envelope={q: populate[q].probe.envelope.model_dump() for q in targets},
+        envelope={
+            q: populate[q].probe.envelope.model_dump(mode="json") for q in targets
+        },
         native=params.native,
         offset=experiment.offset,
         constants=constants,

@@ -40,7 +40,9 @@ Protocol description
 The qubit is prepared either in :math:`\ket{0}` or in :math:`\ket{1}`. Then
 
 1. the native measurement populates the resonator, possibly with a different probe amplitude, duration, or envelope (e.g. rectangular, for a passive depletion, or a candidate depletion pulse), while the final measurement is always the native one;
-2. after a wait time ``relax``, a detuned Ramsey is played, sweeping the delay between the :math:`\pi/2` pulses;
+2. after a wait time ``relax``, a detuned Ramsey is played, sweeping the delay between the :math:`\pi/2` pulses, with the
+   detuning implemented by the phase of the second one, such that the drive frequency, and thus the preparation of
+   :math:`\ket{1}`, stays calibrated;
 3. after a further ``buffer`` time, the qubit is measured.
 
 The ring-down before the Ramsey is ``relax``, plus the part of the first measurement following its probe, e.g. a longer

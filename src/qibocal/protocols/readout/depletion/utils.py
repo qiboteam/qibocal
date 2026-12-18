@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
-from qibolab import Delay, Envelope, Platform, PulseSequence, Readout
+from qibolab import Delay, Envelope, Platform, Pulse, PulseSequence, Readout
 from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import QubitId
@@ -70,8 +70,10 @@ class RamseyGuess:
     detuning: float
     r"""Detuning :math:`\Delta / 2\pi` of the qubit from the drive [Hz].
 
-    It is the opposite of the Ramsey ``detuning``, which shifts the drive frequency,
-    assuming the drive to be resonant with the qubit.
+    Its magnitude is the Ramsey ``detuning``, assuming the drive to be resonant with the
+    qubit. Its sign depends on the phase convention of the electronics, since the
+    detuning is implemented by the phase of the second :math:`\pi/2` pulse, thus both
+    signs are tried by :func:`fit_residual_photons`.
     """
     t2: float
     r"""Ramsey coherence time :math:`T_2^* = 1 / \Gamma_2` [ns]."""
@@ -87,8 +89,14 @@ class RamseyGuess:
         one, and on :data:`T2_GUESS`.
         """
         calibration = platform.calibration.single_qubits[qubit]
-        t2 = calibration.t2 or calibration.t2_spin_echo
-        return cls(detuning=-detuning, t2=t2[0] if t2 is not None else T2_GUESS)
+        candidates = [calibration.t2, calibration.t2_spin_echo]
+        valid = [t2[0] for t2 in candidates if t2 is not None and _positive(t2[0])]
+        return cls(detuning=-detuning, t2=valid[0] if valid else T2_GUESS)
+
+
+def _positive(value: float | None) -> bool:
+    """Whether a calibrated value is positive and finite."""
+    return value is not None and bool(np.isfinite(value)) and value > 0
 
 
 def residual_photons_model(
@@ -157,6 +165,10 @@ def _response(
     )
 
 
+STRETCH_GUESS = 1.5
+"""Initial stretch exponent, halfway between exponential and Gaussian decays."""
+
+
 N0_GRID = np.concatenate([[0.0], np.geomspace(1e-3, 1e3, 601)])
 """Photon numbers scanned to initialize the fit."""
 
@@ -199,7 +211,8 @@ def fit_residual_photons(
     The fit is initialized by scanning :math:`n_0` on :data:`N0_GRID`, with the
     detuning and the decay from ``guess``, solving the remaining linear problem for each
     value (cf. :func:`_linear_fit`). It is then refined by a non-linear least squares,
-    first with an exponential decay, and finally on all the parameters.
+    first with an exponential decay, and finally on all the parameters. Both signs of
+    the detuning are tried, keeping the best fit.
 
     Returns the parameters and their errors, in the order of
     :func:`residual_photons_model`.
@@ -213,16 +226,6 @@ def fit_residual_photons(
         if positive.size > 0:
             sigma = np.where(error > 0, error, positive.min())
     weights = 1 / sigma if sigma is not None else np.ones_like(t)
-
-    decay = 1 / guess.t2
-    scan = [
-        _linear_fit(
-            t, y, weights, _response(t, n0, guess.detuning, decay, 1.0, constants)
-        )
-        for n0 in N0_GRID
-    ]
-    best = int(np.argmin([residuals for residuals, _ in scan]))
-    offset, a_cos, a_sin = scan[best][1]
 
     # detuning in MHz and decay in 1/us, for a better conditioning
     def model(x, n0, phi0, offset, amplitude, detuning, decay, stretch):
@@ -238,37 +241,57 @@ def fit_residual_photons(
             constants,
         )
 
-    p0 = [
-        N0_GRID[best],
-        float(np.arctan2(a_sin, a_cos)),
-        float(np.clip(offset, 0, 1)),
-        float(np.clip(np.hypot(a_cos, a_sin), 0, 1)),
-        guess.detuning * 1e-6,
-        decay * 1e3,
-    ]
-    lower = [0, -np.inf, 0, 0, -np.inf, 0]
-    upper = [np.inf, np.inf, 1, 1, np.inf, np.inf]
+    # detunings beyond the Nyquist frequency of the delays are aliases [MHz]
+    nyquist = 500 / np.min(np.diff(np.unique(t))) if len(np.unique(t)) > 1 else np.inf
+    lower = [0, -np.inf, 0, 0, -nyquist, 0]
+    upper = [np.inf, np.inf, 1, 1, nyquist, np.inf]
     options = {"sigma": sigma, "absolute_sigma": sigma is not None, "maxfev": 10000}
+    decay = 1 / guess.t2
 
-    exponential, _ = curve_fit(
-        lambda x, *p: model(x, *p, 1.0), t, y, p0=p0, bounds=(lower, upper), **options
-    )
-    popt, pcov = curve_fit(
-        model,
-        t,
-        y,
-        p0=[*exponential, STRETCH_GUESS],
-        bounds=([*lower, 1], [*upper, 2]),
-        **options,
+    def refine(detuning: float) -> tuple[float, npt.NDArray, npt.NDArray]:
+        """Fit starting from a detuning guess, returning the cost and the result."""
+        scan = [
+            _linear_fit(t, y, weights, _response(t, n0, detuning, decay, 1, constants))
+            for n0 in N0_GRID
+        ]
+        best = int(np.argmin([residuals for residuals, _ in scan]))
+        offset, a_cos, a_sin = scan[best][1]
+        p0 = [
+            N0_GRID[best],
+            float(np.arctan2(a_sin, a_cos)),
+            float(np.clip(offset, 0, 1)),
+            float(np.clip(np.hypot(a_cos, a_sin), 0, 1)),
+            detuning * 1e-6,
+            decay * 1e3,
+        ]
+        exponential, _ = curve_fit(
+            lambda x, *p: model(x, *p, 1.0),
+            t,
+            y,
+            p0=p0,
+            bounds=(lower, upper),
+            **options,
+        )
+        popt, pcov = curve_fit(
+            model,
+            t,
+            y,
+            p0=[*exponential, STRETCH_GUESS],
+            bounds=([*lower, 1], [*upper, 2]),
+            **options,
+        )
+        cost = float(np.sum(((model(t, *popt) - y) * weights) ** 2))
+        return cost, popt, pcov
+
+    # the sign of the detuning depends on the phase convention of the electronics,
+    # while only its relative sign with the dispersive shift is physical
+    _, popt, pcov = min(
+        (refine(sign * guess.detuning) for sign in (1, -1)), key=lambda fit: fit[0]
     )
     perr = np.sqrt(np.diag(pcov))
     popt[1] = angle_wrap(popt[1])
     scale = np.array([1, 1, 1, 1, 1e6, 1e-3, 1])
     return (popt * scale).tolist(), (perr * scale).tolist()
-
-
-STRETCH_GUESS = 1.5
-"""Initial stretch exponent, halfway between exponential and Gaussian decays."""
 
 
 @dataclass
@@ -283,6 +306,8 @@ class ResidualPhotonsSequences:
     """Sequence for each prepared state."""
     ramsey: list[Delay]
     """Delays between the two :math:`\\pi/2` pulses."""
+    phase: list[Pulse]
+    """Second :math:`\\pi/2` pulses, whose phase implements the Ramsey detuning."""
     relax: list[Delay]
     """Delays between the end of the first measurement and the Ramsey."""
     populate: dict[int, dict[QubitId, Readout]]
@@ -312,17 +337,22 @@ def residual_photons_sequences(
 
     .. code-block:: text
 
-        drive:        [RX] ------------ relax -- RX90 -- wait -- RX90
-        acquisition:  ---- [populate] - relax ------------ wait --------- buffer -- MZ
+        drive:        [RX] ------------ relax -- RX90 -- wait -- RX90(phase)
+        acquisition:  ---- [populate] - relax ------------ wait --------------- buffer -- MZ
 
     The first measurement is the native one, populating the resonator, possibly with
     the probe ``amplitude``, ``duration`` [ns] and ``envelope`` replaced (cf.
     :func:`populating_readout`). ``relax`` [ns] is the wait time after the end of the
     first measurement, before the Ramsey, and ``buffer`` [ns] separates the Ramsey from
     the final measurement, to empty the resonator before it.
+
+    The drive frequency is not altered, since it would also detune the preparation of
+    :math:`\ket{1}`: the Ramsey detuning is implemented by the phase of the second
+    :math:`\pi/2` pulse, swept together with the delay.
     """
     sequences = {state: PulseSequence() for state in STATES}
     ramsey: list[Delay] = []
+    phase: list[Pulse] = []
     relax_delays: list[Delay] = []
     populate: dict[int, dict[QubitId, Readout]] = {state: {} for state in STATES}
     measure: dict[int, dict[QubitId, Readout]] = {state: {} for state in STATES}
@@ -334,6 +364,9 @@ def residual_photons_sequences(
         acquisition = platform.qubits[qubit].acquisition
         rx = natives.RX()
         rx90 = natives.R(theta=np.pi / 2)
+        # distinct pulses, whose phase is swept
+        second = PulseSequence([(ch, pulse.new()) for ch, pulse in rx90])
+        phase += [pulse for _, pulse in second]
         wait = [Delay(duration=0), Delay(duration=0)]
         rest = [Delay(duration=relax), Delay(duration=relax)]
         ramsey += wait
@@ -343,7 +376,9 @@ def residual_photons_sequences(
             native = natives.MZ()[0][1]
             m1 = populating_readout(native, amplitude, duration, envelope)
             m2 = native.new()
-            offset[qubit] = m1.duration - m1.probe.duration
+            # the Ramsey starts after both the probe and the acquisition
+            start = max(m1.duration, m1.probe.duration)
+            offset[qubit] = start - m1.probe.duration
             populate[state][qubit] = m1
             measure[state][qubit] = m2
 
@@ -352,13 +387,16 @@ def residual_photons_sequences(
                 sequence += rx
                 sequence.append((acquisition, Delay(duration=rx.duration)))
             sequence.append((acquisition, m1))
-            sequence.append((drive, Delay(duration=m1.duration)))
+            sequence.append((acquisition, Delay(duration=start - m1.duration)))
+            sequence.append((drive, Delay(duration=start)))
             sequence.append((drive, rest[0]))
             sequence.append((acquisition, rest[1]))
             sequence += rx90
             sequence.append((drive, wait[0]))
-            sequence += rx90
-            sequence.append((acquisition, Delay(duration=2 * rx90.duration)))
+            sequence += second
+            sequence.append(
+                (acquisition, Delay(duration=rx90.duration + second.duration))
+            )
             sequence.append((acquisition, wait[1]))
             sequence.append((acquisition, Delay(duration=buffer)))
             sequence.append((acquisition, m2))
@@ -367,6 +405,7 @@ def residual_photons_sequences(
     return ResidualPhotonsSequences(
         sequences=sequences,
         ramsey=ramsey,
+        phase=phase,
         relax=relax_delays,
         populate=populate,
         offset=offset,
@@ -383,8 +422,8 @@ def populating_readout(
     """First measurement, populating the resonator.
 
     It is a new copy of the ``native`` readout, with the probe ``amplitude``,
-    ``duration`` [ns] and ``envelope`` replaced, if given. The acquisition is stretched
-    to the probe duration.
+    ``duration`` [ns] and ``envelope`` replaced, if given. The acquisition is kept, to
+    preserve its calibration, even if its result is not used.
 
     Only the first measurement is altered, so that the final one is always the
     calibrated readout.
@@ -393,9 +432,4 @@ def populating_readout(
     probe = native.probe.model_copy(
         update={key: value for key, value in replace.items() if value is not None}
     )
-    acquisition = (
-        native.acquisition.model_copy(update={"duration": duration})
-        if duration is not None
-        else native.acquisition
-    )
-    return native.model_copy(update={"probe": probe, "acquisition": acquisition}).new()
+    return native.model_copy(update={"probe": probe}).new()
