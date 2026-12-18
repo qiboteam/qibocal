@@ -176,9 +176,11 @@ def acquire(
     )
     # the detuning is a phase ramp of the second pi/2 pulse, keeping the drive
     # frequency, and thus the preparation of the excited state, calibrated
+    # the ramp is not wrapped: the drivers sweep a range with a fixed step, and wrap
+    # the phase themselves
     phase = Sweeper(
         parameter=Parameter.relative_phase,
-        values=np.mod(2 * np.pi * params.detuning * wait.values * 1e-9, 2 * np.pi),
+        values=2 * np.pi * params.detuning * wait.values * 1e-9,
         pulses=experiment.phase,
     )
     sweepers = [[wait, phase]]
