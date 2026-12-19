@@ -16,7 +16,7 @@ from qibocal.config import log
 from ...plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from ...utils import RangeLike, table_dict, table_html
 from .acquisition import DepletionParameters, ResidualPhotonsData, acquire
-from .ramsey import STATE_NAMES, fit_ramsey
+from .ramsey import STATE_NAMES, TraceFit, fit_ramsey
 from .utils import HZ_TO_RAD_NS, STATES, regularize_errors
 
 __all__ = ["resonator_depletion"]
@@ -54,6 +54,12 @@ class ResonatorDepletionResults(Results):
 
     They are the ring-down extrapolated to ``relax = 0``, for each prepared state, with
     ``None`` where not enough Ramsey traces are fitted.
+    """
+    detuning_sign: dict[QubitId, int] = field(default_factory=dict)
+    """Sign of the fitted qubit detuning, relative to the Ramsey ``detuning``.
+
+    It is the phase convention of the electronics, chosen once for all the traces of a
+    qubit, cf. :func:`_detuning_sign`.
     """
     native: bool = False
     """Whether the first measurement is the native one.
@@ -148,19 +154,56 @@ class _Ringdown:
     """Linewidth from the ring-down [Hz], and its error."""
 
 
+TraceFits = list[list[TraceFit | None]]
+"""Ramsey fits of all the traces of a qubit, for each state and relax time."""
+
+
+def _trace_fits(
+    data: ResidualPhotonsData, qubit: QubitId, kappa: float, sign: int
+) -> TraceFits:
+    """Fit all the Ramsey traces of a qubit, with ``kappa`` [Hz] and a detuning sign."""
+    return [
+        [
+            fit_ramsey(data, qubit, state, r, kappa=kappa, sign=sign)
+            for r in data.relaxes
+        ]
+        for state in STATES
+    ]
+
+
+def _detuning_sign(fits: dict[int, TraceFits]) -> int:
+    """Detuning sign fitting best all the traces of a qubit together.
+
+    The sign is the same for all the traces, since it is set by the electronics. A
+    single trace only determines it through the ac-Stark shift of its photons, i.e.
+    poorly when they are few, as after long relax times. Summing the residuals of all
+    the traces lets the most populated ones decide. The sign with fewer failed fits is
+    preferred, and then the one with the smallest residuals.
+    """
+
+    def score(sign: int) -> tuple[int, float]:
+        traces = [fit for state in fits[sign] for fit in state]
+        return (
+            sum(fit is None for fit in traces),
+            sum(fit.cost for fit in traces if fit is not None),
+        )
+
+    return min(fits, key=score)
+
+
 def _ringdown(
-    data: ResidualPhotonsData, qubit: QubitId, kappa: float
+    data: ResidualPhotonsData, qubit: QubitId, fits: TraceFits
 ) -> _Ringdown | None:
-    """Fit all the Ramsey traces of a qubit with ``kappa`` [Hz], then their ring-down.
+    """Fit the ring-down of the Ramsey traces of a qubit.
 
     The ring-down is fitted for the states with at least two Ramsey fits, sharing the
     linewidth. ``None`` is returned if there is none, or the fit fails.
     """
     relaxes = data.relaxes
-    n0 = []
-    for state in STATES:
-        fits = [fit_ramsey(data, qubit, state, r, kappa=kappa) for r in relaxes]
-        n0.append([fit.n0 if fit is not None else None for fit in fits])
+    n0 = [
+        [fit.n0 if fit is not None else None for fit in state_fits]
+        for state_fits in fits
+    ]
     valid = {
         state: [i for i, n in enumerate(n0[state]) if n is not None] for state in STATES
     }
@@ -201,8 +244,14 @@ def _fit(data: ResidualPhotonsData) -> ResonatorDepletionResults:
             continue
         results.relax[qubit] = data.relaxes.tolist()
         kappa, last, converged = constants.kappa, None, False
+        # the detuning sign is chosen once, with the calibrated linewidth
+        candidates = {sign: _trace_fits(data, qubit, kappa, sign) for sign in (1, -1)}
+        sign = _detuning_sign(candidates)
+        # the guess is opposite to the Ramsey detuning, cf. RamseyGuess.from_platform
+        results.detuning_sign[qubit] = -sign
+        fits = candidates[sign]
         for _ in range(KAPPA_ITERATIONS):
-            current = _ringdown(data, qubit, kappa)
+            current = _ringdown(data, qubit, fits)
             if current is None:
                 break
             last = current
@@ -210,6 +259,7 @@ def _fit(data: ResidualPhotonsData) -> ResonatorDepletionResults:
             if abs(kappa - previous) <= KAPPA_TOLERANCE * max(previous, kappa):
                 converged = True
                 break
+            fits = _trace_fits(data, qubit, kappa, sign)
         if last is None:
             continue
         # the photons of the last pass, which used the previous linewidth
