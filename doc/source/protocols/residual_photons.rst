@@ -135,7 +135,7 @@ rough :math:`T_2^*` leaves a negligible bias.
 Fitting :math:`\Gamma_2` and :math:`\beta` instead is not constrained by the data, and trades them with the
 measurement-induced dephasing, increasing the error on :math:`n_0`.
 Thus, the decay is fixed to the calibrated :math:`T_2^*`, with an exponential decay, if it exceeds ``freeze_decay``
-times the delay range (30 by default), while :math:`\Delta` is always fitted.
+times the delay range (20 by default), while :math:`\Delta` is always fitted.
 The decay is only fixed to a Ramsey :math:`T_2^*`, not to the fallbacks of the initial guess.
 
 The following table compares the RMS error on :math:`n_0`, fitting the decay or fixing it, from simulations with a
@@ -174,6 +174,9 @@ The ranges span exponential and Gaussian decays, with the fixed :math:`T_2^*` of
 Above 30, fixing the decay is never worse, and halves the error, which is worth four times the shots.
 Below, the worst case is a Gaussian decay with an underestimated :math:`T_2^*`, against which the fixed exponential
 decay is too fast.
+At 20, fixing it is only slightly worse in that case, while it still halves the error otherwise.
+On hardware, on a flux-tunable qubit with :math:`T_2^*` 24 times the delay range, it reduced the error on the
+ring-down linewidth by more than three times.
 For fixed-frequency qubits, whose decay is exponential, ``freeze_decay`` may be lowered to about 10.
 
 .. note::
