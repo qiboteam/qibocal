@@ -233,6 +233,9 @@ This is a time-domain measurement of the rate which actually empties the resonat
 only sets the scale of the photons.
 Since the photons fitted from each Ramsey depend on :math:`\kappa` as well, the Ramsey fits start from the calibrated
 one, and they are repeated with the one from the ring-down, until it converges.
+The sign of the detuning is chosen once for all the traces of a qubit, fitting them best together, since it is set by
+the electronics, while a single trace determines it only through the ac-Stark shift of its photons, i.e. poorly after
+long relax times.
 The linewidth is then stored in the calibration, together with the photons, if the first measurement is the native one.
 
 Together, :math:`n` and :math:`\kappa` give the photons left after any latency following the measurement.

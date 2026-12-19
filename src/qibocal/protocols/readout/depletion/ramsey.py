@@ -15,7 +15,7 @@ from ...utils import table_dict, table_html
 from .acquisition import DepletionParameters, ResidualPhotonsData, acquire
 from .utils import (
     STATES,
-    fit_residual_photons,
+    fit_residual_photons_cost,
     fix_decay,
     residual_photons_model,
     saturated,
@@ -87,6 +87,8 @@ class TraceFit:
     """Errors of the parameters."""
     fixed: bool = False
     """Whether the decay was fixed, cf. :func:`.utils.fix_decay`."""
+    cost: float = 0.0
+    """Weighted residuals of the fit."""
 
     @property
     def n0(self) -> list[float]:
@@ -124,11 +126,13 @@ def fit_ramsey(
     state: int,
     relax: float,
     kappa: float | None = None,
+    sign: int | None = None,
 ) -> TraceFit | None:
     """Fit a single Ramsey trace.
 
-    ``kappa`` [Hz] replaces the calibrated linewidth, if given. ``None`` is returned if
-    the constants are not calibrated, or the fit fails.
+    ``kappa`` [Hz] replaces the calibrated linewidth, if given, and ``sign`` selects the
+    sign of the detuning guess (cf. :func:`.utils.fit_residual_photons`). ``None`` is
+    returned if the constants are not calibrated, or the fit fails.
     """
     constants = data.dispersive_constants(qubit)
     if constants is not None and kappa is not None:
@@ -139,8 +143,14 @@ def fit_ramsey(
     guess = data.ramsey_guess(qubit)
     fixed = fix_decay(values.wait, guess, data.freeze_decay)
     try:
-        popt, perr = fit_residual_photons(
-            values.wait, values.prob, values.error, constants, guess, fixed=fixed
+        popt, perr, cost = fit_residual_photons_cost(
+            values.wait,
+            values.prob,
+            values.error,
+            constants,
+            guess,
+            fixed=fixed,
+            sign=sign,
         )
     except (RuntimeError, ValueError) as e:
         log.warning(
@@ -148,7 +158,7 @@ def fit_ramsey(
             f"{relax} ns: {e}"
         )
         return None
-    return TraceFit(popt, perr, fixed)
+    return TraceFit(popt, perr, fixed, cost)
 
 
 def _acquisition(

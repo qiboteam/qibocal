@@ -11,10 +11,12 @@ from qibocal.protocols.readout.depletion.acquisition import (
     ResidualPhotonsData,
     ResidualPhotonsType,
 )
+from qibocal.protocols.readout.depletion.ramsey import TraceFit
 from qibocal.protocols.readout.depletion.ringdown import (
     ResonatorDepletionParameters,
     ResonatorDepletionResults,
     _acquisition,
+    _detuning_sign,
     _fit,
     _plot,
     _update,
@@ -36,7 +38,9 @@ PHOTONS = [3.0, 1.5]
 """Photons left by the first measurement, for each state."""
 
 
-def synthetic_data(kappa=CONSTANTS.kappa, native=True) -> ResidualPhotonsData:
+def synthetic_data(
+    kappa=CONSTANTS.kappa, native=True, detuning=GUESS.detuning
+) -> ResidualPhotonsData:
     """Data generated from the model, with the true ``kappa``.
 
     The calibrated one, used by the Ramsey fits, is the one of :data:`CONSTANTS`.
@@ -53,7 +57,7 @@ def synthetic_data(kappa=CONSTANTS.kappa, native=True) -> ResidualPhotonsData:
                 state * np.pi,
                 0.5,
                 0.45,
-                GUESS.detuning,
+                detuning,
                 1 / GUESS.t2,
                 1.0,
                 replace(CONSTANTS, kappa=kappa),
@@ -157,8 +161,8 @@ def test_fit_missing_state(monkeypatch):
     """If only one state is fitted, kappa comes from it alone."""
     original = ringdown_module.fit_ramsey
 
-    def fit_ground(data, qubit, state, relax, kappa=None):
-        return original(data, qubit, state, relax, kappa) if state == 0 else None
+    def fit_ground(data, qubit, state, relax, kappa=None, sign=None):
+        return original(data, qubit, state, relax, kappa, sign) if state == 0 else None
 
     monkeypatch.setattr(ringdown_module, "fit_ramsey", fit_ground)
     results = _fit(synthetic_data(kappa=3.5e6))
@@ -172,8 +176,8 @@ def test_update_missing_state(platform, monkeypatch):
     monkeypatch.setattr(
         ringdown_module,
         "fit_ramsey",
-        lambda data, qubit, state, relax, kappa=None: (
-            original(data, qubit, state, relax, kappa) if state == 0 else None
+        lambda data, qubit, state, relax, kappa=None, sign=None: (
+            original(data, qubit, state, relax, kappa, sign) if state == 0 else None
         ),
     )
     _update(_fit(synthetic_data()), platform, 0)
@@ -195,3 +199,25 @@ def test_plot_without_fit():
     assert len(figures) == 1 and report == ""
     figures, report = _plot(data, 0, _fit(data))
     assert len(figures) == 2 and "Kappa" in report
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_fit_detuning_sign(sign):
+    """The detuning sign is found once for all the traces, and stored."""
+    results = _fit(synthetic_data(detuning=sign * GUESS.detuning))
+    # the guess is opposite to the Ramsey detuning
+    assert results.detuning_sign[0] == -sign
+    assert results.kappa[0][0] == pytest.approx(CONSTANTS.kappa, rel=1e-3)
+    for state in STATES:
+        assert results.photons[0][state][0] == pytest.approx(PHOTONS[state], rel=1e-3)
+
+
+def test_detuning_sign_choice():
+    """Fewer failed fits come first, then the smallest total residuals."""
+
+    def fits(*costs):
+        return [[TraceFit([], [], cost=c) if c is not None else None for c in costs]]
+
+    assert _detuning_sign({1: fits(1.0, 5.0), -1: fits(2.0, 3.0)}) == -1
+    assert _detuning_sign({1: fits(1.0, 5.0), -1: fits(1.0, 6.0)}) == 1
+    assert _detuning_sign({1: fits(1.0, None), -1: fits(9.0, 9.0)}) == -1

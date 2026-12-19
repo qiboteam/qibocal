@@ -29,6 +29,7 @@ __all__ = [
     "RamseyGuess",
     "ResidualPhotonsSequences",
     "fit_residual_photons",
+    "fit_residual_photons_cost",
     "fix_decay",
     "photon_dephasing",
     "populating_readout",
@@ -285,6 +286,7 @@ def fit_residual_photons(
     constants: DispersiveConstants,
     guess: RamseyGuess,
     fixed: bool = False,
+    sign: int | None = None,
 ) -> tuple[list[float], list[float]]:
     r"""Fit the residual photons model, with :math:`\kappa` and :math:`\chi` fixed.
 
@@ -305,11 +307,30 @@ def fit_residual_photons(
     detuning and the decay from ``guess``, solving the remaining linear problem for each
     value (cf. :func:`_linear_fit`). It is then refined by a non-linear least squares,
     first with an exponential decay, and finally on all the parameters (or once, with
-    the decay fixed). Both signs of
-    the detuning are tried, keeping the best fit.
+    the decay fixed). Both signs of the detuning are tried, keeping the best fit, unless
+    ``sign`` selects one, starting from ``sign * guess.detuning``.
 
     Returns the parameters and their errors, in the order of
     :func:`residual_photons_model`.
+    """
+    popt, perr, _ = fit_residual_photons_cost(
+        t, y, error, constants, guess, fixed=fixed, sign=sign
+    )
+    return popt, perr
+
+
+def fit_residual_photons_cost(
+    t: npt.ArrayLike,
+    y: npt.ArrayLike,
+    error: npt.ArrayLike | None,
+    constants: DispersiveConstants,
+    guess: RamseyGuess,
+    fixed: bool = False,
+    sign: int | None = None,
+) -> tuple[list[float], list[float], float]:
+    """Same as :func:`fit_residual_photons`, also returning the weighted residuals.
+
+    They allow comparing the detuning signs across several traces.
     """
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
@@ -387,12 +408,13 @@ def fit_residual_photons(
 
     # the sign of the detuning depends on the phase convention of the electronics,
     # while only its relative sign with the dispersive shift is physical
-    _, popt, perr = min(
-        (refine(sign * guess.detuning) for sign in (1, -1)), key=lambda fit: fit[0]
+    signs = (1, -1) if sign is None else (sign,)
+    cost, popt, perr = min(
+        (refine(s * guess.detuning) for s in signs), key=lambda fit: fit[0]
     )
     popt[1] = angle_wrap(popt[1])
     scale = np.array([1, 1, 1, 1, 1e6, 1e-3, 1])
-    return (popt * scale).tolist(), (perr * scale).tolist()
+    return (popt * scale).tolist(), (perr * scale).tolist(), cost
 
 
 @dataclass
