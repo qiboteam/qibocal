@@ -10,6 +10,13 @@ actions:
       nshots: 1024
       readout_amplitude: 0.5
 
+  - id: resonator ring-down
+    operation: resonator_ringdown
+    parameters:
+      duration: 500
+      ringdown: 500
+      nshots: 10
+
   - id: resonator high power high amplitude
     operation: resonator_spectroscopy
     parameters:
