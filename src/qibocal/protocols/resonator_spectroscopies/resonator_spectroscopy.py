@@ -146,13 +146,18 @@ class ResonatorSpectroscopyResults(Results):
 
     Only available with the ``s21`` fit, at low power.
     """
+    error_fit_parameters: dict[QubitId, list[float]] = field(default_factory=dict)
+    """Uncertainties of the fitted parameters."""
+    kappa_error: dict[QubitId, float] = field(default_factory=dict)
+    """Uncertainty of the loaded resonator linewidth [Hz]."""
 
     def __contains__(self, key: QubitId):
         return all(
             key in getattr(self, field.name)
             for field in fields(self)
             if isinstance(getattr(self, field.name), dict)
-            and field.name not in ("bare_frequency", "kappa")
+            and field.name
+            not in ("bare_frequency", "kappa", "error_fit_parameters", "kappa_error")
         )
 
 
@@ -248,7 +253,9 @@ def _fit(
     bare_frequency = {}
     frequency = {}
     fitted_parameters = {}
+    errors = {}
     kappa = {}
+    kappa_error = {}
 
     fit = FITS[data.fit_function]
 
@@ -264,12 +271,17 @@ def _fit(
             qubit_data, resonator_type=data.resonator_type, fit="resonator"
         )
         if fit_result is not None:
-            frequency[qubit], fitted_parameters[qubit], _ = fit_result
+            frequency[qubit], fitted_parameters[qubit], perr = fit_result
+            errors[qubit] = [float(e) for e in perr]
             if data.power_level == PowerLevel.high:
                 bare_frequency[qubit] = frequency[qubit]
             elif data.fit_function == "s21":
                 # the s21 model parameters are (resonance, loaded Q, ...)
-                kappa[qubit] = frequency[qubit] / fitted_parameters[qubit][1]
+                resonance, q_loaded = fitted_parameters[qubit][:2]
+                kappa[qubit] = resonance / q_loaded
+                kappa_error[qubit] = float(
+                    kappa[qubit] * np.hypot(perr[0] / resonance, perr[1] / q_loaded)
+                )
 
     return ResonatorSpectroscopyResults(
         frequency=frequency,
@@ -277,6 +289,8 @@ def _fit(
         bare_frequency=bare_frequency if data.power_level == PowerLevel.high else {},
         amplitude=data.amplitudes,
         kappa=kappa,
+        error_fit_parameters=errors,
+        kappa_error=kappa_error,
     )
 
 

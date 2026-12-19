@@ -110,6 +110,27 @@ enhance robustness and accuracy:
 The linear background slope accounts for an additional residual delay :math:`2\pi\tau(f - f_r)`, introducing an extra degree of freedom to the parameter set.
 Parameter estimation is performed through an iterative least squares process to optimize the model parameters.
 
+* Refinement: the algebraic estimate above is the starting point of a least-squares fit of the full complex model,
+  with all its parameters free. Its Jacobian provides the uncertainties of the parameters, scaled by the variance of the
+  residuals, since the data carry no point-wise errors. The refinement also removes the residual tilt of the phase, left
+  by the estimate of :math:`\tau` from the edges of the window, which are still affected by the tails of the resonance.
+
+The environment of the refined model includes a linear slope :math:`a_1` of the background magnitude, i.e.
+:math:`a \to a \left[1 + a_1 (f - f_r)\right]`, as often found when the transmission of the line is not flat across the window.
+The slope is partly degenerate with the Fano angle :math:`\phi` and with :math:`Q_l`, because the tails of an asymmetric resonance
+are themselves antisymmetric in magnitude. Therefore, a Gaussian prior centered on :math:`a_1 = 0`, of width
+:data:`~qibocal.protocols.resonator_spectroscopies.resonator_utils.S21_SLOPE_PRIOR` (a 10% change of the magnitude across the window),
+favours a small slope: it is negligible when the data constrain the slope, and it keeps the fit stable when they do not.
+No higher order is included, to avoid absorbing the resonance itself into the background.
+
+.. note::
+    The probe is rectangular, and it is acquired for its whole duration, from the arrival of its front at the digitizer.
+    Each point thus averages the ring-up transient of the resonator, whose amplitude settles as :math:`e^{-\kappa t/2}`,
+    together with the steady state. For a probe shorter than about :math:`20/\kappa`, the transient broadens the resonance,
+    and the fitted linewidth :math:`\kappa = f_r / Q_l` is overestimated: e.g. by about 40% for :math:`\kappa/2\pi = 450` kHz and a
+    2 µs probe. Use a probe long compared to :math:`1/\kappa` to measure :math:`\kappa`, or the time-domain
+    :ref:`resonator_ringdown`.
+
 .. image:: s12_fit.png
 
 Example
