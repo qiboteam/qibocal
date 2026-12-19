@@ -240,6 +240,11 @@ The linewidth is then stored in the calibration, together with the photons, if t
 
 Together, :math:`n` and :math:`\kappa` give the photons left after any latency following the measurement.
 
+The ring-down is a refinement of the linewidth measured in the frequency domain, by the :ref:`resonator_spectroscopy`,
+and a validation of the photons measured by ``residual_photons``.
+It is not needed for the calibration of the readout operations: the linewidth, from any source, and the photons left
+by the measurement, from ``residual_photons``, are enough to compute the photons left after any latency.
+
 .. autoclass:: qibocal.protocols.readout.depletion.ringdown.ResonatorDepletionParameters
 	:noindex:
 
