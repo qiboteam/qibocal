@@ -50,6 +50,14 @@ acquisition, reported as an offset.
 The photons left right after the native measurement, i.e. without overrides and with ``relax = 0``, are stored in the
 readout calibration, for each prepared state.
 
+The Ramsey only measures a limited number of photons.
+Once the resonator is empty, they leave the contrast reduced by :math:`e^{-d}`, with
+:math:`d = 4 n_0 \chi^2 / (\kappa^2 + 4 \chi^2)`, i.e. about :math:`e^{-n_0 / 2}` for :math:`\kappa \approx 2|\chi|`.
+With many photons, the contrast is lost within the first delays, and the few points before constrain :math:`n_0` only
+loosely: the fit is then unreliable, even if its error looks reasonable.
+Thus, photons with :math:`d > 3`, leaving less than 5% of the contrast, are not stored.
+A lower probe amplitude, a shorter probe, or the ring-down below measure them instead.
+
 .. warning::
 
 	The first measurement is played at the native readout frequency, shared with the final one, since they use the same

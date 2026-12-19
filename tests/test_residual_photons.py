@@ -24,9 +24,11 @@ from qibocal.protocols.readout.depletion.utils import (
     RamseyGuess,
     fit_residual_photons,
     fix_decay,
+    photon_dephasing,
     populating_readout,
     residual_photons_model,
     residual_photons_sequences,
+    saturated,
 )
 
 CONSTANTS = DispersiveConstants(kappa=4.3e6, chi=-1.3e6)
@@ -386,6 +388,34 @@ def test_update(platform):
         platform.calibration.model_dump_json()
     )
     assert dumped.single_qubits[0].readout.residual_photons == readout.residual_photons
+
+
+def test_photon_dephasing():
+    """The contrast left after the ring-down is exp(-photon_dephasing)."""
+    n0 = 2.0
+    t = np.array([50_000.0])  # long after the ring-down, with no decay nor detuning
+
+    def quadrature(phi0):
+        return residual_photons_model(t, n0, phi0, 0.0, 1.0, 0.0, 0.0, 1.0, CONSTANTS)
+
+    # the model is minus the imaginary part of the response, rotated by phi0
+    contrast = np.abs(quadrature(np.pi / 2) + 1j * quadrature(0.0))
+    assert contrast[0] == pytest.approx(np.exp(-photon_dephasing(n0, CONSTANTS)))
+    limit = 3 * (CONSTANTS.kappa**2 + 4 * CONSTANTS.chi**2) / (4 * CONSTANTS.chi**2)
+    assert not saturated(0.99 * limit, CONSTANTS)
+    assert saturated(1.01 * limit, CONSTANTS)
+
+
+def test_update_saturated(platform):
+    """Photons too many to be measured are not stored, and keep the previous ones."""
+    readout = platform.calibration.single_qubits[0].readout
+    results = _fit(synthetic_data([0.5, 30.0]))
+    assert results.saturated[0] == [False, True]
+    _update(results, platform, 0)
+    assert set(readout.residual_photons) == {0}
+
+    _update(_fit(synthetic_data([30.0, 30.0])), platform, 0)
+    assert set(readout.residual_photons) == {0}
 
 
 def test_results_save_native(tmp_path):
