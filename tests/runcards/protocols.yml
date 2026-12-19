@@ -487,6 +487,14 @@ actions:
         kind: rectangular
       nshots: 10
 
+  - id: resonator depletion
+    operation: resonator_depletion
+    parameters:
+      delay: [0, 200, 20]
+      detuning: 10_000_000
+      relax: [0, 100, 50]
+      nshots: 10
+
   - id: single shot classification
     operation: single_shot_classification
     parameters:
