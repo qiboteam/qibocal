@@ -13,7 +13,13 @@ from qibocal.config import log
 from ...plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from ...utils import table_dict, table_html
 from .acquisition import DepletionParameters, ResidualPhotonsData, acquire
-from .utils import STATES, fit_residual_photons, fix_decay, residual_photons_model
+from .utils import (
+    STATES,
+    fit_residual_photons,
+    fix_decay,
+    residual_photons_model,
+    saturated,
+)
 
 __all__ = ["residual_photons"]
 
@@ -49,6 +55,11 @@ class ResidualPhotonsResults(Results):
     """Stretch exponent of the decay, and its error.
 
     It is 1 for an exponential decay, and 2 for a Gaussian one.
+    """
+    saturated: dict[QubitId, list[bool]] = field(default_factory=dict)
+    """Whether the photons are too many to be measured, for each state.
+
+    Cf. :func:`.utils.saturated`. They are not stored in the calibration.
     """
     decay_fixed: dict[QubitId, bool] = field(default_factory=dict)
     """Whether the decay was fixed to the calibrated one, instead of fitted.
@@ -161,6 +172,10 @@ def _fit(data: ResidualPhotonsData) -> ResidualPhotonsResults:
             fit.popt if fit is not None else None for fit in fits
         ]
         results.decay_fixed[qubit] = any(fit is not None and fit.fixed for fit in fits)
+        constants = data.dispersive_constants(qubit)
+        results.saturated[qubit] = [
+            fit is not None and saturated(fit.n0[0], constants) for fit in fits
+        ]
     return results
 
 
@@ -274,13 +289,26 @@ def _update(
     """Store the photons left after the native measurement, for each prepared state.
 
     Nothing is stored if the first measurement was altered, or followed by a relax time.
+    The photons too many to be measured are not stored, cf. :func:`.utils.saturated`.
     """
     if not results.native:
         return
-    photons = {
-        state: n0 for state, n0 in zip(STATES, results.n0[target]) if n0 is not None
-    }
-    update.residual_photons(photons, platform, target)
+    saturation = results.saturated.get(target, [False] * len(STATES))
+    photons = {}
+    for state, n0, lost in zip(STATES, results.n0[target], saturation):
+        if n0 is None:
+            continue
+        if lost:
+            log.warning(
+                f"Residual photons of qubit {target}, state {state}, not stored: the "
+                "Ramsey contrast is lost, so they are too many to be measured. A lower "
+                "probe amplitude, or the ring-down, measures them."
+            )
+            continue
+        photons[state] = n0
+    # the previous values are kept, rather than replaced by none
+    if photons:
+        update.residual_photons(photons, platform, target)
 
 
 residual_photons = Protocol(_acquisition, _fit, _plot, _update)

@@ -24,14 +24,17 @@ from qibocal.protocols.utils import angle_wrap
 __all__ = [
     "FREEZE_DECAY",
     "N0_GRID",
+    "SATURATION",
     "DispersiveConstants",
     "RamseyGuess",
     "ResidualPhotonsSequences",
     "fit_residual_photons",
     "fix_decay",
+    "photon_dephasing",
     "populating_readout",
     "residual_photons_model",
     "residual_photons_sequences",
+    "saturated",
 ]
 
 STATES = (0, 1)
@@ -113,6 +116,34 @@ From simulations with :math:`T_2^*` off by 30%, the fixed decay halves the error
 :math:`n_0` above this ratio, and is at most slightly worse in the worst case, a
 Gaussian decay with an underestimated :math:`T_2^*`, cf. :func:`fix_decay`.
 """
+
+
+SATURATION = 3.0
+"""Photon dephasing above which the photons are not measured, cf. :func:`saturated`.
+
+It leaves 5% of the Ramsey contrast.
+"""
+
+
+def photon_dephasing(n0: float, constants: DispersiveConstants) -> float:
+    r"""Loss of Ramsey contrast caused by the photons, as an exponent.
+
+    Once the resonator is empty, the photons leave the contrast reduced by
+    :math:`e^{-d}`, with :math:`d = 4 n_0 \chi^2 / (\kappa^2 + 4 \chi^2)`, from the
+    imaginary part of :math:`2 n_0 \chi \tau` in :func:`residual_photons_model`.
+    """
+    chi2 = 4 * constants.chi**2
+    return float(n0 * chi2 / (constants.kappa**2 + chi2))
+
+
+def saturated(n0: float, constants: DispersiveConstants) -> bool:
+    """Whether the photons are too many to be measured by the Ramsey.
+
+    Above :data:`SATURATION`, the contrast is lost within the first delays, and the
+    photons are only constrained by the few points before it, such that the fitted
+    value is unreliable.
+    """
+    return photon_dephasing(n0, constants) > SATURATION
 
 
 def fix_decay(t: npt.ArrayLike, guess: RamseyGuess, ratio: float | None) -> bool:
