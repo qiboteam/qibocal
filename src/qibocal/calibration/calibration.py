@@ -209,6 +209,13 @@ class Readout(Model):
     """Ground state position in IQ plane."""
     excited_state: list[float] = Field(default_factory=list)
     """Excited state position in IQ plane."""
+    residual_photons: dict[int, Measure] = Field(default_factory=dict)
+    r"""Photons left in the resonator right after the measurement, :math:`n_0`.
+
+    It maps the state of the qubit, prepared before the measurement, to the photon
+    number at the end of the measurement, excluding the thermal ones, as measured by
+    the ``residual_photons`` protocol.
+    """
 
     @property
     def assignment_fidelity(self):
