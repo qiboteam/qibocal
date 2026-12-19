@@ -53,6 +53,7 @@ def test_s21_fit_parameters_and_errors():
     data, _ = synthetic()
     frequency, params, perr = s21_fit(data)
     assert len(params) == len(perr) == 8
+    assert -np.pi <= params[5] < np.pi
     assert frequency == params[0]
     assert all(e > 0 for e in perr)
     for i, key in enumerate(["resonance", "q_loaded", "q_coupling", "phi"]):

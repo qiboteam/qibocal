@@ -181,7 +181,10 @@ def s21_refine(
     cov = np.linalg.pinv(sol.jac.T @ sol.jac) * variance
     perr = np.zeros(8)
     perr[free] = np.sqrt(np.abs(np.diag(cov))) * step[free]
-    return full(sol.x), perr
+    refined = full(sol.x)
+    # the phase shift is only defined modulo 2π
+    refined[5] = periodic_boundary(refined[5])
+    return refined, perr
 
 
 def _refinement_valid(frequencies: NDArray, p: NDArray, perr: NDArray) -> bool:
