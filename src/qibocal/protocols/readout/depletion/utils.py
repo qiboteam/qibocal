@@ -106,12 +106,12 @@ class RamseyGuess:
         return cls(detuning=-detuning, t2=t2, calibrated=calibrated)
 
 
-FREEZE_DECAY = 30
+FREEZE_DECAY = 20
 r"""Default ratio of :math:`T_2^*` to the delay range, above which the decay is fixed.
 
-From simulations with :math:`T_2^*` off by 30%, the fixed decay is never worse than the
-fitted one above this ratio, and halves the error on :math:`n_0`, cf.
-:func:`fix_decay`.
+From simulations with :math:`T_2^*` off by 30%, the fixed decay halves the error on
+:math:`n_0` above this ratio, and is at most slightly worse in the worst case, a
+Gaussian decay with an underestimated :math:`T_2^*`, cf. :func:`fix_decay`.
 """
 
 
