@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from conftest import PATH_TESTING_DATA
 
+from qibocal.protocols.flux_dependence import resonator_flux_dependence
 from qibocal.protocols.flux_dependence.resonator_flux_dependence import (
     FIT_PARAMETERS,
     ResonatorFluxData,
@@ -135,3 +136,17 @@ def test_resonator_flux_update(platform, pull_determined):
     else:
         assert calibration.resonator.bare_frequency == bare
         assert calibration.readout.coupling == coupling
+
+
+@pytest.mark.parametrize(
+    "limit", ["MAX_SWEETSPOT_UNCERTAINTY", "MAX_FREQUENCY_UNCERTAINTY"]
+)
+def test_resonator_flux_undetermined_sweetspot(monkeypatch, limit):
+    """The fit fails if the sweetspot or its dressed frequency are not determined."""
+    folder = RESULT_FOLDERS[0]
+    data = ResonatorFluxData.load(folder)
+    monkeypatch.setattr(resonator_flux_dependence, limit, 0)
+
+    fitted = resonator_flux_fit(data)
+    for qubit in data.qubits:
+        assert not fitted.successful_fit[qubit]

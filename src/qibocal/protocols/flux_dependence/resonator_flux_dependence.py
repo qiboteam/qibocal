@@ -269,6 +269,19 @@ MAX_COUPLING = 0.5e9
 UNDETERMINED_RELATIVE_UNCERTAINTY = 0.5
 """Relative uncertainty above which a fit parameter is considered undetermined."""
 
+MAX_SWEETSPOT_UNCERTAINTY = 2
+"""Maximal uncertainty on the sweetspot, in units of the bias step.
+
+The sweetspot is required, so the fit fails above it.
+"""
+
+MAX_FREQUENCY_UNCERTAINTY = 0.5
+"""Maximal uncertainty on the dressed frequency at the sweetspot, in units of the
+peak residual threshold (cf. :func:`utils.adaptive_residual_threshold`).
+
+The dressed frequency is required, so the fit fails above it.
+"""
+
 
 def _bare_and_coupling(
     w_max: float, dressed_frequency: float, pull: float
@@ -398,6 +411,7 @@ def _fit_peaks(
     peak_frequencies: npt.NDArray,
     freq: npt.NDArray,
     bias_window: tuple[float, float],
+    bias_step: float,
 ) -> tuple[dict[str, float], npt.NDArray[np.bool_], list[str]]:
     """Fit the resonator peaks, with RANSAC.
 
@@ -405,7 +419,9 @@ def _fit_peaks(
 
     Raises:
         ValueError: if the sweetspot is not in the acquired bias window, i.e. the fit
-            pins it at the window edge.
+            pins it at the window edge, or if the sweetspot or its dressed frequency
+            are not determined (cf. :data:`MAX_SWEETSPOT_UNCERTAINTY` and
+            :data:`MAX_FREQUENCY_UNCERTAINTY`).
     """
     threshold = utils.adaptive_residual_threshold(
         APPROXIMATE_RESONATOR_PEAK_WIDTH, freq
@@ -441,6 +457,18 @@ def _fit_peaks(
             f"Sweetspot not in the acquired bias window, the fit pins it at its edge "
             f"({params['sweetspot']:.4f})."
         )
+    sigma = dict(zip(FIT_PARAMETERS, np.sqrt(np.abs(np.diag(pcov)))))
+    if not sigma["sweetspot"] <= MAX_SWEETSPOT_UNCERTAINTY * bias_step:
+        raise ValueError(
+            f"Sweetspot not determined: uncertainty {sigma['sweetspot']:.4f}, above "
+            f"{MAX_SWEETSPOT_UNCERTAINTY} bias steps ({bias_step:.4f})."
+        )
+    if not sigma["dressed_frequency"] <= MAX_FREQUENCY_UNCERTAINTY * threshold:
+        raise ValueError(
+            f"Dressed frequency not determined: uncertainty "
+            f"{sigma['dressed_frequency']:.0f} Hz, above {MAX_FREQUENCY_UNCERTAINTY} "
+            f"times the peak threshold ({threshold:.0f} Hz)."
+        )
     return params, inliers, _undetermined(popt, pcov, *bounds)
 
 
@@ -453,7 +481,8 @@ def _fit(data: ResonatorFluxData) -> ResonatorFluxResults:
     The protocol aims at extracting the sweetspot and the dressed resonator frequency
     there, which are directly fitted (cf. :func:`_fit_function`), and thus determined
     from the data, independently of the other parameters. The sweetspot has to be in
-    the acquired bias window.
+    the acquired bias window, and both have to be determined within
+    :data:`MAX_SWEETSPOT_UNCERTAINTY` and :data:`MAX_FREQUENCY_UNCERTAINTY`.
 
     The asymmetry, the flux dependence and the coupling are extracted as well, but they
     may not be constrained by the data, e.g. if the arc is flat. They are then reported
@@ -482,6 +511,7 @@ def _fit(data: ResonatorFluxData) -> ResonatorFluxResults:
         bias = np.unique(qubit_data.bias)
         signal = qubit_data.signal.reshape(len(bias), len(freq))
         bias_window = (float(bias.min()), float(bias.max()))
+        bias_step = float(np.median(np.diff(bias)))
 
         peak_biases, peak_frequencies = _extract_peak_coordinates(
             freq=freq,
@@ -491,7 +521,13 @@ def _fit(data: ResonatorFluxData) -> ResonatorFluxResults:
 
         try:
             fitted, inliers_mask, undetermined[qubit] = _fit_peaks(
-                data, qubit, peak_biases, peak_frequencies, freq, bias_window
+                data,
+                qubit,
+                peak_biases,
+                peak_frequencies,
+                freq,
+                bias_window,
+                bias_step,
             )
             w_max = data.qubit_frequency[qubit]
             bare, g = _bare_and_coupling(
