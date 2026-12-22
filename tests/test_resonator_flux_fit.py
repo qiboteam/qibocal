@@ -27,13 +27,14 @@ def test_resonator_flux_fit(results_folder):
 
     fitted = resonator_flux_fit(data)
 
+    # the RANSAC consensus set is not reproducible across platforms, and the fit spreads
+    # within its uncertainty, i.e. ~20 kHz on the frequency and ~3e-3 on the sweetspot:
+    # the tolerances are about three standard deviations
     for qubit in expected.frequency:
         assert (
-            pytest.approx(expected.frequency[qubit], abs=20e3)
+            pytest.approx(expected.frequency[qubit], abs=60e3)
             == fitted.frequency[qubit]
         )
-        # the sweetspot is weakly constrained: the RANSAC fit is not reproducible across
-        # platforms better than a fraction of the bias step (0.02)
         assert (
             pytest.approx(expected.sweetspot[qubit], abs=1e-2)
             == fitted.sweetspot[qubit]
@@ -150,3 +151,15 @@ def test_resonator_flux_undetermined_sweetspot(monkeypatch, limit):
     fitted = resonator_flux_fit(data)
     for qubit in data.qubits:
         assert not fitted.successful_fit[qubit]
+
+
+def test_resonator_flux_undetermined_at_zero_bound():
+    """A parameter at a zero bound is undetermined, despite its zero uncertainty."""
+    lower = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    upper = np.array([1.0, 1.0, 1.0, 1.0, np.inf, 3e8])
+    popt = np.array([0.5, 0.5, 0.5, 0.5, 0.5, 36.0])
+    pcov = np.diag([1e-4, 1e-4, 1e-4, 1e-4, 1e-4, 0.0])
+
+    assert resonator_flux_dependence._undetermined(popt, pcov, lower, upper) == [
+        "charging_energy"
+    ]

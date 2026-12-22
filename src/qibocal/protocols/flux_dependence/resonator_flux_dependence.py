@@ -393,11 +393,14 @@ def _undetermined(
     A parameter is undetermined if it is at a bound, or its relative uncertainty is
     above :data:`UNDETERMINED_RELATIVE_UNCERTAINTY`. The uncertainty is only used for
     this classification, and not propagated.
+
+    The bound check is needed, since an active bound is reported with zero uncertainty.
+    Its tolerance is relative to the width of the bounds, since a bound may be zero.
     """
     sigma = np.sqrt(np.abs(np.diag(pcov)))
-    at_bound = np.isclose(popt, lower, rtol=1e-6, atol=0) | np.isclose(
-        popt, upper, rtol=1e-6, atol=0
-    )
+    width = upper - lower
+    scale = np.where(np.isfinite(width), width, np.abs(popt))
+    at_bound = np.minimum(popt - lower, upper - popt) <= 1e-6 * scale
     loose = ~np.isfinite(sigma) | (
         sigma > UNDETERMINED_RELATIVE_UNCERTAINTY * np.abs(popt)
     )
