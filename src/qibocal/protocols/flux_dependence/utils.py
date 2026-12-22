@@ -564,14 +564,15 @@ def ransac_fit(
     stop_probability: float = 0.999,
     random_state: int = 0,
     bounds: tuple[npt.ArrayLike, npt.ArrayLike] | None = None,
+    p0: npt.ArrayLike | None = None,
 ) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]:
     """Fit a model to data using RANSAC, ignoring outliers.
 
     Repeatedly fits ``fit_function`` to minimal random subsets of the data (sized to the
-    function's degrees of freedom). Points with residual below ``residual_threshold``
-    are inliers. Candidate models are scored by summing the squared lengths of
-    consecutive inlier runs along the x-axis, favoring a continuous feature over
-    scattered noise.
+    function's degrees of freedom), starting from ``p0``, if given. Points with residual
+    below ``residual_threshold`` are inliers. Candidate models are scored by summing the
+    squared lengths of consecutive inlier runs along the x-axis, favoring a continuous
+    feature over scattered noise.
 
     The number of trials adapts dynamically based on the current inlier
     ratio, following the standard RANSAC stopping criterion, and is bounded by
@@ -639,6 +640,7 @@ def ransac_fit(
                     fit_function,
                     xvals[subset],
                     yvals[subset],
+                    p0=p0,
                     method=method,
                     **fit_kwargs,
                 )

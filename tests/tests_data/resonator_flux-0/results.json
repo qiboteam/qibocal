@@ -1,33 +1,36 @@
 {
     "\"frequency\"": {
-        "0": 7201386323.192635
+        "0": 7201406207.744232
+    },
+    "\"bare_frequency\"": {
+        "0": 7196617463.782374
     },
     "\"coupling\"": {
-        "0": 109838752.30069435
+        "0": 107686841.89516559
     },
-    "\"bare_frequency_fixed\"": {
-        "0": false
+    "\"undetermined\"": {
+        "0": []
     },
     "\"asymmetry\"": {
-        "0": 0.31050871199232927
+        "0": 0.2455025239497985
     },
     "\"sweetspot\"": {
-        "0": 0.30708616709002823
+        "0": 0.3012354002059496
     },
     "\"matrix_element\"": {
-        "0": 0.7782115911901237
+        "0": 0.7848546849068738
     },
     "\"fitted_parameters\"": {
         "0": {
             "\"w_max\"": 4775010460.0,
             "\"xj\"": 0,
-            "\"d\"": 0.31050871199232927,
-            "\"normalization\"": 0.7782115911901237,
-            "\"offset\"": -0.23897801472360708,
+            "\"d\"": 0.2455025239497985,
+            "\"normalization\"": 0.7848546849068738,
+            "\"offset\"": -0.2364260151114366,
             "\"crosstalk_element\"": 1,
-            "\"charging_energy\"": 5.882103927948265,
-            "\"resonator_freq\"": 7196403840.128965,
-            "\"g\"": 109838752.30069435
+            "\"charging_energy\"": 36.20123565351241,
+            "\"resonator_freq\"": 7196617463.782374,
+            "\"g\"": 107686841.89516559
         }
     },
     "\"successful_fit\"": {
@@ -248,7 +251,6 @@
             false,
             true,
             true,
-            false,
             true,
             true,
             true,
@@ -257,32 +259,6 @@
             true,
             true,
             true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            true,
-            false,
-            false,
-            false,
-            false,
-            false,
             true,
             true,
             true,
@@ -309,6 +285,33 @@
             false,
             false,
             false,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            false,
+            true,
             false,
             true,
             true,
