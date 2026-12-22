@@ -565,7 +565,8 @@ def ransac_fit(
     random_state: int = 0,
     bounds: tuple[npt.ArrayLike, npt.ArrayLike] | None = None,
     p0: npt.ArrayLike | None = None,
-) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]:
+    max_refinements: int = 1,
+) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_], npt.NDArray[np.floating]]:
     """Fit a model to data using RANSAC, ignoring outliers.
 
     Repeatedly fits ``fit_function`` to minimal random subsets of the data (sized to the
@@ -577,10 +578,14 @@ def ransac_fit(
     The number of trials adapts dynamically based on the current inlier
     ratio, following the standard RANSAC stopping criterion, and is bounded by
     ``min_trials`` and ``max_trials``. A final least-squares refit is performed on the
-    best inlier set.
+    best inlier set. If ``max_refinements`` is above one, the inlier set is then updated
+    with the refined model, and refitted, until it is stable (at most
+    ``max_refinements`` refits). Thus, the result depends less on the random samples,
+    i.e. on the platform.
 
     Returns:
-        Tuple of (fit parameters, boolean array of inliers).
+        Tuple of (fit parameters, boolean array of inliers, covariance of the fit
+        parameters).
     """
     # A fixed seed makes debugging and regression tests reproducible. RandomState's
     # output is guaranteed to be stable across numpy versions:
@@ -684,18 +689,26 @@ def ransac_fit(
             f"inliers (residual_threshold={residual_threshold})."
         )
 
-    # Finally optimize by doing a least-squares fit to the best set of inliers.
-    popt, _ = curve_fit(
-        fit_function,
-        xvals[best_inliers],
-        yvals[best_inliers],
-        p0=best_params,
-        method=method,
-        maxfev=100000,
-        **fit_kwargs,
-    )
+    # Finally optimize by doing a least-squares fit to the best set of inliers, updated
+    # with the refined model until it is stable.
+    def refit(inliers, p0):
+        return curve_fit(
+            fit_function,
+            xvals[inliers],
+            yvals[inliers],
+            p0=p0,
+            method=method,
+            maxfev=100000,
+            **fit_kwargs,
+        )
 
-    # These are for visualization in the plot only
-    inliers_mask = best_inliers
+    inliers = best_inliers
+    popt, pcov = refit(inliers, best_params)
+    for _ in range(max_refinements - 1):
+        refined = np.abs(yvals - fit_function(xvals, *popt)) < residual_threshold
+        if np.array_equal(refined, inliers) or refined.sum() < function_dof:
+            break
+        inliers = refined
+        popt, pcov = refit(inliers, popt)
 
-    return popt, inliers_mask
+    return popt, inliers, pcov

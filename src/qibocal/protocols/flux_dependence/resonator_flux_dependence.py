@@ -10,7 +10,6 @@ from qibolab import (
     Sweeper,
 )
 from scipy.ndimage import median_filter
-from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
 
 from qibocal.calibration import CalibrationPlatform
@@ -433,25 +432,14 @@ def _fit_peaks(
         data, qubit, peak_biases, peak_frequencies, bias_window, threshold
     )
     bounds = (np.array(list(lower.values())), np.array(list(upper.values())))
-    fit_function = _fit_function(data, qubit)
-    popt, inliers = utils.ransac_fit(
+    popt, inliers, pcov = utils.ransac_fit(
         peak_biases,
         peak_frequencies,
-        fit_function=fit_function,
+        fit_function=_fit_function(data, qubit),
         residual_threshold=threshold,
         bounds=bounds,
         p0=np.clip(list(p0.values()), *bounds),
-    )
-    # the least-squares refinement starts from the RANSAC optimum, only to obtain the
-    # covariance of the parameters
-    popt, pcov = curve_fit(
-        fit_function,
-        peak_biases[inliers],
-        peak_frequencies[inliers],
-        p0=popt,
-        bounds=bounds,
-        method="trf",
-        maxfev=100000,
+        max_refinements=10,
     )
     params = dict(zip(FIT_PARAMETERS, popt))
     low, high = bias_window
@@ -553,11 +541,9 @@ def _fit(data: ResonatorFluxData) -> ResonatorFluxResults:
             sweetspot[qubit] = utils.select_sweetspot(
                 offset, fitted["normalization"], bias_window
             )
-            resonator_freq[qubit] = float(
-                utils.transmon_readout_frequency(
-                    sweetspot[qubit], **fitted_parameters[qubit]
-                )
-            )
+            # the qubit is at its maximum frequency at every sweetspot, so the dressed
+            # frequency is the same at all of them
+            resonator_freq[qubit] = float(fitted["dressed_frequency"])
             coupling[qubit] = g
             bare_frequency[qubit] = bare
             asymmetry[qubit] = fitted["d"]
