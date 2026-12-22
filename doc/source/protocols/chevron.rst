@@ -60,7 +60,7 @@ The readout of the qubit receiving the final :math:`\pi` pulse is inverted, so t
 This requires the ``frequency_01`` and ``frequency_12`` calibrations of both qubits, together with the ``flux_coefficients`` of the higher-frequency qubit.
 Moving the higher-frequency qubit away from its sweet spot, :math:`\ket{11}` meets the closest interaction point first, while operating at a farther one requires crossing it, losing population on the way.
 
-For iSWAP gate the analysis gets simplified because there is only :math:`\ket{01}\doublearrow\ket{10}` transition toggling it.
+For iSWAP gate the analysis gets simplified because there is only :math:`\ket{01}\longleftrightarrow\ket{10}` transition toggling it.
 The resonance condition :math:`f_H(A) = f_L` always has two solutions, symmetric around the sweet spot, since the higher-frequency qubit starts above the lower-frequency one and is fluxed down.
 For the iSWAP gate only the ``frequency_01`` of both qubits and the ``flux_coefficients`` of the higher-frequency qubit are needed.
 
