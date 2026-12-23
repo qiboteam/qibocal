@@ -847,7 +847,8 @@ def quinn_fernandes_algorithm(
     iterations: int = 100,
     tol: float = 1e-8,
 ) -> NDArray:
-    """This is a custom implementation of the Quinn-Fernandes algorithm.
+    """This is a custom implementation of the Quinn-Fernandes algorithm
+    :cite:p:`Quinn_1991`.
     We compute the signal sampling rate from :param:x, hence this function assumes x to be
     ordered.
 
@@ -857,7 +858,6 @@ def quinn_fernandes_algorithm(
     complex spectrum, achieving super-resolution beyond the FFT bin spacing.
     If :const:`speedup_flag` is set to `True`, the algorithm will change the updating rule,
     can lead to faster convergence, especially when the initial guess is close to the true frequency.
-    Link for the original paper: https://www.jstor.org/stable/2337018?seq=3
     """
 
     x = np.asarray(x)
@@ -866,7 +866,7 @@ def quinn_fernandes_algorithm(
     fs = 1 / abs(x[0] - x[1])
 
     omegas = 2 * np.pi * fallback_frequency(guess_frequency(x, signal, axis=-1))
-    alpha = 2 * np.cos(omegas)
+    alpha = 2 * np.cos(omegas / fs)
 
     null_mean_signal = signal - np.mean(signal, axis=-1, keepdims=True)
 
