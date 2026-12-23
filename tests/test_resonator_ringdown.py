@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from qibolab import AcquisitionType
 
-from qibocal.protocols.signal_experiments.resonator_ringdown import (
+from qibocal.protocols.readout.depletion.raw_ringdown import (
     BACKGROUND,
     MINIMUM_TOF,
     ResonatorRingdownData,

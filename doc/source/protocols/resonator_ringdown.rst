@@ -25,7 +25,7 @@ compared to a Ramsey ring-down, it needs no photon number calibration.
 Parameters
 ^^^^^^^^^^
 
-.. autoclass:: qibocal.protocols.signal_experiments.resonator_ringdown.ResonatorRingdownParameters
+.. autoclass:: qibocal.protocols.readout.depletion.raw_ringdown.ResonatorRingdownParameters
   :noindex:
 
 How to execute the experiment

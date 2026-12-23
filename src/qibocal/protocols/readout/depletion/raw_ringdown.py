@@ -60,10 +60,9 @@ from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.plotting import TIME_NS
+from qibocal.protocols.signal_experiments.utils import _get_lo_frequency
 from qibocal.protocols.utils import table_dict, table_html
 from qibocal.update import replace
-
-from .utils import _get_lo_frequency
 
 __all__ = ["fit_ringdown", "resonator_ringdown"]
 
