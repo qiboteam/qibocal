@@ -216,6 +216,13 @@ class Readout(Model):
     number at the end of the measurement, excluding the thermal ones, as measured by
     the ``residual_photons`` protocol.
     """
+    time_of_flight: float | None = None
+    """Time of flight of the readout signal [ns].
+
+    It is the delay between the start of the probe and the arrival of its front at the
+    digitizer, as a property of the setup. It is distinct from the acquisition delay,
+    which is an instrument configuration, possibly tuned for performance.
+    """
 
     @property
     def assignment_fidelity(self):

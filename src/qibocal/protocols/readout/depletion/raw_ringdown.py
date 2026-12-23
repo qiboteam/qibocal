@@ -143,6 +143,11 @@ class ResonatorRingdownResults(Results):
     """Fitted complex amplitudes, as [re, im] pairs: A, A_mix, c."""
     rotations: dict[tuple[QubitId, int], list[float]] = field(default_factory=dict)
     """Fixed rotations [Hz] of the fitted components."""
+    time_of_flight: dict[QubitId, float] = field(default_factory=dict)
+    """Arrival of the probe front at the digitizer [ns], averaged over the states.
+
+    It is measured from the probe start, as in :mod:`.time_of_flight_readout`.
+    """
 
     def __contains__(self, key: QubitId):
         return key in self.kappa
@@ -449,6 +454,7 @@ def analyse_trace(
 def _fit(data: ResonatorRingdownData) -> ResonatorRingdownResults:
     """Fit κ from the ring-down of each trace, and combine the states."""
     kappa_state, detuning, t_end, chi2, amps, rots = {}, {}, {}, {}, {}, {}
+    arrivals: dict[QubitId, list[float]] = {}
     for qubit, state in data.traces:
         trace = data.signal((qubit, state))
         two_chi = data.two_chi.get(qubit)
@@ -473,6 +479,7 @@ def _fit(data: ResonatorRingdownData) -> ResonatorRingdownResults:
         kappa_state[qubit, state] = [res["kappa"], res["kappa_err"]]
         detuning[qubit, state] = [res["detuning"], res["detuning_err"]]
         t_end[qubit, state] = res["t_end"]
+        arrivals.setdefault(qubit, []).append(res["arrival"])
         chi2[qubit, state] = res["chi2"]
         amps[qubit, state] = [[float(a.real), float(a.imag)] for a in res["amplitudes"]]
         rots[qubit, state] = [float(r) for r in res["rotations"]]
@@ -491,6 +498,7 @@ def _fit(data: ResonatorRingdownData) -> ResonatorRingdownResults:
         chi2=chi2,
         fit=amps,
         rotations=rots,
+        time_of_flight={q: float(np.mean(a)) for q, a in arrivals.items()},
     )
 
 
@@ -569,6 +577,8 @@ def _update(
     results: ResonatorRingdownResults, platform: CalibrationPlatform, target: QubitId
 ):
     update.resonator_linewidth(results.kappa[target][0], platform, target)
+    if target in results.time_of_flight:
+        update.time_of_flight(results.time_of_flight[target], platform, target)
 
 
 resonator_ringdown = Protocol(_acquisition, _fit, _plot, _update)

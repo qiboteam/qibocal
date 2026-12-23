@@ -175,3 +175,14 @@ def test_data_roundtrip_and_fit(platform, tmp_path):
     results = _fit(loaded)
     results.save(tmp_path)
     _plot(loaded, 0, results)
+
+
+def test_time_of_flight_result():
+    trace = synthetic_trace(tof=250)
+    data = ResonatorRingdownData(
+        sampling_rate=1.0, duration=2000, skip=40, fit_length=None, mixture=False
+    )
+    data.data[0, 0] = trace
+    data.intermediate_frequency[0, 0] = -55e6
+    results = _fit(data)
+    assert results.time_of_flight[0] == pytest.approx(250, abs=4)

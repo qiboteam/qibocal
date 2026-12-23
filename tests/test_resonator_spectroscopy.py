@@ -3,6 +3,7 @@ import yaml
 from conftest import PATH_TESTING_DATA, approx_for_regression
 from qibolab import Rectangular
 
+from qibocal import update
 from qibocal.protocols.resonator_spectroscopies.resonator_spectroscopy import (
     ResonatorSpectroscopyData,
     ResonatorSpectroscopyParameters,
@@ -72,3 +73,25 @@ def test_update_keeps_readout_amplitude(platform):
     resonator_spectroscopy_update(results, platform, 0)
 
     assert platform.natives.single_qubit[0].MZ()[0][1].probe.amplitude == amplitude
+
+
+def test_window_start(platform):
+    """The acquisition window starts at the delay minus the calibrated time of flight."""
+    params = resonator_parameters(amplitude=0.05, duration=1000, fit_function="s21")
+    readout = platform.calibration.single_qubits[0].readout
+    delay = platform.config(platform.qubits[0].acquisition).delay
+
+    readout.time_of_flight = None
+    data = resonator_spectroscopy_acquisition(params, platform, [0])
+    assert data.duration == 1000
+    assert data.window_start == {0: 0.0}
+
+    readout.time_of_flight = delay - 150
+    data = resonator_spectroscopy_acquisition(params, platform, [0])
+    assert data.window_start[0] == pytest.approx(150)
+    readout.time_of_flight = None
+
+
+def test_update_time_of_flight(platform):
+    update.time_of_flight(251.0, platform, 0)
+    assert platform.calibration.single_qubits[0].readout.time_of_flight == 251.0

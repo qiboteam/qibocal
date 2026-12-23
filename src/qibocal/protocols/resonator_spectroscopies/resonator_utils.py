@@ -1,4 +1,5 @@
 import logging
+from typing import NamedTuple
 
 import numpy as np
 import scipy.constants
@@ -66,6 +67,73 @@ def s21_environment(
     )
 
 
+class AcquisitionWindow(NamedTuple):
+    """Timing of a rectangular probe and of its acquisition, at the digitizer [s].
+
+    Times are measured from the arrival of the probe front.
+    """
+
+    start: float
+    """Start of the acquisition, i.e. acquisition delay minus time of flight."""
+    duration: float
+    """Length of the acquisition."""
+    probe: float
+    """Probe duration."""
+
+
+def _integral_exp(s: NDArray, a: float, b: float) -> NDArray:
+    r""":math:`\int_a^b e^{-s t} dt`, for complex rates ``s``, zero if :math:`b \le a`."""
+    if b <= a:
+        return np.zeros_like(s)
+    return (np.exp(-s * a) - np.exp(-s * b)) / s
+
+
+def window_average(
+    frequencies: NDArray,
+    resonance: float,
+    q_loaded: float,
+    q_coupling: float,
+    phi: float,
+    window: AcquisitionWindow,
+) -> NDArray:
+    r"""Ideal notch resonator response, averaged over the acquisition window.
+
+    A rectangular probe of duration :math:`T_p` reaches the digitizer at :math:`t = 0`.
+    The resonator field relaxes towards its steady state at the complex rate
+    :math:`s = \kappa/2 + 2\pi i (f - f_r)`, which is the pole of the steady resonant
+    term :math:`R` of :func:`s21`: indeed :math:`1 + 2 i Q_l (f/f_r - 1) = 2 s/\kappa`.
+    The transmitted field, normalized to the environment, is then
+
+    .. math::
+
+        o(t) = \begin{cases}
+            0 & t < 0 \\
+            1 - R \left(1 - e^{-s t}\right) & 0 \le t \le T_p \\
+            - R \left(1 - e^{-s T_p}\right) e^{-s (t - T_p)} & t > T_p
+        \end{cases}
+
+    and it is averaged over :math:`[t_0, t_0 + T_a]`, in closed form. For a probe long
+    compared to :math:`1/\kappa`, the average tends to the steady state :math:`1 - R`.
+    """
+    resonant = (q_loaded / np.abs(q_coupling)) * np.exp(1j * phi)
+    resonant = resonant / (1 + 2j * q_loaded * (frequencies / resonance - 1))
+    rate = np.pi * resonance / q_loaded + 2j * np.pi * (frequencies - resonance)
+    start, end, probe = window.start, window.start + window.duration, window.probe
+    # ring-up, during the probe
+    up_start, up_end = max(start, 0.0), min(end, probe)
+    ringup = max(up_end - up_start, 0.0) * (1 - resonant) + resonant * _integral_exp(
+        rate, up_start, up_end
+    )
+    # ring-down, after the probe end, with time shifted to the probe end
+    down_start = max(start, probe)
+    ringdown = (
+        -resonant
+        * (1 - np.exp(-rate * probe))
+        * _integral_exp(rate, down_start - probe, end - probe)
+    )
+    return (ringup + ringdown) / window.duration
+
+
 def s21(
     frequencies: NDArray,
     resonance: float,
@@ -76,6 +144,8 @@ def s21(
     alpha: float = 0.0,
     tau: float = 0.0,
     slope: float = 0.0,
+    *,
+    window: AcquisitionWindow | None = None,
 ) -> NDArray:
     """Full model of the S21 notch resonator based on eq. (1) described in:
     "Efficient and robust analysis of complex scattering data under noise in microwave resonators"
@@ -95,11 +165,19 @@ def s21(
         alpha (float): accounts for a additional phase shift.
         tau (float): cable delay caused by the length of the cable and finite speed of light.
         slope (float): linear slope (1/Hz) of the background magnitude, around the resonance.
+        window (AcquisitionWindow | None): timing of the probe and of its acquisition.
+            If given, the resonator response is averaged over the acquisition window,
+            cf. :func:`window_average`. Otherwise, it is the steady state.
 
     Returns:
         S21 resonance profile array (NDArray) of a notch resonator.
     """
-    return s21_environment(frequencies, resonance, amplitude, alpha, tau, slope) * (
+    environment = s21_environment(frequencies, resonance, amplitude, alpha, tau, slope)
+    if window is not None:
+        return environment * window_average(
+            frequencies, resonance, q_loaded, q_coupling, phi, window
+        )
+    return environment * (
         1
         - ((q_loaded / (np.abs(q_coupling))) * np.exp(1j * phi))
         / (1 + 2j * q_loaded * (frequencies / resonance - 1))
@@ -111,6 +189,7 @@ def s21_refine(
     z: NDArray,
     parameters: list[float],
     slope_prior: float | None = S21_SLOPE_PRIOR,
+    window: AcquisitionWindow | None = None,
 ) -> tuple[NDArray, NDArray]:
     r"""Least-squares refinement of the full :func:`s21` model.
 
@@ -130,9 +209,25 @@ def s21_refine(
     The uncertainties are from the Jacobian at the optimum, scaled by the
     residual variance, since the data carry no point-wise errors.
 
+    With a ``window``, the model is averaged over the acquisition, cf. :func:`s21`.
+
     Returns:
         The refined parameters and their uncertainties.
     """
+    refined, perr, _ = _s21_least_squares(
+        frequencies, z, parameters, slope_prior, window
+    )
+    return refined, perr
+
+
+def _s21_least_squares(
+    frequencies: NDArray,
+    z: NDArray,
+    parameters: list[float],
+    slope_prior: float | None,
+    window: AcquisitionWindow | None,
+) -> tuple[NDArray, NDArray, float]:
+    """Implementation of :func:`s21_refine`, also returning the final cost."""
     p0 = np.array(parameters, dtype=float)
     if len(p0) == 7:
         p0 = np.append(p0, 0.0)
@@ -164,7 +259,7 @@ def s21_refine(
 
     def resid(u):
         p = full(u)
-        r = (s21(frequencies, *p) - z) / scale
+        r = (s21(frequencies, *p, window=window) - z) / scale
         out = [r.real, r.imag]
         if free[7] and noise[0] is not None:
             out.append([p[7] * span / slope_prior * noise[0]])
@@ -184,7 +279,7 @@ def s21_refine(
     refined = full(sol.x)
     # the phase shift is only defined modulo 2π
     refined[5] = periodic_boundary(refined[5])
-    return refined, perr
+    return refined, perr, float(sol.cost)
 
 
 def _refinement_valid(frequencies: NDArray, p: NDArray, perr: NDArray) -> bool:
@@ -197,9 +292,64 @@ def _refinement_valid(frequencies: NDArray, p: NDArray, perr: NDArray) -> bool:
     )
 
 
+def acquisition_window(data, qubit) -> AcquisitionWindow | None:
+    """Acquisition window of a spectroscopy, if recorded, cf. :class:`AcquisitionWindow`.
+
+    The probe is rectangular and acquired for its whole duration, starting
+    ``window_start`` ns after the arrival of its front. Data acquired before the
+    window was recorded return ``None``, i.e. the steady state.
+    """
+    duration = getattr(data, "duration", None)
+    starts = getattr(data, "window_start", None) or {}
+    if duration is None or qubit not in starts:
+        return None
+    nano = scipy.constants.nano
+    return AcquisitionWindow(
+        start=starts[qubit] * nano, duration=duration * nano, probe=duration * nano
+    )
+
+
+WINDOW_STARTS = (1.0, 0.75, 0.55, 0.4, 0.3)
+"""Starting linewidths of the windowed fit, relative to the steady-state one.
+
+A short acquisition broadens the resonance, hence the steady-state fit overestimates
+the linewidth, by up to a few times for probes of about :math:`2/\\kappa`.
+"""
+
+
+def _window_fit(
+    frequencies: NDArray,
+    z: NDArray,
+    start: list[float],
+    slope_prior: float | None,
+    window: AcquisitionWindow,
+) -> tuple[NDArray, NDArray] | None:
+    """Windowed least squares, from several starting linewidths.
+
+    The steady-state estimate ``start`` is broadened by the window, thus each start
+    rescales its loaded quality factor by one of :data:`WINDOW_STARTS`, and the solution
+    with the lowest cost is kept. ``None`` is returned if none of them succeeds.
+    """
+    best = None
+    for factor in WINDOW_STARTS:
+        p0 = np.array(start, dtype=float)
+        p0[1] /= factor
+        try:
+            p, perr, cost = _s21_least_squares(frequencies, z, p0, slope_prior, window)
+        except (ValueError, np.linalg.LinAlgError):
+            continue
+        if _refinement_valid(frequencies, p, perr) and (best is None or cost < best[2]):
+            best = (p, perr, cost)
+    return None if best is None else best[:2]
+
+
 def s21_fit(
-    data: NDArray, resonator_type=None, fit=None, slope_prior=S21_SLOPE_PRIOR
-) -> tuple[float, list[float], list[float]]:
+    data: NDArray,
+    resonator_type=None,
+    fit=None,
+    slope_prior=S21_SLOPE_PRIOR,
+    window: AcquisitionWindow | None = None,
+) -> tuple[float, list[float], list[float]] | None:
     """
     Calibrates the S21 profile of a notch resonator, based on https://github.com/qkitgroup/qkit.
 
@@ -208,10 +358,17 @@ def s21_fit(
     cf. :func:`s21_refine`. If the refinement fails, the algebraic estimate is returned,
     with no slope and zero uncertainties.
 
+    The algebraic estimate assumes the steady state, whose normalized response is a
+    circle. With a ``window``, the steady-state result is the starting point of a final
+    fit of the model averaged over the acquisition window, cf. :func:`window_average`
+    and :func:`_window_fit`. Since the steady-state linewidth is biased by the window,
+    ``None`` is returned if the windowed fit fails.
+
         Args:
             data (NDArray[complex]): S21 scattering matrix element.
             slope_prior (float | None): relative width of the prior on the magnitude slope,
                 cf. :data:`S21_SLOPE_PRIOR`. If ``None``, the environment is constant.
+            window (AcquisitionWindow | None): timing of the probe and its acquisition.
         Returns:
             The resonance frequency, the model parameters, i.e. the arguments of
             :func:`s21`, and their uncertainties.
@@ -265,6 +422,14 @@ def s21_fit(
             logger.warning(
                 "S21 least-squares refinement is unphysical: algebraic estimate kept."
             )
+
+    if window is not None:
+        windowed = _window_fit(f_data, z_data, model_parameters, slope_prior, window)
+        if windowed is None:
+            logger.warning("S21 windowed fit failed: no result.")
+            return None
+        model_parameters = [float(p) for p in windowed[0]]
+        perr = [float(e) for e in windowed[1]]
 
     return model_parameters[0], model_parameters, perr
 
@@ -424,7 +589,8 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
 
     if fit is not None:
         params = fit.fitted_parameters[qubit]
-        s21_fitted = s21(freqrange, *params)
+        window = acquisition_window(data, qubit)
+        s21_fitted = s21(freqrange, *params, window=window)
 
         fig_raw.add_trace(
             fit_trace(
@@ -569,7 +735,7 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
             2 * len(frequencies),
         )
         s21_calibrated_fitted = s21(
-            freqrange, params[0], params[1], params[2], params[3]
+            freqrange, params[0], params[1], params[2], params[3], window=window
         )
         fig_calibrated.add_trace(
             fit_trace(

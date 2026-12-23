@@ -5,6 +5,7 @@ import numpy.typing as npt
 import plotly.graph_objects as go
 from qibolab import AcquisitionType, AveragingMode, Pulse, PulseSequence, Rectangular
 
+from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.plotting import REFERENCE_LINE, SIGNAL, TIME_NS, data_trace
@@ -201,6 +202,7 @@ def _update(
 ):
     ro_channel = platform.qubits[qubit].acquisition
     platform.update({f"configs.{ro_channel}.delay": results.time_of_flights[qubit]})
+    update.time_of_flight(results.time_of_flights[qubit], platform, qubit)
 
 
 time_of_flight_readout = Protocol(_acquisition, _fit, _plot, _update)

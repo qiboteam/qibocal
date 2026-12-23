@@ -15,6 +15,7 @@ from qibolab import (
 from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
+from qibocal.config import log
 from qibocal.protocols.utils import (
     PowerLevel,
     Range,
@@ -26,7 +27,13 @@ from qibocal.protocols.utils import (
 )
 from qibocal.result import magnitude, phase
 
-from .resonator_utils import s21, s21_fit, s21_spectroscopy_plot, spectroscopy_plot
+from .resonator_utils import (
+    acquisition_window,
+    s21,
+    s21_fit,
+    s21_spectroscopy_plot,
+    spectroscopy_plot,
+)
 
 __all__ = ["ResSpecType", "ResonatorSpectroscopyData", "resonator_spectroscopy"]
 
@@ -178,6 +185,36 @@ class ResonatorSpectroscopyData(Data):
     """Raw data acquired."""
     power_level: PowerLevel = PowerLevel.low
     """Power regime of the resonator."""
+    duration: float | None = None
+    """Duration of the rectangular probe, acquired for its whole length [ns].
+
+    ``None`` for data acquired before it was recorded, which are fitted with the
+    steady-state model.
+    """
+    window_start: dict[QubitId, float] = field(default_factory=dict)
+    """Start of the acquisition after the arrival of the probe front [ns].
+
+    It is the acquisition delay minus the calibrated time of flight, or zero if the
+    latter is not available, cf. :func:`acquisition_start`.
+    """
+
+
+def acquisition_start(platform: CalibrationPlatform, qubit: QubitId) -> float:
+    """Start of the acquisition after the arrival of the probe front [ns].
+
+    The acquisition delay is a configuration of the instrument, while the time of
+    flight is a property of the setup, cf. :attr:`.calibration.Readout.time_of_flight`.
+    If the latter is not calibrated, the delay is assumed to compensate it exactly.
+    """
+    delay = platform.config(platform.qubits[qubit].acquisition).delay
+    time_of_flight = platform.calibration.single_qubits[qubit].readout.time_of_flight
+    if time_of_flight is None:
+        log.warning(
+            f"No time of flight calibrated for qubit {qubit}: the acquisition is "
+            "assumed to start with the probe arrival."
+        )
+        return 0.0
+    return float(delay - time_of_flight)
 
 
 def _acquisition(
@@ -215,6 +252,8 @@ def _acquisition(
         amplitudes=amplitudes,
         fit_function=params.fit_function,
         phase_sign=params.phase_sign,
+        duration=params.duration,
+        window_start={q: acquisition_start(platform, q) for q in targets},
     )
 
     results = platform.execute(
@@ -267,8 +306,13 @@ def _fit(
         qubit_data.phase = np.unwrap(
             qubit_data.phase
         )  # TODO: move phase unwrapping in qibolab
+        extra = (
+            {"window": acquisition_window(data, qubit)}
+            if data.fit_function == "s21"
+            else {}
+        )
         fit_result = fit.fit(
-            qubit_data, resonator_type=data.resonator_type, fit="resonator"
+            qubit_data, resonator_type=data.resonator_type, fit="resonator", **extra
         )
         if fit_result is not None:
             frequency[qubit], fitted_parameters[qubit], perr = fit_result

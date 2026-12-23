@@ -123,13 +123,25 @@ are themselves antisymmetric in magnitude. Therefore, a Gaussian prior centered 
 favours a small slope: it is negligible when the data constrain the slope, and it keeps the fit stable when they do not.
 No higher order is included, to avoid absorbing the resonance itself into the background.
 
-.. note::
-    The probe is rectangular, and it is acquired for its whole duration, from the arrival of its front at the digitizer.
-    Each point thus averages the ring-up transient of the resonator, whose amplitude settles as :math:`e^{-\kappa t/2}`,
-    together with the steady state. For a probe shorter than about :math:`20/\kappa`, the transient broadens the resonance,
-    and the fitted linewidth :math:`\kappa = f_r / Q_l` is overestimated: e.g. by about 40% for :math:`\kappa/2\pi = 450` kHz and a
-    2 µs probe. Use a probe long compared to :math:`1/\kappa` to measure :math:`\kappa`, or the time-domain
-    :ref:`resonator_ringdown`.
+* Acquisition window: the probe is rectangular, and it is acquired for its whole duration :math:`T`. Each point thus averages
+  the transmitted field over the acquisition, including the ring-up transient of the resonator, rather than measuring its
+  steady state. The transient relaxes at the complex rate :math:`s = \kappa/2 + 2\pi i (f - f_r)`, the same pole of the steady
+  resonant term, and the final least-squares fit uses the model averaged over the window, in closed form:
+
+  .. math::
+
+    S_{21}(f) = \text{env}(f) \, \frac{1}{T} \int_{t_0}^{t_0 + T} o(t) \, dt, \qquad
+    o(t) = \begin{cases}
+      1 - R \left(1 - e^{-s t}\right) & 0 \le t \le T \\
+      - R \left(1 - e^{-s T}\right) e^{-s (t - T)} & t > T
+    \end{cases}
+
+  where :math:`R` is the resonant term of the steady state, and :math:`t_0` the start of the acquisition after the arrival
+  of the probe front: the acquisition delay minus the calibrated time of flight (or zero, if not calibrated). Without this
+  correction, a probe shorter than about :math:`20/\kappa` broadens the resonance, and overestimates :math:`\kappa`, e.g. by
+  about 40% for :math:`\kappa/2\pi = 450` kHz and a 2 µs probe. The steady-state fit is used as the starting point, from
+  several linewidths, since its own linewidth is biased. The time-domain :ref:`resonator_ringdown` provides an independent
+  measurement of :math:`\kappa`, and of the time of flight.
 
 .. image:: s12_fit.png
 

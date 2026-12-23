@@ -67,6 +67,11 @@ def resonator_linewidth(kappa: float, platform: Platform, qubit: QubitId):
     platform.calibration.single_qubits[qubit].resonator.kappa = kappa
 
 
+def time_of_flight(tof: float, platform: Platform, qubit: QubitId):
+    """Update the time of flight [ns] of the readout signal, for specific qubit."""
+    platform.calibration.single_qubits[qubit].readout.time_of_flight = tof
+
+
 DEFAULT_READOUT_DURATION = 2000
 """Duration [ns] of a :func:`rectangular_readout`, unless specified.
 

@@ -58,6 +58,11 @@ default detuning of 20 MHz this corresponds to 50 ns.
 A threshold is then set halfway between the baseline and signal levels, and the time of
 flight is the time of the first sample whose magnitude exceeds this threshold.
 
+The update sets both the acquisition delay, an instrument configuration, and the time of flight
+in the calibration (``readout.time_of_flight``), as a property of the setup. The latter is used
+e.g. to locate the acquisition window of the :ref:`resonator_spectroscopy`, when the delay is later
+changed. The :ref:`resonator_ringdown` also measures it.
+
 
 Requirements
 ^^^^^^^^^^^^

@@ -5,12 +5,15 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from qibocal.protocols.resonator_spectroscopies import resonator_utils
 from qibocal.protocols.resonator_spectroscopies.resonator_utils import (
     S21_SLOPE_PRIOR,
+    AcquisitionWindow,
     s21,
     s21_environment,
     s21_fit,
     s21_refine,
+    window_average,
 )
 
 TRUE = {
@@ -25,14 +28,16 @@ TRUE = {
 """Close to the qw5q_platinum resonators: κ/2π ≈ 480 kHz."""
 
 
-def synthetic(slope=0.0, noise=0.01, span=5e6, points=51, seed=0, **kwargs):
+def synthetic(
+    slope=0.0, noise=0.01, span=5e6, points=51, seed=0, window=None, **kwargs
+):
     """Noisy S21 data, in the format of the resonator spectroscopy."""
     params = {**TRUE, **kwargs}
     rng = np.random.default_rng(seed)
     f = np.linspace(
         params["resonance"] - span / 2, params["resonance"] + span / 2, points
     )
-    z = s21(f, **params, slope=slope)
+    z = s21(f, **params, slope=slope, window=window)
     z += (
         noise
         * params["amplitude"]
@@ -116,3 +121,93 @@ def test_s21_fit_error_calibration():
         pulls.append((params[1] - TRUE["q_loaded"]) / perr[1])
     assert 0.5 < np.std(pulls) < 1.6
     assert abs(np.mean(pulls)) < 1.0
+
+
+KAPPA = TRUE["resonance"] / TRUE["q_loaded"]
+"""Linewidth κ/2π [Hz] of the synthetic resonator."""
+
+
+def _numerical_average(f, window, samples=40001):
+    """Direct time average of the transmitted field, cf. :func:`window_average`."""
+    fr, ql, qc, phi = (TRUE[k] for k in ("resonance", "q_loaded", "q_coupling", "phi"))
+    resonant = (ql / qc) * np.exp(1j * phi) / (1 + 2j * ql * (f / fr - 1))
+    rate = np.pi * fr / ql + 2j * np.pi * (f - fr)
+    t = np.linspace(window.start, window.start + window.duration, samples)[:, None]
+    tp = window.probe
+    field = np.where(
+        t < 0,
+        0,
+        np.where(
+            t <= tp,
+            1 - resonant * (1 - np.exp(-rate * np.clip(t, 0, None))),
+            -resonant * (1 - np.exp(-rate * tp)) * np.exp(-rate * (t - tp)),
+        ),
+    )
+    return np.trapezoid(field, t[:, 0], axis=0) / window.duration
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        AcquisitionWindow(start=0, duration=2e-6, probe=2e-6),
+        AcquisitionWindow(start=150e-9, duration=2e-6, probe=2e-6),
+        AcquisitionWindow(start=-50e-9, duration=1e-6, probe=1e-6),
+        AcquisitionWindow(start=0, duration=4e-6, probe=2e-6),
+        AcquisitionWindow(start=2.5e-6, duration=1e-6, probe=2e-6),
+    ],
+)
+def test_window_average_closed_form(window):
+    f = np.linspace(TRUE["resonance"] - 2e6, TRUE["resonance"] + 2e6, 41)
+    params = [TRUE[k] for k in ("resonance", "q_loaded", "q_coupling", "phi")]
+    closed = window_average(f, *params, window)
+    assert np.max(np.abs(closed - _numerical_average(f, window))) < 1e-4
+
+
+def test_window_average_long_probe_is_steady_state():
+    f = np.linspace(TRUE["resonance"] - 2e6, TRUE["resonance"] + 2e6, 41)
+    params = [TRUE[k] for k in ("resonance", "q_loaded", "q_coupling", "phi")]
+    window = AcquisitionWindow(start=0, duration=1e-3, probe=1e-3)
+    steady = s21(f, *params)
+    assert np.max(np.abs(window_average(f, *params, window) - steady)) < 1e-3
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        AcquisitionWindow(start=0, duration=1e-6, probe=1e-6),
+        AcquisitionWindow(start=0, duration=2e-6, probe=2e-6),
+        AcquisitionWindow(start=150e-9, duration=2e-6, probe=2e-6),
+        # a late window, covering part of the ring-down
+        AcquisitionWindow(start=400e-9, duration=2e-6, probe=2e-6),
+    ],
+)
+def test_s21_fit_window(window):
+    """The windowed fit recovers κ, while the steady-state model is broadened."""
+    data, _ = synthetic(window=window, noise=0.01, span=6e6, points=61)
+    _, params, perr = s21_fit(data, window=window)
+    kappa = params[0] / params[1]
+    kappa_err = kappa * perr[1] / params[1]
+    assert abs(kappa - KAPPA) < 5 * kappa_err
+    assert kappa_err < 0.1 * KAPPA
+    _, steady, _ = s21_fit(data)
+    assert steady[0] / steady[1] > 1.2 * KAPPA
+
+
+def test_s21_fit_window_failure(monkeypatch):
+    """A failed windowed fit gives no result, instead of the biased steady state."""
+
+    def fail(*args, **kwargs):
+        raise ValueError
+
+    data, _ = synthetic(window=AcquisitionWindow(0, 2e-6, 2e-6))
+    monkeypatch.setattr(resonator_utils, "_s21_least_squares", fail)
+    assert s21_fit(data, window=AcquisitionWindow(0, 2e-6, 2e-6)) is None
+
+
+def test_acquisition_window():
+    data = SimpleNamespace(duration=2000.0, window_start={0: 150.0})
+    window = resonator_utils.acquisition_window(data, 0)
+    assert window == pytest.approx(AcquisitionWindow(150e-9, 2e-6, 2e-6))
+    assert resonator_utils.acquisition_window(data, 1) is None
+    # data acquired before the window was recorded
+    assert resonator_utils.acquisition_window(SimpleNamespace(), 0) is None
