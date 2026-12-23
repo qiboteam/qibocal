@@ -220,3 +220,40 @@ Requirements
 - :ref:`dispersive_shift`, for :math:`\chi`
 - :ref:`ramsey`, for the drive frequency and :math:`T_2^*`
 - :ref:`single-shot`
+
+Resonator depletion
+-------------------
+
+The ``resonator_depletion`` protocol sweeps ``relax`` as well, measuring the ring-down of the residual photons
+(Fig. 2b of :cite:t:`McClure_2016`).
+The photons fitted from each Ramsey decay as :math:`n e^{-\kappa t}`, which gives the linewidth :math:`\kappa`, shared
+by the two qubit states, and the photons :math:`n` left right after the first measurement, for each state.
+
+This is a time-domain measurement of the rate which actually empties the resonator, independent of :math:`\chi`, which
+only sets the scale of the photons.
+Since the photons fitted from each Ramsey depend on :math:`\kappa` as well, the Ramsey fits start from the calibrated
+one, and they are repeated with the one from the ring-down, until it converges.
+The sign of the detuning is chosen once for all the traces of a qubit, fitting them best together, since it is set by
+the electronics, while a single trace determines it only through the ac-Stark shift of its photons, i.e. poorly after
+long relax times.
+The linewidth is then stored in the calibration, together with the photons, if the first measurement is the native one.
+
+Together, :math:`n` and :math:`\kappa` give the photons left after any latency following the measurement.
+
+The ring-down is a refinement of the linewidth measured in the frequency domain, by the :ref:`resonator_spectroscopy`,
+and a validation of the photons measured by ``residual_photons``.
+It is not needed for the calibration of the readout operations: the linewidth, from any source, and the photons left
+by the measurement, from ``residual_photons``, are enough to compute the photons left after any latency.
+
+.. autoclass:: qibocal.protocols.readout.depletion.ringdown.ResonatorDepletionParameters
+	:noindex:
+
+.. code-block:: yaml
+
+    - id: resonator depletion
+      operation: resonator_depletion
+      parameters:
+        delay: [0, 600, 4]
+        detuning: 10_000_000
+        relax: [0, 400, 40]
+        nshots: 1024
