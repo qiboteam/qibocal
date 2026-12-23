@@ -30,6 +30,7 @@ In this section we introduce the basics of all protocols supported by ``qibocal`
     flux/flux_amplitude
     singleshot
     dispersive_shift
+    residual_photons
     allxy
     flipping
     drag/drag

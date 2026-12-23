@@ -219,6 +219,19 @@ def readout_fidelity(fidelity: float, platform: Platform, qubit: QubitId):
     platform.calibration.single_qubits[qubit].readout.fidelity = fidelity
 
 
+def residual_photons(
+    photons: dict[int, tuple[float, float | None]], platform: Platform, qubit: QubitId
+):
+    """Update the photons left in the resonator after the measurement, by qubit state.
+
+    The previous values are all replaced, such that they always come from the same
+    measurement.
+    """
+    platform.calibration.single_qubits[qubit].readout.residual_photons = {
+        state: tuple(value) for state, value in photons.items()
+    }
+
+
 def virtual_phases(
     phases: dict[QubitId, float], native: str, platform: Platform, pair: QubitPairId
 ):
