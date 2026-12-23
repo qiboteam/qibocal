@@ -6,7 +6,7 @@ from numpy.typing import NDArray
 from plotly.subplots import make_subplots
 from scipy import ndimage
 from scipy.ndimage import gaussian_filter1d
-from scipy.optimize import leastsq, minimize
+from scipy.optimize import least_squares, leastsq, minimize
 
 from qibocal.auto.operation import Results
 
@@ -37,6 +37,35 @@ PHASE_ELEMENTS = 5
 """Number of values to better guess :math:`\theta` (in rad) in the phase fit function."""
 
 
+S21_SLOPE_PRIOR = 0.1
+"""Width of the Gaussian prior on the magnitude slope of the S21 environment.
+
+It is the relative change of the background magnitude across the whole frequency
+span, i.e. the prior on the slope :math:`a` has a width ``S21_SLOPE_PRIOR / span``.
+"""
+
+
+def s21_environment(
+    frequencies: NDArray,
+    resonance: float,
+    amplitude: float = 1.0,
+    alpha: float = 0.0,
+    tau: float = 0.0,
+    slope: float = 0.0,
+) -> NDArray:
+    r"""Environment of the S21 notch resonator model.
+
+    A complex gain, :math:`A (1 + a (f - f_r)) e^{i\alpha} e^{-2\pi i f \tau}`, with
+    a magnitude linear in the frequency.
+    """
+    return (
+        amplitude
+        * (1 + slope * (frequencies - resonance))
+        * np.exp(1j * alpha)
+        * np.exp(-2 * np.pi * 1j * frequencies * tau)
+    )
+
+
 def s21(
     frequencies: NDArray,
     resonance: float,
@@ -46,6 +75,7 @@ def s21(
     amplitude: float = 1.0,
     alpha: float = 0.0,
     tau: float = 0.0,
+    slope: float = 0.0,
 ) -> NDArray:
     """Full model of the S21 notch resonator based on eq. (1) described in:
     "Efficient and robust analysis of complex scattering data under noise in microwave resonators"
@@ -64,32 +94,127 @@ def s21(
         amplitude (float): accounts for additional attenuation/amplification present in the setup.
         alpha (float): accounts for a additional phase shift.
         tau (float): cable delay caused by the length of the cable and finite speed of light.
+        slope (float): linear slope (1/Hz) of the background magnitude, around the resonance.
 
     Returns:
         S21 resonance profile array (NDArray) of a notch resonator.
     """
-    return (
-        amplitude
-        * np.exp(1j * alpha)
-        * np.exp(-2 * np.pi * 1j * frequencies * tau)
-        * (
-            1
-            - ((q_loaded / (np.abs(q_coupling))) * np.exp(1j * phi))
-            / (1 + 2j * q_loaded * (frequencies / resonance - 1))
-        )
+    return s21_environment(frequencies, resonance, amplitude, alpha, tau, slope) * (
+        1
+        - ((q_loaded / (np.abs(q_coupling))) * np.exp(1j * phi))
+        / (1 + 2j * q_loaded * (frequencies / resonance - 1))
+    )
+
+
+def s21_refine(
+    frequencies: NDArray,
+    z: NDArray,
+    parameters: list[float],
+    slope_prior: float | None = S21_SLOPE_PRIOR,
+) -> tuple[NDArray, NDArray]:
+    r"""Least-squares refinement of the full :func:`s21` model.
+
+    All the parameters, including the magnitude slope, are fitted to the complex
+    data, starting from ``parameters`` (e.g. the algebraic estimate, with a zero
+    slope).
+
+    The slope is partly degenerate with the Fano angle and the loaded quality
+    factor: the tails of an asymmetric resonance are themselves antisymmetric in
+    the magnitude. Thus a Gaussian prior centered on zero, of relative width
+    ``slope_prior`` across the frequency span, favours a small slope: it is
+    negligible when the data constrain the slope, and it stabilizes the fit when
+    they do not. The prior is weighted by the noise level, estimated from the
+    residuals of a first unconstrained pass. ``slope_prior=None`` fixes the slope
+    to zero, i.e. a constant environment.
+
+    The uncertainties are from the Jacobian at the optimum, scaled by the
+    residual variance, since the data carry no point-wise errors.
+
+    Returns:
+        The refined parameters and their uncertainties.
+    """
+    p0 = np.array(parameters, dtype=float)
+    if len(p0) == 7:
+        p0 = np.append(p0, 0.0)
+    span = np.ptp(frequencies)
+    scale = np.mean(np.abs(z))
+    kappa = p0[0] / abs(p0[1])
+    # natural steps of the parameters, such that the optimizer moves O(1) values
+    step = np.array(
+        [
+            kappa / 10,
+            abs(p0[1]) / 10,
+            abs(p0[2]) / 10,
+            0.1,
+            abs(p0[4]) / 10,
+            0.1,
+            1 / span / 10,
+            1 / span / 10,
+        ]
+    )
+    free = np.ones(8, dtype=bool)
+    if slope_prior is None:
+        free[7] = False
+    noise = [None]
+
+    def full(u):
+        p = p0.copy()
+        p[free] += u * step[free]
+        return p
+
+    def resid(u):
+        p = full(u)
+        r = (s21(frequencies, *p) - z) / scale
+        out = [r.real, r.imag]
+        if free[7] and noise[0] is not None:
+            out.append([p[7] * span / slope_prior * noise[0]])
+        return np.concatenate(out)
+
+    u0 = np.zeros(free.sum())
+    sol = least_squares(resid, u0, x_scale="jac", method="lm")
+    if free[7]:
+        n = 2 * len(frequencies)
+        noise[0] = np.sqrt(np.sum(sol.fun[:n] ** 2) / (n - free.sum()))
+        sol = least_squares(resid, sol.x, x_scale="jac", method="lm")
+    n = 2 * len(frequencies)
+    variance = np.sum(sol.fun[:n] ** 2) / (n - free.sum())
+    cov = np.linalg.pinv(sol.jac.T @ sol.jac) * variance
+    perr = np.zeros(8)
+    perr[free] = np.sqrt(np.abs(np.diag(cov))) * step[free]
+    refined = full(sol.x)
+    # the phase shift is only defined modulo 2π
+    refined[5] = periodic_boundary(refined[5])
+    return refined, perr
+
+
+def _refinement_valid(frequencies: NDArray, p: NDArray, perr: NDArray) -> bool:
+    """Whether a refined model is physical, and inside the frequency window."""
+    return bool(
+        np.all(np.isfinite(p))
+        and np.all(np.isfinite(perr))
+        and p[1] > 0
+        and np.min(frequencies) < p[0] < np.max(frequencies)
     )
 
 
 def s21_fit(
-    data: NDArray, resonator_type=None, fit=None
+    data: NDArray, resonator_type=None, fit=None, slope_prior=S21_SLOPE_PRIOR
 ) -> tuple[float, list[float], list[float]]:
     """
     Calibrates the S21 profile of a notch resonator, based on https://github.com/qkitgroup/qkit.
 
+    The algebraic estimate (cable delay, circle and phase fits) is refined by a least
+    squares fit of the full model, including a linear slope of the background magnitude,
+    cf. :func:`s21_refine`. If the refinement fails, the algebraic estimate is returned,
+    with no slope and zero uncertainties.
+
         Args:
             data (NDArray[complex]): S21 scattering matrix element.
+            slope_prior (float | None): relative width of the prior on the magnitude slope,
+                cf. :data:`S21_SLOPE_PRIOR`. If ``None``, the environment is constant.
         Returns:
-            Model parameters
+            The resonance frequency, the model parameters, i.e. the arguments of
+            :func:`s21`, and their uncertainties.
 
     """
     f_data = data.freq
@@ -122,8 +247,24 @@ def s21_fit(
         amplitude,
         alpha,
         tau,
+        0.0,
     ]
-    perr = [0.0] * 7
+    perr = [0.0] * 8
+
+    try:
+        refined, refined_err = s21_refine(
+            f_data, z_data, model_parameters, slope_prior=slope_prior
+        )
+    except (ValueError, np.linalg.LinAlgError):
+        logger.warning("S21 least-squares refinement failed: algebraic estimate kept.")
+    else:
+        if _refinement_valid(f_data, refined, refined_err):
+            model_parameters = [float(p) for p in refined]
+            perr = [float(e) for e in refined_err]
+        else:
+            logger.warning(
+                "S21 least-squares refinement is unphysical: algebraic estimate kept."
+            )
 
     return model_parameters[0], model_parameters, perr
 
@@ -327,38 +468,53 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
             freq = fit.bare_frequency
 
         if data.amplitudes[qubit] is not None:
+            errors = getattr(fit, "error_fit_parameters", {}).get(qubit)
+            if errors is None or len(errors) != len(params):
+                errors = [0.0] * len(params)
+            q_internal = 1.0 / (1.0 / params[1] - 1.0 / params[2])
+            # uncorrelated propagation, through 1/Qi = 1/QL - 1/Qc
+            q_internal_err = q_internal**2 * np.hypot(
+                errors[1] / params[1] ** 2, errors[2] / params[2] ** 2
+            )
+            kappa = params[0] / params[1]
+            kappa_err = kappa * np.hypot(errors[0] / params[0], errors[1] / params[1])
             labels = [
                 label,
                 "Loaded Quality Factor",
                 "Internal Quality Factor",
                 "Coupling Quality Factor",
+                "Linewidth κ/2π [Hz]",
                 "Fano Interference [rad]",
                 "Amplitude [a.u.]",
                 "Phase Shift [rad]",
                 "Electronic Delay [s]",
             ]
             values = [
-                freq[qubit],
-                params[1],
-                1.0 / (1.0 / params[1] - 1.0 / params[2]),
-                params[2],
-                params[3],
-                params[4],
-                params[5],
-                params[6],
+                (freq[qubit], errors[0]),
+                (params[1], errors[1]),
+                (q_internal, q_internal_err),
+                (params[2], errors[2]),
+                (kappa, kappa_err),
+                (params[3], errors[3]),
+                (params[4], errors[4]),
+                (params[5], errors[5]),
+                (params[6], errors[6]),
             ]
+            if len(params) > 7:
+                labels.append("Magnitude Slope [1/Hz]")
+                values.append((params[7], errors[7]))
 
             fitting_report = table_html(
                 table_dict(
                     qubit,
                     labels,
                     values,
+                    display_error=True,
                 )
             )
-        s21_calibrated = (
-            s21_raw
-            / params[4]
-            * np.exp(1j * (-params[5] + 2.0 * np.pi * params[6] * frequencies))
+        # divide by the fitted environment, to show the ideal resonator
+        s21_calibrated = s21_raw / s21_environment(
+            frequencies, *params[:1], *params[4:]
         )
         fig_calibrated = make_subplots(
             rows=2,
