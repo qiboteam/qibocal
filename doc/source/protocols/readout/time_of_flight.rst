@@ -12,7 +12,7 @@ Carefully calibrating this delay time is important to optimize the readout. In p
 Parameters
 ^^^^^^^^^^
 
-.. autoclass:: qibocal.protocols.signal_experiments.time_of_flight_readout.TimeOfFlightReadoutParameters
+.. autoclass:: qibocal.protocols.readout.time_of_flight_readout.TimeOfFlightReadoutParameters
   :noindex:
 
 

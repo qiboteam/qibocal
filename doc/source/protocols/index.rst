@@ -13,8 +13,8 @@ In this section we introduce the basics of all protocols supported by ``qibocal`
 .. toctree::
     :maxdepth: 1
 
-    signal/time_of_flight
-    signal/calibrate_kernel
+    readout/time_of_flight
+    readout/calibrate_kernel
     resonator_spectroscopy/resonator_spectroscopy
     resonator_punchout
     qubit_spectroscopy/qubit_spectroscopy
