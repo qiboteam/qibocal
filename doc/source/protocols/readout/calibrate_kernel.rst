@@ -10,7 +10,7 @@ The traces are acquired in ``RAW`` mode, which Qibolab already demodulates to ba
 Parameters
 ^^^^^^^^^^
 
-.. autoclass:: qibocal.protocols.signal_experiments.calibrate_state_discrimination.CalibrateStateDiscriminationParameters
+.. autoclass:: qibocal.protocols.readout.calibrate_state_discrimination.CalibrateStateDiscriminationParameters
   :noindex:
 
 
