@@ -30,7 +30,6 @@ from qibocal.protocols.utils import (
     RangeLike,
     classify,
     compute_assignment_fidelity,
-    compute_qnd,
     readout_frequency,
     table_dict,
     table_html,
@@ -79,20 +78,22 @@ def elaborate_raw_data(
         grids[qubit, "fidelity"][j, k] = compute_assignment_fidelity(
             classified_states[0, 1], classified_states[0, 0]
         )
-        grids[qubit, "qnd"][j, k], _, _ = compute_qnd(
-            classified_states[0, 1],
-            classified_states[0, 0],
-            classified_states[1, 1],
-            classified_states[1, 0],
+        # outcomes of the three measurements, for both prepared states together
+        m1, m2, m3 = (
+            np.concatenate([classified_states[m, 0], classified_states[m, 1]])
+            for m in range(3)
         )
-        # for m3 we swap them because we apply a pi pulse
-        grids[qubit, "qnd-pi"][j, k], _, _ = compute_qnd(
-            classified_states[1, 1],
-            classified_states[1, 0],
-            classified_states[2, 0],
-            classified_states[2, 1],
-            pi=True,
-        )
+        # The QND metrics follow section J of the supplementary material of
+        # https://arxiv.org/pdf/2110.04285
+        #
+        # Eq. 7: probability that the second outcome is the same as the first
+        grids[qubit, "qnd"][j, k] = (
+            np.mean(m2[m1 == 0] == 0) + np.mean(m2[m1 == 1] == 1)
+        ) / 2
+        # Eq. 8: probability that the pi pulse flips the outcome
+        grids[qubit, "qnd-pi"][j, k] = (
+            np.mean(m3[m2 == 0] == 1) + np.mean(m3[m2 == 1] == 0)
+        ) / 2
 
     return grids
 
@@ -186,7 +187,7 @@ def _acquisition(
                 (
                     drive_channel,
                     Delay(
-                        duration=params.delay
+                        duration=2 * params.delay
                         + ro_pulse_m1.duration
                         + ro_pulse_m2.duration
                     ),
