@@ -743,9 +743,13 @@ def _complex_traces(
     names: tuple[str, str, str],
     fit: bool,
     suffix: str | None = None,
+    phase: NDArray | None = None,
     **kwargs,
 ):
-    """Complex plane, magnitude and phase of ``z``, as data or as a fitted curve."""
+    """Complex plane, magnitude and phase of ``z``, as data or as a fitted curve.
+
+    ``phase`` overrides the unwrapped phase of ``z``, cf. :func:`_aligned_phase`.
+    """
     trace = fit_trace if fit else data_trace
     if suffix is None:
         suffix = " fit" if fit else ""
@@ -753,13 +757,26 @@ def _complex_traces(
     values = (
         (z.real, z.imag),
         (freq, np.abs(z)),
-        (freq, np.unwrap(np.angle(z))),
+        (freq, np.unwrap(np.angle(z)) if phase is None else phase),
     )
     for index, ((x, y), name, (row, col)) in enumerate(
         zip(values, names, [(1, 1), (1, 2), (2, 2)])
     ):
         options = {"index": index, "name": name + suffix, "legendgroup": name}
         fig.add_trace(trace(x, y, **(options | kwargs)), row=row, col=col)
+
+
+def _aligned_phase(
+    frequencies: NDArray, z: NDArray, grid: NDArray, curve: NDArray
+) -> NDArray:
+    """Phase of the data ``z``, on the same branch as the fitted ``curve``.
+
+    Unwrapping the data and the curve separately may leave them :math:`2\\pi` apart,
+    e.g. across a deep dip, where the data phase jumps faster than the sampling can
+    follow. Instead, the data phase is the curve phase plus the angle between them.
+    """
+    reference = np.interp(frequencies, grid, np.unwrap(np.angle(curve)))
+    return reference + np.angle(z * np.exp(-1j * reference))
 
 
 def _s21_report(data, qubit, fit: Results, window: AcquisitionWindow | None) -> str:
@@ -891,9 +908,10 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
     params = fit.fitted_parameters[qubit]
     window = acquisition_window(data, qubit)
     freqrange = _fit_grid(frequencies, params)
-    _complex_traces(
-        fig_raw, freqrange, s21(freqrange, *params, window=window), names, fit=True
-    )
+    model = s21(freqrange, *params, window=window)
+    # the data phase, on the branch of the fit: the third trace is the data phase
+    fig_raw.data[2].y = _aligned_phase(frequencies, s21_raw, freqrange, model)
+    _complex_traces(fig_raw, freqrange, model, names, fit=True)
     if window is not None:
         # same parameters in the steady state, hidden until clicked in the legend
         _complex_traces(
@@ -925,7 +943,14 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
 
     fig_calibrated = _stacked_figure(3)
     calibrated_names = ("S21", "Transmission", "Phase")
-    _complex_traces(fig_calibrated, frequencies, shown, calibrated_names, fit=False)
+    _complex_traces(
+        fig_calibrated,
+        frequencies,
+        shown,
+        calibrated_names,
+        fit=False,
+        phase=_aligned_phase(frequencies, shown, freqrange, curve),
+    )
     _complex_traces(fig_calibrated, freqrange, curve, calibrated_names, fit=True)
     freq = frequencies * scipy.constants.nano
     fig_calibrated.add_trace(

@@ -303,3 +303,12 @@ def test_s21_spectroscopy_plot(duration, title):
     assert len(figures) == 2
     assert title in figures[0].layout.title.text
     assert "Time of flight not calibrated" in report
+
+
+def test_aligned_phase():
+    """The data phase follows the fit branch, even across a 2π jump of the data."""
+    f = np.linspace(0, 1, 11)
+    curve = np.exp(1j * 4 * np.pi * f)
+    z = curve * np.exp(0.1j)
+    phase = resonator_utils._aligned_phase(f, z, f, curve)
+    assert np.allclose(phase, 4 * np.pi * f + 0.1)
