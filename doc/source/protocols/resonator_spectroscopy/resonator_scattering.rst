@@ -123,6 +123,29 @@ selected in the legend, to show the effect of the window.
 The table reports the probe duration, :math:`t_0`, and :math:`\kappa T`, which tells how far the measurement is from
 the steady state, besides the model parameters.
 
+Validity and reproducibility
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The model assumes a linear response of the resonator, and of the amplification chain. At high power, the resonance
+frequency depends on the photon number, and amplifiers compress: the line shape is distorted, and the windowed fit is
+biased. Signs of a nonlinear response are structured residuals around the resonance, and a resonance frequency or a
+linewidth which change with the probe amplitude or duration. If so, lower the amplitude, until they disappear.
+
+E.g. on ``qw5q_platinum``, with :math:`\kappa/2\pi \approx 450` to 550 kHz, an amplitude of 0.038 showed antisymmetric
+residuals, a resonance frequency moving by up to 170 kHz with the probe duration, and a linewidth about 10% too low.
+At 0.012 (-10 dB) the residuals were flat, and the linewidth was the same for probes of 1, 2 and 4 µs, and for
+:math:`t_0` of 0 and 400 ns, within about 2%. It also agreed with the fit of the whole time trace by the
+:ref:`resonator_ringdown`, for :math:`\kappa`, :math:`Q_l/|Q_c|` and :math:`\phi`.
+
+The uncertainties are statistical. Repeated runs scatter by about 1-2% in :math:`\kappa`, consistently with them, plus
+a slow drift of the resonator and of the gain of the chain. An effective delay of the probe edges, of a few ns, shifts
+:math:`t_0`, with a bias of a few 0.1% on :math:`\kappa` for probes of a few µs.
+
+A consistency check of the environment: the fitted cable delay :math:`\tau`, minus the calibrated time of flight, is
+the same on all the lines of a setup, e.g. 339-342 ns on ``qw5q_platinum``. :math:`\alpha` is reproducible as long as
+the instrument timing is: a one-sample shift between the probe and its demodulation rotates it by
+:math:`2\pi f_\text{IF} \times 1` ns.
+
 Requirements
 ^^^^^^^^^^^^
 
