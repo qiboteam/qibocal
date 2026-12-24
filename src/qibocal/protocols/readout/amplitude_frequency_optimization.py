@@ -30,7 +30,6 @@ from qibocal.protocols.utils import (
     RangeLike,
     classify,
     compute_assignment_fidelity,
-    compute_qnd,
     readout_frequency,
     table_dict,
     table_html,
@@ -52,7 +51,7 @@ def elaborate_raw_data(
 
     It returns a mapping from metric names to two-dimensional arrays indexed by
     amplitude and frequency. The computed metrics are assignment fidelity, classification
-    angle and threshold, and QND fidelities.
+    angle and threshold, and QND probabilities.
     """
 
     # TODO: try to vectorize this function to avoid the for loops and speed up the computation
@@ -79,20 +78,22 @@ def elaborate_raw_data(
         grids[qubit, "fidelity"][j, k] = compute_assignment_fidelity(
             classified_states[0, 1], classified_states[0, 0]
         )
-        grids[qubit, "qnd"][j, k], _, _ = compute_qnd(
-            classified_states[0, 1],
-            classified_states[0, 0],
-            classified_states[1, 1],
-            classified_states[1, 0],
+        # outcomes of the three measurements, for both prepared states together
+        m1, m2, m3 = (
+            np.concatenate([classified_states[m, 0], classified_states[m, 1]])
+            for m in range(3)
         )
-        # for m3 we swap them because we apply a pi pulse
-        grids[qubit, "qnd-pi"][j, k], _, _ = compute_qnd(
-            classified_states[1, 1],
-            classified_states[1, 0],
-            classified_states[2, 0],
-            classified_states[2, 1],
-            pi=True,
-        )
+        # The QND metrics follow section J of the supplementary material of
+        # https://arxiv.org/pdf/2110.04285
+        #
+        # Eq. 7: probability that the second outcome is the same as the first
+        grids[qubit, "qnd"][j, k] = (
+            np.mean(m2[m1 == 0] == 0) + np.mean(m2[m1 == 1] == 1)
+        ) / 2
+        # Eq. 8: probability that the pi pulse flips the outcome
+        grids[qubit, "qnd-pi"][j, k] = (
+            np.mean(m3[m2 == 0] == 1) + np.mean(m3[m2 == 1] == 0)
+        ) / 2
 
     return grids
 
@@ -112,7 +113,10 @@ class ReadoutAmplitudeFrequencyParameters(Parameters):
     For further information, see
     :class:`qibocal.protocols.utils.RangeLike`."""
     delay: float = 0
-    """Delay between readouts, could account for resonator depletion or not [ns]."""
+    """Delay after the first and the second readout [ns].
+
+    It should be several resonator lifetimes (1/kappa) long, such that the resonator is
+    depleted before the pi pulse, which follows the second one."""
     save_iq: bool = False
     """Whether to save the IQ data during the acquisition."""
 
@@ -186,7 +190,7 @@ def _acquisition(
                 (
                     drive_channel,
                     Delay(
-                        duration=params.delay
+                        duration=2 * params.delay
                         + ro_pulse_m1.duration
                         + ro_pulse_m2.duration
                     ),
@@ -270,9 +274,8 @@ def _fit(data: ReadoutAmplitudeFrequencyData) -> ReadoutAmplitudeFrequencyResult
     for qubit in data.qubits:
         averaged_qnd = (data.data[qubit, "qnd"] + data.data[qubit, "qnd-pi"]) / 2
 
-        # Mask low-fidelity and invalid points before selecting the optimum.
+        # Mask low-fidelity points before selecting the optimum.
         averaged_qnd[data.data[qubit, "fidelity"] < 0.8] = np.nan
-        averaged_qnd[averaged_qnd > 1] = np.nan
         try:
             i, j = np.unravel_index(np.nanargmax(averaged_qnd), averaged_qnd.shape)
             best_fidelity[qubit] = data.data[qubit, "fidelity"][i, j]
@@ -308,7 +311,7 @@ def _plot(
     fig = make_subplots(
         rows=1,
         cols=ncols,
-        subplot_titles=("Fidelity", "QND", "QND Pi"),
+        subplot_titles=("Fidelity", "QND probability", "QND Pi probability"),
     )
 
     fig.add_trace(
@@ -375,8 +378,8 @@ def _plot(
                 target,
                 [
                     "Assignment-Fidelity",
-                    "QND",
-                    "QND Pi",
+                    "QND probability",
+                    "QND Pi probability",
                     "Best Frequency [Hz]",
                     "Best Amplitude",
                 ],
@@ -413,8 +416,8 @@ r"""Optimize the readout amplitude and frequency for each target qubit.
 The protocol sweeps a two-dimensional grid of readout-pulse amplitudes and
 frequencies.  At every grid point it prepares the qubit in the ground and
 excited states, performs two consecutive readout measurements to evaluate the
-assignment fidelity and QND fidelity, and applies a :math:`\pi` pulse before a
-third measurement to evaluate the QND-:math:`\pi` fidelity
+assignment fidelity and QND probability, and applies a :math:`\pi` pulse before a
+third measurement to evaluate the QND-:math:`\pi` probability
 (see https://arxiv.org/pdf/2110.04285).
 Single-shot IQsamples are classified independently at each grid point, yielding the
 optimal classification angle and threshold as well as the three readout-quality
@@ -422,5 +425,5 @@ metrics.
 
 The fit selects the grid point that optimizes the readout quality and returns
 the corresponding amplitude, frequency, IQ angle, threshold, assignment
-fidelity, QND fidelity, and QND-:math:`\pi` fidelity.
+fidelity, QND probability, and QND-:math:`\pi` probability.
 """

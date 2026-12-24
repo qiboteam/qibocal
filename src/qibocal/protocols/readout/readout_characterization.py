@@ -251,7 +251,7 @@ def _plot(
                     "Delay between readouts [ns]",
                     "Assignment Fidelity",
                     "Fidelity",
-                    "QND",
+                    "QND-ness",
                     "Effective Qubit Temperature [K]",
                 ],
                 [

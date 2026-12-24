@@ -208,12 +208,14 @@ def compute_qnd(
     zeros_first_measure,
     ones_second_measure,
     zeros_second_measure,
-    pi=False,
 ) -> tuple[float, list, list]:
     """QND calculation.
 
-    For the standard QND we follow https://arxiv.org/pdf/2106.06173
-    for the pi variant we follow https://arxiv.org/pdf/2110.04285
+    We follow Sec. V.3.2 of https://arxiv.org/pdf/2106.06173. The QND is defined in Eq.
+    61, and computed by inverting the measurement matrix, see Eqs. 62 and 63.
+
+    This corrects for readout errors, so the result can slightly exceed 1 due to noise.
+    It is not comparable to the QND in `ro_amplitude_frequency`, which includes them.
 
     Returns the QND and the two measurement matrices."""
 
@@ -226,7 +228,7 @@ def compute_qnd(
     # pinv to avoid tests failing due to singular matrix
     p_o = np.linalg.pinv(lambda_m) @ lambda_m2
 
-    qnd = np.sum(np.diag(p_o)) / 2 if not pi else np.sum(np.diag(p_o[::-1])) / 2
+    qnd = np.sum(np.diag(p_o)) / 2
     return qnd, lambda_m.tolist(), lambda_m2.tolist()
 
 
