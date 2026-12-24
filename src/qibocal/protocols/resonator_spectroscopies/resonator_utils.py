@@ -384,16 +384,32 @@ def q_internal(parameters: list[float]) -> float:
     return np.inf if inverse == 0 else float(1 / inverse)
 
 
-def s21_physical(parameters: list[float]) -> bool:
-    r"""Whether the internal losses are positive, :math:`Q_l \cos\phi < |Q_c|`.
+PHYSICAL_SIGNIFICANCE = 2.0
+"""Standard deviations by which the internal losses must be negative to flag a fit."""
 
-    Otherwise, the steady-state circle encloses the origin, and its phase winds by
-    :math:`2\pi` across the resonance. A miscalibrated time of flight, or probe
-    duration, may result in such a fit, since the timing trades off against the
-    linewidth.
+
+def internal_losses(parameters: list[float]) -> float:
+    r"""Internal losses :math:`1/Q_i = 1/Q_l - \cos\phi/|Q_c|`, cf. :func:`q_internal`.
+
+    Unlike :math:`Q_i`, they are well behaved for an overcoupled resonator, where they
+    approach zero, and their uncertainty is symmetric.
     """
     _, q_loaded, q_coupling, phi = parameters[:4]
-    return bool(q_loaded * np.cos(phi) < np.abs(q_coupling))
+    return float(1 / q_loaded - np.cos(phi) / np.abs(q_coupling))
+
+
+def s21_physical(parameters: list[float], error: float = 0.0) -> bool:
+    r"""Whether the internal losses are not significantly negative.
+
+    Negative losses, :math:`Q_l \cos\phi > |Q_c|`, mean that the steady-state circle
+    encloses the origin, and its phase winds by :math:`2\pi` across the resonance. A
+    miscalibrated time of flight, or probe duration, may result in such a fit, since
+    the timing trades off against the linewidth. For a strongly overcoupled resonator,
+    the losses are close to zero, and the noise alone may make them negative: thus
+    they are only flagged beyond :data:`PHYSICAL_SIGNIFICANCE` times their
+    uncertainty ``error``, cf. :func:`s21_derived`.
+    """
+    return internal_losses(parameters) >= -PHYSICAL_SIGNIFICANCE * error
 
 
 def s21_derived(
@@ -406,7 +422,8 @@ def s21_derived(
 
     Returns:
         The values and uncertainties of the linewidth ``kappa`` (:math:`\\kappa/2\\pi`,
-        in Hz) and of the internal quality factor ``q_internal``.
+        in Hz), of the internal quality factor ``q_internal``, and of its inverse
+        ``internal_losses``, cf. :func:`internal_losses`.
     """
     resonance, q_loaded, q_coupling, phi = parameters[:4]
     covariance = np.asarray(covariance)[:4, :4]
@@ -430,6 +447,7 @@ def s21_derived(
     return {
         "kappa": (float(kappa), error(grad_kappa)),
         "q_internal": (q_i, error(grad_q_i)),
+        "internal_losses": (internal_losses(parameters), error(grad_inverse)),
     }
 
 
@@ -578,7 +596,8 @@ def s21_fit(
         model_parameters, perr, covariance = windowed
 
     model_parameters = [float(p) for p in model_parameters]
-    if not s21_physical(model_parameters):
+    losses_error = s21_derived(model_parameters, covariance)["internal_losses"][1]
+    if not s21_physical(model_parameters, losses_error):
         logger.warning(
             "Unphysical S21 fit, with negative internal losses: check the time of "
             "flight and the probe duration."
@@ -798,12 +817,42 @@ def _s21_report(data, qubit, fit: Results, window: AcquisitionWindow | None) -> 
             "Time of flight not calibrated: the acquisition is assumed to start with "
             "the probe arrival, i.e. t0 = 0."
         )
-    if not s21_physical(params):
+    # 1/Qi = 1/QL - cos(phi)/|Qc|, thus d(1/Qi) = dQi / Qi^2
+    losses = internal_losses(params)
+    losses_error = q_i[1] * losses**2
+    if not s21_physical(params, losses_error):
         warnings.append(
-            "Unphysical fit, with negative internal losses (Q<sub>l</sub> cos φ ≥ "
+            "Unphysical fit, with negative internal losses (Q<sub>l</sub> cos φ > "
             "|Q<sub>c</sub>|): check the time of flight and the probe duration."
         )
+    elif losses < PHYSICAL_SIGNIFICANCE * losses_error:
+        bound = losses + PHYSICAL_SIGNIFICANCE * losses_error
+        warnings.append(
+            "Internal losses compatible with zero (overcoupled resonator): "
+            f"Q<sub>i</sub> > {1 / bound:.3g} at {PHYSICAL_SIGNIFICANCE:g}σ."
+            if bound > 0
+            else "Internal losses compatible with zero (overcoupled resonator)."
+        )
     return report + "".join(f"<p><b>⚠ {w}</b></p>" for w in warnings)
+
+
+FIT_GRID_POINTS = 1000
+"""Points of the fitted curves, besides those dense around the resonance."""
+
+
+def _fit_grid(frequencies: NDArray, parameters: list[float]) -> NDArray:
+    """Frequencies of the fitted curves, uniform in the angle around the circle.
+
+    The steady-state circle is swept as :math:`2 \\arctan(2 Q_l (f/f_r - 1))`, i.e.
+    mostly within a linewidth of the resonance: a uniform grid would draw it as a
+    polygon, thus points uniform in that angle are added.
+    """
+    resonance, q_loaded = parameters[:2]
+    low, high = min(frequencies), max(frequencies)
+    angles = np.linspace(-np.pi / 2, np.pi / 2, FIT_GRID_POINTS + 2)[1:-1]
+    dense = resonance * (1 + np.tan(angles) / (2 * q_loaded))
+    grid = np.concatenate([np.linspace(low, high, FIT_GRID_POINTS), dense])
+    return np.unique(grid[(grid >= low) & (grid <= high)])
 
 
 def s21_spectroscopy_plot(data, qubit, fit: Results = None):
@@ -828,7 +877,6 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
     )  # TODO: tmp patch for the sign of the phase
     phase = np.unwrap(phase)  # TODO: move phase unwrapping in qibolab
     s21_raw = np.abs(qubit_data.signal) * np.exp(1j * phase)
-    freqrange = np.linspace(min(frequencies), max(frequencies), 2 * len(frequencies))
     names = ("S21", "Magnitude", "Phase")
 
     fig_raw = _stacked_figure(2)
@@ -842,6 +890,7 @@ def s21_spectroscopy_plot(data, qubit, fit: Results = None):
 
     params = fit.fitted_parameters[qubit]
     window = acquisition_window(data, qubit)
+    freqrange = _fit_grid(frequencies, params)
     _complex_traces(
         fig_raw, freqrange, s21(freqrange, *params, window=window), names, fit=True
     )

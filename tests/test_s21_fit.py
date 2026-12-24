@@ -259,8 +259,16 @@ def test_s21_derived():
     kappa, kappa_err = derived["kappa"]
     assert kappa == pytest.approx(params[0] / q_l)
     assert kappa_err == pytest.approx(kappa * perr[1] / q_l, rel=0.05)
+    losses, losses_err = derived["internal_losses"]
+    assert losses == pytest.approx(1 / derived["q_internal"][0])
+    assert losses_err == pytest.approx(derived["q_internal"][1] * losses**2, rel=1e-6)
     assert resonator_utils.s21_physical(params)
-    assert not resonator_utils.s21_physical([params[0], q_l, 0.9 * q_l, 0.0])
+    overcoupled = [params[0], q_l, 0.99 * q_l, 0.0]
+    losses = resonator_utils.internal_losses(overcoupled)
+    assert not resonator_utils.s21_physical(overcoupled)
+    # negative within the uncertainty: compatible with no internal losses
+    assert resonator_utils.s21_physical(overcoupled, error=-losses)
+    assert not resonator_utils.s21_physical(overcoupled, error=-0.4 * losses)
 
 
 class _SpectroscopyData(SimpleNamespace):
