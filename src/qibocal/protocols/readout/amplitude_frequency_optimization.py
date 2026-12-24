@@ -51,7 +51,7 @@ def elaborate_raw_data(
 
     It returns a mapping from metric names to two-dimensional arrays indexed by
     amplitude and frequency. The computed metrics are assignment fidelity, classification
-    angle and threshold, and QND fidelities.
+    angle and threshold, and QND probabilities.
     """
 
     # TODO: try to vectorize this function to avoid the for loops and speed up the computation
@@ -416,8 +416,8 @@ r"""Optimize the readout amplitude and frequency for each target qubit.
 The protocol sweeps a two-dimensional grid of readout-pulse amplitudes and
 frequencies.  At every grid point it prepares the qubit in the ground and
 excited states, performs two consecutive readout measurements to evaluate the
-assignment fidelity and QND fidelity, and applies a :math:`\pi` pulse before a
-third measurement to evaluate the QND-:math:`\pi` fidelity
+assignment fidelity and QND probability, and applies a :math:`\pi` pulse before a
+third measurement to evaluate the QND-:math:`\pi` probability
 (see https://arxiv.org/pdf/2110.04285).
 Single-shot IQsamples are classified independently at each grid point, yielding the
 optimal classification angle and threshold as well as the three readout-quality
@@ -425,5 +425,5 @@ metrics.
 
 The fit selects the grid point that optimizes the readout quality and returns
 the corresponding amplitude, frequency, IQ angle, threshold, assignment
-fidelity, QND fidelity, and QND-:math:`\pi` fidelity.
+fidelity, QND probability, and QND-:math:`\pi` probability.
 """
