@@ -226,13 +226,30 @@ Resonator depletion
 
 The ``resonator_depletion`` protocol sweeps ``relax`` as well, measuring the ring-down of the residual photons
 (Fig. 2b of :cite:t:`McClure_2016`).
-The photons fitted from each Ramsey decay as :math:`n e^{-\kappa t}`, which gives the linewidth :math:`\kappa`, shared
-by the two qubit states, and the photons :math:`n` left right after the first measurement, for each state.
+The photons fitted from each Ramsey decay as :math:`n e^{-\kappa t} + c`, which gives the linewidth :math:`\kappa`,
+shared by the two qubit states, and the photons :math:`n` left right after the first measurement, for each state.
+
+The constant offset :math:`c`, fitted for each state, is the part of the fitted photons which does not decay with the
+relax time.
+It is not asserted to be photons: any constant bias of the Ramsey fit appears in the same way, e.g. an offset
+:math:`\delta` of the frequency reference of the Ramsey, which shifts the qubit as :math:`\delta / 2\chi` photons would,
+or a distortion of its first delays.
+On hardware it was observed at 0.15–0.6 photons, flat from 2 to 4 µs after the measurement.
+Steady photons as many would dephase the qubit at a rate :math:`4 c \chi^2 \kappa / (\kappa^2 + 4 \chi^2)`, i.e. limit
+:math:`T_2^*` to a few µs, which a longer calibrated :math:`T_2^*` rules out.
+Without the offset, the exponential is pulled towards the flat tail, underestimating :math:`\kappa` by up to a factor
+two.
+The relax times should thus extend well beyond the decay, to a few µs, such that the offset is resolved.
+The reduced :math:`\chi^2` of the ring-down fit is reported: well above 1, the ring-down is not described by the model.
+Photons too many to be measured are excluded (cf. ``SATURATION``), together with all the shorter relax times, whose
+saturated Ramsey may alias to few photons.
 
 This is a time-domain measurement of the rate which actually empties the resonator, independent of :math:`\chi`, which
 only sets the scale of the photons.
 Since the photons fitted from each Ramsey depend on :math:`\kappa` as well, the Ramsey fits start from the calibrated
 one, and they are repeated with the one from the ring-down, until it converges.
+This matters beyond a scale of the photons: on hardware, Ramsey fits with a :math:`\kappa` 40% low biased the
+ring-down linewidth by 7–9%.
 The sign of the detuning is chosen once for all the traces of a qubit, fitting them best together, since it is set by
 the electronics, while a single trace determines it only through the ac-Stark shift of its photons, i.e. poorly after
 long relax times.
@@ -255,5 +272,5 @@ by the measurement, from ``residual_photons``, are enough to compute the photons
       parameters:
         delay: [0, 600, 4]
         detuning: 10_000_000
-        relax: [0, 400, 40]
+        relax: [0, 3000, 100]
         nshots: 1024

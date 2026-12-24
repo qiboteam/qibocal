@@ -19,6 +19,7 @@ from qibocal.protocols.readout.depletion.ringdown import (
     _detuning_sign,
     _fit,
     _plot,
+    _ringdown,
     _update,
     fit_ringdown,
     ringdown,
@@ -39,18 +40,19 @@ PHOTONS = [3.0, 1.5]
 
 
 def synthetic_data(
-    kappa=CONSTANTS.kappa, native=True, detuning=GUESS.detuning
+    kappa=CONSTANTS.kappa, native=True, detuning=GUESS.detuning, offset=0.0
 ) -> ResidualPhotonsData:
     """Data generated from the model, with the true ``kappa``.
 
     The calibrated one, used by the Ramsey fits, is the one of :data:`CONSTANTS`.
+    ``offset`` photons are added to all the traces, not decaying with the relax time.
     """
     data = ResidualPhotonsData(
         native=native, constants={0: asdict(CONSTANTS)}, guess={0: asdict(GUESS)}
     )
     for state in STATES:
         for relax in RELAXES:
-            n0 = ringdown(relax, PHOTONS[state], kappa)
+            n0 = ringdown(relax, PHOTONS[state], kappa, offset)
             prob = residual_photons_model(
                 WAITS,
                 n0,
@@ -80,23 +82,44 @@ def test_registration():
 
 
 def test_fit_ringdown():
+    """The photons, the offsets and kappa are recovered, with a reduced chi2."""
     kappa = 3e6
+    offsets = [0.2, -0.05]
     relax = [RELAXES, RELAXES[::2]]
-    n0 = [ringdown(r, n, kappa) for r, n in zip(relax, PHOTONS)]
+    n0 = [ringdown(r, n, kappa, c) for r, n, c in zip(relax, PHOTONS, offsets)]
     error = [np.full_like(r, 0.01) for r in relax]
-    popt, perr = fit_ringdown(relax, n0, error)
+    popt, perr, chi2 = fit_ringdown(relax, n0, error)
     assert popt[:2] == pytest.approx(PHOTONS, rel=1e-6)
-    assert popt[2] == pytest.approx(kappa, rel=1e-6)
+    assert popt[2:4] == pytest.approx(offsets, abs=1e-6)
+    assert popt[4] == pytest.approx(kappa, rel=1e-6)
     assert all(e >= 0 for e in perr)
+    assert chi2 == pytest.approx(0, abs=1e-6)
 
 
-@pytest.mark.parametrize("kappa", [3.0e6, 6.0e6])
-def test_fit(kappa):
-    """The ring-down gives kappa, even if 30% off from the calibrated one."""
-    results = _fit(synthetic_data(kappa=kappa))
+def test_ringdown_saturated():
+    """The photons too many to be measured are left out of the ring-down."""
+    kappa = 3e6
+    n0 = ringdown(RELAXES, 2.0, kappa, 0.1)
+    # unreliable fits of a saturated Ramsey, cf. utils.saturated, the first one
+    # aliased to few photons
+    n0[:3] = [0.5, 400.0, 90.0]
+    traces = [TraceFit([n] + [0.0] * 6, [0.01] + [0.0] * 6) for n in n0]
+    current = _ringdown(synthetic_data(), 0, [traces, [None] * len(RELAXES)], kappa)
+    assert current.kappa[0] == pytest.approx(kappa, rel=1e-6)
+    assert current.offset[0][0] == pytest.approx(0.1, abs=1e-6)
+    assert current.photons[1] is None
+
+
+@pytest.mark.parametrize("kappa,offset", [(3.0e6, 0.0), (6.0e6, 0.0), (3.5e6, 0.3)])
+def test_fit(kappa, offset):
+    """The ring-down gives kappa, even if 30% off from the calibrated one, and with a
+    constant offset of the photons."""
+    results = _fit(synthetic_data(kappa=kappa, offset=offset))
     assert results.kappa[0][0] == pytest.approx(kappa, rel=1e-3)
+    assert results.chi2[0] < 1
     for state in STATES:
         assert results.photons[0][state][0] == pytest.approx(PHOTONS[state], rel=1e-3)
+        assert results.offset[0][state][0] == pytest.approx(offset, abs=1e-3)
         assert len(results.n0[0][state]) == len(RELAXES)
 
 
@@ -151,10 +174,10 @@ def test_protocol(platform, tmp_path):
 
 def test_fit_ringdown_single_state():
     kappa = 3e6
-    popt, _ = fit_ringdown(
+    popt, _, _ = fit_ringdown(
         [RELAXES], [ringdown(RELAXES, 2.0, kappa)], [np.full_like(RELAXES, 0.01)]
     )
-    assert popt == pytest.approx([2.0, kappa], rel=1e-6)
+    assert popt == pytest.approx([2.0, 0.0, kappa], rel=1e-6, abs=1e-6)
 
 
 def test_fit_missing_state(monkeypatch):
@@ -198,7 +221,7 @@ def test_plot_without_fit():
     figures, report = _plot(data, 0, None)
     assert len(figures) == 1 and report == ""
     figures, report = _plot(data, 0, _fit(data))
-    assert len(figures) == 2 and "Kappa" in report
+    assert len(figures) == 2 and "Kappa" in report and "chi2" in report
 
 
 @pytest.mark.parametrize("sign", [1, -1])

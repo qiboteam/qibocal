@@ -1,6 +1,6 @@
 """Resonator depletion: residual photons as a function of the relax time."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import numpy.typing as npt
@@ -17,7 +17,13 @@ from ...plotting import PROB_STATE_1, TIME_NS, data_trace, fit_trace
 from ...utils import RangeLike, table_dict, table_html
 from .acquisition import DepletionParameters, ResidualPhotonsData, acquire
 from .ramsey import STATE_NAMES, TraceFit, fit_ramsey
-from .utils import HZ_TO_RAD_NS, STATES, regularize_errors
+from .utils import (
+    HZ_TO_RAD_NS,
+    STATES,
+    DispersiveConstants,
+    regularize_errors,
+    saturated,
+)
 
 __all__ = ["resonator_depletion"]
 
@@ -30,7 +36,8 @@ class ResonatorDepletionParameters(DepletionParameters):
     """Wait times between the end of the first measurement and the Ramsey [ns].
 
     They should span a few :math:`1/\\kappa`, until the photons are below the
-    sensitivity of the Ramsey.
+    sensitivity of the Ramsey, such that the constant offset of the ring-down is
+    resolved, cf. :func:`ringdown`. At least :data:`MIN_POINTS` of them are needed.
     """
 
 
@@ -52,8 +59,21 @@ class ResonatorDepletionResults(Results):
     photons: dict[QubitId, list[list[float] | None]] = field(default_factory=dict)
     """Photons left right after the first measurement, and their error.
 
-    They are the ring-down extrapolated to ``relax = 0``, for each prepared state, with
-    ``None`` where not enough Ramsey traces are fitted.
+    They are the decaying part of the ring-down extrapolated to ``relax = 0``, without
+    the constant offset, for each prepared state, with ``None`` where not enough Ramsey
+    traces are fitted.
+    """
+    offset: dict[QubitId, list[list[float] | None]] = field(default_factory=dict)
+    """Constant offset of the photons, and its error, for each prepared state.
+
+    It is the part of the fitted photons which does not decay with the relax time, cf.
+    :func:`ringdown`, with ``None`` where not enough Ramsey traces are fitted.
+    """
+    chi2: dict[QubitId, float] = field(default_factory=dict)
+    """Reduced :math:`\\chi^2` of the ring-down fit.
+
+    Well above 1, the ring-down is not described by :func:`ringdown`, or the errors of
+    the photons are underestimated.
     """
     detuning_sign: dict[QubitId, int] = field(default_factory=dict)
     """Sign of the fitted qubit detuning, relative to the Ramsey ``detuning``.
@@ -68,21 +88,40 @@ class ResonatorDepletionResults(Results):
     """
 
 
-def ringdown(relax: npt.ArrayLike, photons: float, kappa: float) -> npt.NDArray:
-    r"""Photons left after a relax time [ns], :math:`n e^{-\kappa t}`.
+def ringdown(
+    relax: npt.ArrayLike, photons: float, kappa: float, offset: float = 0.0
+) -> npt.NDArray:
+    r"""Photons fitted after a relax time [ns], :math:`n e^{-\kappa t} + c`.
 
     ``kappa`` is :math:`\kappa / 2\pi` [Hz].
+
+    The constant ``offset`` :math:`c` is the part of the photons fitted from the Ramsey
+    which does not decay with the relax time. It is not asserted to be photons: any
+    constant bias of the Ramsey fit appears in the same way, e.g. an offset of the
+    frequency reference of the Ramsey, which shifts the qubit as :math:`c = \delta /
+    2\chi` photons would, or a distortion of its first delays. Without it, the
+    exponential is pulled towards the flat tail, underestimating :math:`\kappa`.
     """
-    return photons * np.exp(-kappa * HZ_TO_RAD_NS * np.asarray(relax))
+    return photons * np.exp(-kappa * HZ_TO_RAD_NS * np.asarray(relax)) + offset
+
+
+MIN_POINTS = 3
+"""Minimum number of Ramsey fits of a state, to fit its ring-down.
+
+They constrain its photons and offset, and the shared linewidth.
+"""
 
 
 def fit_ringdown(
     relax: list[npt.NDArray], n0: list[npt.NDArray], error: list[npt.NDArray]
-) -> tuple[list[float], list[float]]:
+) -> tuple[list[float], list[float], float]:
     r"""Fit the ring-down of several prepared states, with a shared :math:`\kappa`.
 
-    The arguments are lists over the states. Returns the photons at ``relax = 0`` for
-    each state, followed by :math:`\kappa / 2\pi` [Hz], and their errors.
+    The arguments are lists over the states. Each state has its own photons at
+    ``relax = 0`` and constant offset, cf. :func:`ringdown`.
+
+    Returns the photons for each state, the offsets for each state, and
+    :math:`\kappa / 2\pi` [Hz], with their errors, and the reduced :math:`\chi^2`.
     """
     nstates = len(relax)
     # the state index is packed with the relax time, as independent variable
@@ -97,8 +136,10 @@ def fit_ringdown(
 
     # kappa in MHz, for a better conditioning
     def model(x, *params):
-        photons = np.asarray(params[:nstates])[x[1].astype(int)]
-        return ringdown(x[0], photons, params[-1] * 1e6)
+        state = x[1].astype(int)
+        photons = np.asarray(params[:nstates])[state]
+        offset = np.asarray(params[nstates:-1])[state]
+        return ringdown(x[0], photons, params[-1] * 1e6, offset)
 
     # initial kappa from the decay of the most populated state
     best = int(np.argmax([np.max(n) for n in n0]))
@@ -108,9 +149,16 @@ def fit_ringdown(
         if positive.sum() > 1
         else -1e-2
     )
-    p0 = [max(float(np.max(n)), 1e-3) for n in n0] + [
-        max(-slope / HZ_TO_RAD_NS * 1e-6, 1e-3)
-    ]
+    p0 = (
+        [max(float(np.max(n)), 1e-3) for n in n0]
+        + [0.0] * nstates
+        + [max(-slope / HZ_TO_RAD_NS * 1e-6, 1e-3)]
+    )
+    dof = len(y) - len(p0)
+    if dof < 1:
+        raise ValueError(f"{len(y)} points for {len(p0)} ring-down parameters.")
+    # the offset is a generic bias, which may be negative
+    lower = [0.0] * nstates + [-np.inf] * nstates + [0.0]
     popt, pcov = curve_fit(
         model,
         xdata,
@@ -118,12 +166,14 @@ def fit_ringdown(
         p0=p0,
         sigma=sigma,
         absolute_sigma=sigma is not None,
-        bounds=(0, np.inf),
+        bounds=(lower, np.inf),
         maxfev=10000,
     )
     perr = np.sqrt(np.diag(pcov))
-    scale = np.array([1.0] * nstates + [1e6])
-    return (popt * scale).tolist(), (perr * scale).tolist()
+    weights = 1 / sigma if sigma is not None else 1.0
+    chi2 = float(np.sum(((model(xdata, *popt) - y) * weights) ** 2) / dof)
+    scale = np.array([1.0] * 2 * nstates + [1e6])
+    return (popt * scale).tolist(), (perr * scale).tolist(), chi2
 
 
 def _acquisition(
@@ -150,8 +200,12 @@ class _Ringdown:
     """Photons of each trace, for each state and relax time."""
     photons: list[list[float] | None]
     """Photons at ``relax = 0``, for each state, if its ring-down is fitted."""
+    offset: list[list[float] | None]
+    """Constant offset of the photons, for each state, if its ring-down is fitted."""
     kappa: list[float]
     """Linewidth from the ring-down [Hz], and its error."""
+    chi2: float
+    """Reduced :math:`\\chi^2` of the ring-down fit."""
 
 
 TraceFits = list[list[TraceFit | None]]
@@ -191,28 +245,45 @@ def _detuning_sign(fits: dict[int, TraceFits]) -> int:
     return min(fits, key=score)
 
 
+def _unsaturated(
+    n0: list[list[float] | None], constants: DispersiveConstants
+) -> list[int]:
+    """Indices of the fitted photons after the last saturated one, over the relax times.
+
+    The photons decrease with the relax time, thus the ones before a saturated fit are
+    saturated as well, even when their fit aliases to few photons, as a saturated Ramsey
+    hardly constrains them (cf. :func:`.utils.saturated`).
+    """
+    last = max(
+        (i for i, n in enumerate(n0) if n is not None and saturated(n[0], constants)),
+        default=-1,
+    )
+    return [i for i, n in enumerate(n0) if i > last and n is not None]
+
+
 def _ringdown(
-    data: ResidualPhotonsData, qubit: QubitId, fits: TraceFits
+    data: ResidualPhotonsData, qubit: QubitId, fits: TraceFits, kappa: float
 ) -> _Ringdown | None:
     """Fit the ring-down of the Ramsey traces of a qubit.
 
-    The ring-down is fitted for the states with at least two Ramsey fits, sharing the
-    linewidth. ``None`` is returned if there is none, or the fit fails.
+    The ring-down is fitted for the states with at least :data:`MIN_POINTS` Ramsey
+    fits, sharing the linewidth. The photons too many to be measured, with the linewidth
+    ``kappa`` [Hz] of the Ramsey fits, are excluded, cf. :func:`_unsaturated`.
+    ``None`` is returned if there is no such state, or the fit fails.
     """
     relaxes = data.relaxes
+    constants = replace(data.dispersive_constants(qubit), kappa=kappa)
     n0 = [
         [fit.n0 if fit is not None else None for fit in state_fits]
         for state_fits in fits
     ]
-    valid = {
-        state: [i for i, n in enumerate(n0[state]) if n is not None] for state in STATES
-    }
-    states = [state for state in STATES if len(valid[state]) >= 2]
+    valid = {state: _unsaturated(n0[state], constants) for state in STATES}
+    states = [state for state in STATES if len(valid[state]) >= MIN_POINTS]
     if not states:
         log.warning(f"Not enough Ramsey fits for the ring-down of qubit {qubit}.")
         return None
     try:
-        popt, perr = fit_ringdown(
+        popt, perr, chi2 = fit_ringdown(
             [relaxes[valid[s]] for s in states],
             [np.array([n0[s][i][0] for i in valid[s]]) for s in states],
             [np.array([n0[s][i][1] for i in valid[s]]) for s in states],
@@ -220,11 +291,15 @@ def _ringdown(
     except (RuntimeError, ValueError) as e:
         log.warning(f"Ring-down fit failed for qubit {qubit}: {e}")
         return None
-    photons = {s: [p, e] for s, p, e in zip(states, popt[:-1], perr[:-1])}
+    nstates = len(states)
+    photons = {s: [p, e] for s, p, e in zip(states, popt[:nstates], perr[:nstates])}
+    offset = {s: [p, e] for s, p, e in zip(states, popt[nstates:-1], perr[nstates:-1])}
     return _Ringdown(
         n0=n0,
         photons=[photons.get(state) for state in STATES],
+        offset=[offset.get(state) for state in STATES],
         kappa=[popt[-1], perr[-1]],
+        chi2=chi2,
     )
 
 
@@ -233,8 +308,9 @@ def _fit(data: ResidualPhotonsData) -> ResonatorDepletionResults:
 
     The photons fitted from each Ramsey depend on :math:`\kappa` (cf.
     :func:`.utils.residual_photons_model`), which is in turn fitted from their
-    ring-down. Thus, the Ramsey fits start from the calibrated :math:`\kappa`, and are
-    repeated with the one of the ring-down, until it converges. If it does not, no
+    ring-down, including its constant offset (cf. :func:`ringdown`). Thus, the Ramsey
+    fits start from the calibrated :math:`\kappa`, and are repeated with the one of the
+    ring-down, until it converges. If it does not, no
     linewidth is reported. Qubits whose constants are not calibrated are skipped.
     """
     results = ResonatorDepletionResults(native=data.native)
@@ -251,7 +327,7 @@ def _fit(data: ResidualPhotonsData) -> ResonatorDepletionResults:
         results.detuning_sign[qubit] = -sign
         fits = candidates[sign]
         for _ in range(KAPPA_ITERATIONS):
-            current = _ringdown(data, qubit, fits)
+            current = _ringdown(data, qubit, fits, kappa)
             if current is None:
                 break
             last = current
@@ -268,7 +344,9 @@ def _fit(data: ResidualPhotonsData) -> ResonatorDepletionResults:
             log.warning(f"Linewidth not converged for qubit {qubit}: not reported.")
             continue
         results.photons[qubit] = last.photons
+        results.offset[qubit] = last.offset
         results.kappa[qubit] = last.kappa
+        results.chi2[qubit] = last.chi2
     return results
 
 
@@ -336,14 +414,19 @@ def _plot(
         fig.add_trace(
             fit_trace(
                 grid,
-                ringdown(grid, photons[0], fit.kappa[target][0]),
+                ringdown(
+                    grid,
+                    photons[0],
+                    fit.kappa[target][0],
+                    fit.offset[target][state][0],
+                ),
                 index=state,
                 name=f"{name} fit",
                 legendgroup=name,
             )
         )
-        names.append(f"{name} photons")
-        values.append(photons)
+        names += [f"{name} photons", f"{name} offset [photons]"]
+        values += [photons, fit.offset[target][state]]
     fig.update_layout(
         showlegend=True,
         xaxis_title="Relax time [ns]",
@@ -354,6 +437,10 @@ def _plot(
         if names
         else ""
     )
+    if fitted:
+        report += table_html(
+            table_dict(target, ["Ring-down chi2/dof"], [round(fit.chi2[target], 2)])
+        )
     return [fig, *figures], report
 
 
@@ -378,7 +465,8 @@ resonator_depletion = Protocol(_acquisition, _fit, _plot, _update)
 
 It is the residual photons protocol, sweeping the relax time between the first
 measurement and the Ramsey. The photons fitted from each Ramsey decay as
-:math:`n e^{-\\kappa t}`, which gives the linewidth :math:`\\kappa`, shared by the two
+:math:`n e^{-\\kappa t} + c`, which gives the linewidth :math:`\\kappa`, shared by the two
 qubit states, and the photons :math:`n` left right after the measurement, for each
-state.
+state. The constant offset :math:`c` absorbs a bias of the photons fitted from the
+Ramsey, which does not decay with the relax time.
 """
