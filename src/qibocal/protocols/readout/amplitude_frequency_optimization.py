@@ -113,7 +113,10 @@ class ReadoutAmplitudeFrequencyParameters(Parameters):
     For further information, see
     :class:`qibocal.protocols.utils.RangeLike`."""
     delay: float = 0
-    """Delay between readouts, could account for resonator depletion or not [ns]."""
+    """Delay after the first and the second readout [ns].
+
+    It should be several resonator lifetimes (1/kappa) long, such that the resonator is
+    depleted before the pi pulse, which follows the second one."""
     save_iq: bool = False
     """Whether to save the IQ data during the acquisition."""
 
