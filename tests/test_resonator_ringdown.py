@@ -186,3 +186,29 @@ def test_time_of_flight_result():
     data.intermediate_frequency[0, 0] = -55e6
     results = _fit(data)
     assert results.time_of_flight[0] == pytest.approx(250, abs=4)
+
+
+def test_full_trace_fit():
+    """The whole trace gives κ, Δ and the coupling, through rounded edges."""
+    trace = synthetic_trace(noise=0.02, seed=3)
+    z = trace["i"] + 1j * trace["q"]
+    # round the edges, as the analog chain does
+    kernel = np.exp(-np.arange(80) / 8.0)
+    z = np.convolve(z, kernel / kernel.sum())[: len(z)]
+    trace["i"], trace["q"] = z.real, z.imag
+    data = ResonatorRingdownData(
+        sampling_rate=1.0, duration=2000, skip=40, fit_length=None, mixture=False
+    )
+    data.data[0, 0] = trace
+    data.intermediate_frequency[0, 0] = -55e6
+    results = _fit(data)
+    kappa, err = results.kappa_state[0, 0]
+    assert kappa == pytest.approx(KAPPA, abs=4 * err)
+    assert err < results.kappa_tail[0, 0][1]
+    # the synthetic emission is 0.9 (1 - e^{-st}): c_R = 0.9 s / (π κ)
+    s = np.pi * KAPPA + 2j * np.pi * 30e3
+    ratio, eratio, phi, ephi = results.coupling[0, 0]
+    assert ratio == pytest.approx(abs(0.9 * s / (np.pi * KAPPA)), abs=4 * eratio)
+    assert phi == pytest.approx(np.angle(s), abs=4 * ephi)
+    assert 4 < results.trace_fit[0, 0][3] < 12
+    _plot(data, 0, results)

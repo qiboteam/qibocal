@@ -55,7 +55,9 @@ total acquisition length is limited to the scope memory (16384 samples, at 1 GSp
 With ``background``, a reference trace with a zero probe amplitude is acquired in the same way,
 and subtracted. This removes offsets which are reproducible across executions. Spurious tones
 whose phase is not locked across executions are instead removed by a ``window`` of one of
-their periods.
+their periods. Subtracting a reference may even double such a tone, e.g. a DAC clock harmonic
+whose phase at the sequence start changes by :math:`\pi` between executions: in that case, use
+the ``window`` without ``background``.
 
 Fit
 ^^^
@@ -69,11 +71,26 @@ Fit
   rate, hence it does not bias :math:`\kappa`, and the decimated samples are uncorrelated.
 - The first ``skip`` ns after the probe end are excluded, to avoid the analog and digitizer
   response to the drive step.
-- :math:`\kappa` and :math:`\Delta` are fitted by variable projection, the complex amplitudes being
-  solved linearly. The uncertainties are scaled by the noise of the pre-arrival baseline.
-- With ``mixture``, a second component, rotating at :math:`\Delta \pm 2\chi`, accounts for the
-  population of the other qubit state, e.g. from state preparation errors or qubit decay during the
-  ring-down. Its two extra amplitudes are poorly constrained when :math:`2\chi \lesssim \kappa`.
+- The whole trace is fitted, probe on and off. Normalized to the line, the transmitted field is
+  :math:`o(t) = p(t) - R\,g(t)`: the probe :math:`p(t)`, 1 while it is on, minus the field emitted
+  by the resonator, with :math:`g = 1 - e^{-s\tau}` during the probe and
+  :math:`(1 - e^{-sT}) e^{-s(\tau - T)}` after it, :math:`s = \kappa/2 + i\Delta`, and
+  :math:`R = (Q_l/|Q_c|) e^{i\phi} (\kappa/2)/s` the steady resonant term of the
+  :ref:`resonator_scattering` model. This is the same model that the windowed s21 fit averages
+  over the acquisition, hence the fitted :math:`\kappa`, :math:`Q_l/|Q_c|` and :math:`\phi` validate
+  the spectroscopy in the time domain, independently of its environment. The edges are rounded
+  by a fitted first-order response (rise time), and they determine the probe arrival, which is
+  otherwise degenerate with the amplitudes.
+- :math:`\kappa`, :math:`\Delta`, the arrival and the rise time are fitted by variable projection,
+  the complex amplitudes being solved linearly. The uncertainties are scaled by the noise of the
+  pre-arrival baseline, and the reduced :math:`\chi^2` is reported.
+- The ring-down alone, from ``skip`` ns after the probe end, is also fitted as a cross-check, with
+  :math:`z(t) = c + A e^{-s (t - t_\text{end})}`. It is sensitive to the edge response, if slower
+  than ``skip``, which the fit of the whole trace models instead.
+- With ``mixture``, a second component of the ring-down, rotating at :math:`\Delta \pm 2\chi`,
+  accounts for the population of the other qubit state, e.g. from state preparation errors or
+  qubit decay during the ring-down. Its two extra amplitudes are poorly constrained when
+  :math:`2\chi \lesssim \kappa`. In this case, only the ring-down is fitted.
 
 The linewidth of each qubit is the weighted mean over the prepared states. Since a
 :math:`|1\rangle` trace is more affected by state mixing, the :math:`|0\rangle` one is usually

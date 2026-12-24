@@ -15,7 +15,15 @@ complex amplitude, :math:`\Delta` the residual detuning between the probe and
 the resonator, and :math:`t_\text{end}` the end of the probe at the digitizer.
 The energy decays as :math:`|z - c|^2 \propto e^{-\kappa t}`.
 
-The fit is a variable projection: :math:`\kappa` and :math:`\Delta` are fitted
+The whole trace is fitted, the probe included, cf. :func:`fit_trace`: normalized to
+the line, the transmitted field is :math:`o(t) = p(t) - R\,g(t)`, the same model
+that the windowed s21 fit of :mod:`.resonator_scattering` averages over the
+acquisition. Besides :math:`\kappa` and :math:`\Delta`, it thus measures the
+coupling ratio :math:`Q_l/|Q_c|` and the Fano angle :math:`\phi`, which validate the
+spectroscopy in the time domain. The ring-down alone, after the probe end, is still
+fitted as a cross-check, and it is the main result with :attr:`mixture`.
+
+The fits are variable projections: :math:`\kappa` and :math:`\Delta` are fitted
 by least squares, while the complex amplitudes are solved linearly for each
 trial. Optionally, a second component rotating at :math:`\Delta \pm 2\chi`
 accounts for the population of the other qubit state, due to the state
@@ -143,6 +151,18 @@ class ResonatorRingdownResults(Results):
     """Fitted complex amplitudes, as [re, im] pairs: A, A_mix, c."""
     rotations: dict[tuple[QubitId, int], list[float]] = field(default_factory=dict)
     """Fixed rotations [Hz] of the fitted components."""
+    kappa_tail: dict[tuple[QubitId, int], list[float]] = field(default_factory=dict)
+    """Linewidth κ/2π [Hz] and its uncertainty, from the ring-down alone.
+
+    The main result with :attr:`ResonatorRingdownData.mixture`, otherwise a
+    cross-check of the fit of the whole trace.
+    """
+    coupling: dict[tuple[QubitId, int], list[float]] = field(default_factory=dict)
+    """Coupling ratio :math:`Q_l/|Q_c|`, Fano angle :math:`\\phi` [rad], and their
+    uncertainties, from the whole trace, cf. :func:`fit_trace`."""
+    trace_fit: dict[tuple[QubitId, int], list[float]] = field(default_factory=dict)
+    """Fit of the whole trace: κ/2π, Δ/2π [Hz], probe arrival [ns], rise time [ns],
+    and the complex amplitudes A, A c_R, c as [re, im] pairs, cf. :func:`fit_trace`."""
     time_of_flight: dict[QubitId, float] = field(default_factory=dict)
     """Arrival of the probe front at the digitizer [ns], averaged over the states.
 
@@ -403,6 +423,171 @@ def fit_ringdown(
     }
 
 
+def _bin_columns(lo, hi, arrival, duration, kappa, detuning):
+    """Averages over ``[lo, hi]`` [s] of the probe, of the resonator response, and of 1.
+
+    The probe arrives at ``arrival`` and lasts ``duration`` [s]. The resonator response
+    is :math:`R\\,g(t)` with :math:`R = \\pi\\kappa / s`, i.e. the steady resonant term
+    of the s21 model for :math:`Q_l/|Q_c| e^{i\\phi} = 1`, cf. :func:`fit_trace`.
+    """
+
+    def int_exp(a, b):
+        # int_a^b e^{-s u} du, zero where b <= a
+        out = (np.exp(-s * a) - np.exp(-s * np.maximum(a, b))) / s
+        return np.where(b > a, out, 0)
+
+    s = np.pi * kappa + 2j * np.pi * detuning
+    u1, u2 = lo - arrival, hi - arrival
+    width = hi - lo
+    a, b = np.clip(u1, 0, duration), np.clip(u2, 0, duration)
+    probe = (b - a) / width
+    during = (b - a) - int_exp(a, b)
+    a, b = np.maximum(u1, duration), np.maximum(u2, duration)
+    after = -np.expm1(-s * duration) * np.exp(s * duration) * int_exp(a, b)
+    response = (during + after) / width * (np.pi * kappa / s)
+    return np.stack([probe, -response, np.ones_like(probe)], axis=1)
+
+
+def _trace_design(
+    samples, window, sampling_rate, arrival, duration, kappa, detuning, rise
+):
+    """Design matrix of :func:`fit_trace`, for the boxcar bins of ``window`` samples.
+
+    The model is evaluated per sample, filtered by a first-order response of time
+    constant ``rise`` [s], which rounds the edges as the analog chain and the digitizer
+    do, and averaged over the bins.
+    """
+    dt = 1e-9 / sampling_rate
+    t = np.arange(samples) * dt
+    m = _bin_columns(t, t + dt, arrival, duration, kappa, detuning)
+    if rise > 0:
+        kernel = np.exp(-np.arange(int(np.ceil(10 * rise / dt))) * dt / rise)
+        kernel /= kernel.sum()
+        m = np.stack(
+            [np.convolve(m[:, i], kernel)[:samples] for i in range(m.shape[1])], axis=1
+        )
+    n = samples // window
+    return m[: n * window].reshape(n, window, m.shape[1]).mean(axis=1)
+
+
+def fit_trace(
+    z: npt.NDArray,
+    sampling_rate: float,
+    duration: float,
+    window: int,
+    arrival: float,
+    kappa0: float,
+    sigma: float | None = None,
+) -> dict:
+    r"""Fit the whole trace, probe on and off.
+
+    Normalized to the line, the transmitted field of a notch resonator is
+    :math:`o(t) = p(t) - R\,g(t)`: the probe :math:`p`, 1 while it is on, and the
+    build-up and decay of the resonator :math:`g`, i.e. :math:`1 - e^{-s	au}` during
+    the probe and :math:`(1 - e^{-sT}) e^{-s(	au - T)}` after it, with
+    :math:`	au` the time from the probe arrival and :math:`s = \kappa/2 + i\Delta`.
+    The steady resonant term is :math:`R = c_R \, (\kappa/2)/s`, with
+    :math:`c_R = (Q_l/|Q_c|) e^{i\phi}`, as in the s21 model. The trace is
+
+    .. math::
+
+        z = A \, p - A c_R rac{\kappa/2}{s} g + c,
+
+    through a first-order response of rise time :math:`t_r`, which rounds the edges,
+    and averaged over boxcar bins. :math:`A, c_R, c` are complex and linear, while
+    :math:`\kappa, \Delta`, the arrival and :math:`t_r` are fitted by variable
+    projection. The edges are needed to determine the arrival, which is otherwise
+    degenerate with :math:`A` and :math:`c_R`.
+
+    Args:
+        z: complex demodulated samples, from the acquisition start.
+        sampling_rate: [GSps].
+        duration: probe duration [ns].
+        window: boxcar length [samples].
+        arrival: initial probe arrival [ns], from the acquisition start.
+        kappa0: initial linewidth κ/2π [Hz].
+        sigma: noise per real quadrature, per bin. Default: from the residuals.
+
+    Returns:
+        κ/2π, Δ/2π [Hz], arrival and rise time [ns], :math:`Q_l/|Q_c|`, :math:`\phi`,
+        their uncertainties, the linear amplitudes, and the reduced χ².
+    """
+    zb = boxcar(z, window)
+    scale = np.abs(zb).max()
+    zs = zb / scale
+
+    def design(x):
+        return _trace_design(
+            len(z),
+            window,
+            sampling_rate,
+            x[2] * 1e-9,
+            duration * 1e-9,
+            x[0] * kappa0,
+            x[1] * kappa0,
+            abs(x[3]) * 1e-9,
+        )
+
+    def projected(x):
+        m = design(x)
+        amps, *_ = np.linalg.lstsq(m, zs, rcond=None)
+        r = m @ amps - zs
+        return np.concatenate([r.real, r.imag])
+
+    best = None
+    for d0 in np.linspace(-1, 1, 5):
+        sol = least_squares(
+            projected, [1.0, d0, arrival, 5.0], x_scale=[0.1, 0.1, 1.0, 1.0]
+        )
+        if best is None or sol.cost < best.cost:
+            best = sol
+    amps, *_ = np.linalg.lstsq(design(best.x), zs, rcond=None)
+    ratio = amps[1] / amps[0]
+    x0 = np.concatenate(
+        [best.x, [amps[0].real, amps[0].imag, ratio.real, ratio.imag]]
+        + [[amps[2].real, amps[2].imag]]
+    )
+
+    def residuals(x):
+        a, c_r, c = complex(*x[4:6]), complex(*x[6:8]), complex(*x[8:10])
+        r = design(x) @ np.array([a, a * c_r, c]) - zs
+        return np.concatenate([r.real, r.imag])
+
+    # all the parameters, for their covariance
+    sol = least_squares(
+        residuals, x0, x_scale=[0.1, 0.1, 1, 1, 0.1, 0.1, 0.1, 0.1, 0.01, 0.01]
+    )
+    dof = sol.fun.size - x0.size
+    s2 = np.sum(sol.fun**2) / dof
+    noise2 = s2 if sigma is None else (sigma / scale) ** 2
+    cov = np.linalg.pinv(sol.jac.T @ sol.jac) * noise2
+    x = sol.x
+    c_r = complex(*x[6:8])
+    # |c_R| and arg c_R, from the covariance of its real and imaginary parts
+    jac = np.array(
+        [
+            np.array([c_r.real, c_r.imag]) / abs(c_r),
+            np.array([-c_r.imag, c_r.real]) / abs(c_r) ** 2,
+        ]
+    )
+    polar = jac @ cov[6:8, 6:8] @ jac.T
+    a = complex(*x[4:6]) * scale
+    return {
+        "kappa": x[0] * kappa0,
+        "kappa_err": np.sqrt(cov[0, 0]) * kappa0,
+        "detuning": x[1] * kappa0,
+        "detuning_err": np.sqrt(cov[1, 1]) * kappa0,
+        "arrival": x[2],
+        "rise": abs(x[3]),
+        "coupling": float(abs(c_r)),
+        "coupling_err": float(np.sqrt(polar[0, 0])),
+        "phi": float(np.angle(c_r)),
+        "phi_err": float(np.sqrt(polar[1, 1])),
+        "amplitudes": np.array([a, a * c_r, complex(*x[8:10]) * scale]),
+        "chi2": s2 / noise2,
+    }
+
+
 def analyse_trace(
     trace: npt.NDArray,
     sampling_rate: float,
@@ -448,12 +633,39 @@ def analyse_trace(
             res["rotations"] = flipped
     res["t_end"] = float(t_end)
     res["arrival"] = float(t_ns[arrival])
+    res["window"] = win
+    res["sigma"] = sigma
+    return res
+
+
+def analyse_full_trace(
+    trace: npt.NDArray,
+    sampling_rate: float,
+    duration: float,
+    window: int,
+    arrival: float,
+    kappa0: float,
+    sigma: float | None,
+) -> dict:
+    """Fit the whole trace, cf. :func:`fit_trace`, from the results of
+    :func:`analyse_trace`: its boxcar ``window``, the probe ``arrival`` [ns] and the
+    noise per bin ``sigma``."""
+    z = trace["i"] + 1j * trace["q"]
+    res = fit_trace(
+        z, sampling_rate, duration, window, arrival - MINIMUM_TOF, kappa0, sigma
+    )
+    res["arrival"] += MINIMUM_TOF
     return res
 
 
 def _fit(data: ResonatorRingdownData) -> ResonatorRingdownResults:
-    """Fit κ from the ring-down of each trace, and combine the states."""
+    """Fit κ from each trace, and combine the states.
+
+    The whole trace is fitted, cf. :func:`fit_trace`, starting from the fit of the
+    ring-down alone, which is the result with a ``mixture``, or if the former fails.
+    """
     kappa_state, detuning, t_end, chi2, amps, rots = {}, {}, {}, {}, {}, {}
+    kappa_tail, coupling, trace_fit = {}, {}, {}
     arrivals: dict[QubitId, list[float]] = {}
     for qubit, state in data.traces:
         trace = data.signal((qubit, state))
@@ -476,13 +688,43 @@ def _fit(data: ResonatorRingdownData) -> ResonatorRingdownResults:
             )
         except (ValueError, np.linalg.LinAlgError, IndexError):
             continue
+        kappa_tail[qubit, state] = [res["kappa"], res["kappa_err"]]
+        tail = res
+        if not data.mixture:
+            try:
+                res = analyse_full_trace(
+                    trace,
+                    data.sampling_rate,
+                    data.duration,
+                    tail["window"],
+                    tail["arrival"],
+                    tail["kappa"],
+                    tail["sigma"],
+                )
+            except (ValueError, np.linalg.LinAlgError):
+                res = tail
+            else:
+                coupling[qubit, state] = [
+                    res["coupling"],
+                    res["coupling_err"],
+                    res["phi"],
+                    res["phi_err"],
+                ]
+                trace_fit[qubit, state] = [
+                    res["kappa"],
+                    res["detuning"],
+                    res["arrival"],
+                    res["rise"],
+                ] + [v for a in res["amplitudes"] for v in (a.real, a.imag)]
         kappa_state[qubit, state] = [res["kappa"], res["kappa_err"]]
         detuning[qubit, state] = [res["detuning"], res["detuning_err"]]
-        t_end[qubit, state] = res["t_end"]
-        arrivals.setdefault(qubit, []).append(res["arrival"])
+        t_end[qubit, state] = tail["t_end"]
+        arrivals.setdefault(qubit, []).append(tail["arrival"])
         chi2[qubit, state] = res["chi2"]
-        amps[qubit, state] = [[float(a.real), float(a.imag)] for a in res["amplitudes"]]
-        rots[qubit, state] = [float(r) for r in res["rotations"]]
+        amps[qubit, state] = [
+            [float(a.real), float(a.imag)] for a in tail["amplitudes"]
+        ]
+        rots[qubit, state] = [float(r) for r in tail["rotations"]]
 
     kappa = {}
     for qubit in {q for q, _ in kappa_state}:
@@ -498,6 +740,9 @@ def _fit(data: ResonatorRingdownData) -> ResonatorRingdownResults:
         chi2=chi2,
         fit=amps,
         rotations=rots,
+        kappa_tail=kappa_tail,
+        coupling=coupling,
+        trace_fit={k: [float(v) for v in vals] for k, vals in trace_fit.items()},
         time_of_flight={q: float(np.mean(a)) for q, a in arrivals.items()},
     )
 
@@ -534,7 +779,36 @@ def _plot(data: ResonatorRingdownData, target: QubitId, fit: ResonatorRingdownRe
                 row=1,
                 col=col,
             )
-        if fit is not None and (qubit, state) in fit.kappa_state:
+        if fit is not None and (qubit, state) in fit.trace_fit:
+            k, d, arrival, rise, *parts = fit.trace_fit[qubit, state]
+            amps = np.array(parts[0::2]) + 1j * np.array(parts[1::2])
+            design = _trace_design(
+                len(z),
+                win,
+                data.sampling_rate,
+                (arrival - MINIMUM_TOF) * 1e-9,
+                data.duration * 1e-9,
+                k,
+                d,
+                rise * 1e-9,
+            )
+            model = design @ amps
+            for col in (1, 2):
+                fig.add_trace(
+                    go.Scatter(
+                        x=tb[: len(model)],
+                        y=np.abs(model),
+                        mode="lines",
+                        line={"color": "black", "dash": "dash", "width": 1.5},
+                        name=f"fit |{state}⟩",
+                        legendgroup=f"fit {state}",
+                        showlegend=col == 1,
+                    ),
+                    row=1,
+                    col=col,
+                )
+            rows.append((state, k, fit.kappa_state[qubit, state][1], d, arrival))
+        elif fit is not None and (qubit, state) in fit.kappa_state:
             k, _ = fit.kappa_state[qubit, state]
             d, _ = fit.detuning[qubit, state]
             te = fit.t_end[qubit, state]
@@ -560,12 +834,30 @@ def _plot(data: ResonatorRingdownData, target: QubitId, fit: ResonatorRingdownRe
     if fit is not None and target in fit.kappa:
         names, values = [], []
         for state, k, ek, d, te in rows:
-            names += [
-                f"κ/2π |{state}⟩ [kHz]",
-                f"Δ/2π |{state}⟩ [kHz]",
-                f"Probe end |{state}⟩ [ns]",
-            ]
-            values += [f"{k / 1e3:.1f} ± {ek / 1e3:.1f}", f"{d / 1e3:.1f}", f"{te:.0f}"]
+            key = (target, state)
+            names += [f"κ/2π |{state}⟩ [kHz]", f"Δ/2π |{state}⟩ [kHz]"]
+            values += [f"{k / 1e3:.1f} ± {ek / 1e3:.1f}", f"{d / 1e3:.1f}"]
+            if key in fit.coupling:
+                ratio, eratio, phi, ephi = fit.coupling[key]
+                rise = fit.trace_fit[key][3]
+                kt, ekt = fit.kappa_tail[key]
+                names += [
+                    f"Q_l/|Q_c| |{state}⟩",
+                    f"φ |{state}⟩ [rad]",
+                    f"κ/2π, ring-down only |{state}⟩ [kHz]",
+                    f"Probe arrival, rise time |{state}⟩ [ns]",
+                ]
+                values += [
+                    f"{ratio:.4f} ± {eratio:.4f}",
+                    f"{phi:+.3f} ± {ephi:.3f}",
+                    f"{kt / 1e3:.1f} ± {ekt / 1e3:.1f}",
+                    f"{te:.1f}, {rise:.1f}",
+                ]
+            else:
+                names.append(f"Probe end |{state}⟩ [ns]")
+                values.append(f"{te:.0f}")
+            names.append(f"Reduced χ² |{state}⟩")
+            values.append(f"{fit.chi2[key]:.2f}")
         k, ek = fit.kappa[target]
         names.append("κ/2π [kHz]")
         values.append(f"{k / 1e3:.1f} ± {ek / 1e3:.1f}")
