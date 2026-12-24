@@ -214,6 +214,9 @@ def compute_qnd(
     We follow Sec. V.3.2 of https://arxiv.org/pdf/2106.06173. The QND is defined in Eq.
     61, and computed by inverting the measurement matrix, see Eqs. 62 and 63.
 
+    This corrects for readout errors, so the result can slightly exceed 1 due to noise.
+    It is not comparable to the QND in `ro_amplitude_frequency`, which includes them.
+
     Returns the QND and the two measurement matrices."""
 
     p_m1 = np.mean([zeros_first_measure, ones_first_measure], axis=1)
