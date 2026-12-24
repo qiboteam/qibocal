@@ -308,7 +308,7 @@ def _plot(
     fig = make_subplots(
         rows=1,
         cols=ncols,
-        subplot_titles=("Fidelity", "QND", "QND Pi"),
+        subplot_titles=("Fidelity", "QND probability", "QND Pi probability"),
     )
 
     fig.add_trace(
@@ -375,8 +375,8 @@ def _plot(
                 target,
                 [
                     "Assignment-Fidelity",
-                    "QND",
-                    "QND Pi",
+                    "QND probability",
+                    "QND Pi probability",
                     "Best Frequency [Hz]",
                     "Best Amplitude",
                 ],
