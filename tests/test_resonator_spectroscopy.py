@@ -75,20 +75,21 @@ def test_update_keeps_readout_amplitude(platform):
     assert platform.natives.single_qubit[0].MZ()[0][1].probe.amplitude == amplitude
 
 
-def test_window_start(platform):
-    """The acquisition window starts at the delay minus the calibrated time of flight."""
-    params = resonator_parameters(amplitude=0.05, duration=1000, fit_function="s21")
+def test_acquisition_timing(platform):
+    """The delay and the calibrated time of flight are recorded, the latter if any."""
+    params = resonator_parameters(amplitude=0.05, duration=1000)
     readout = platform.calibration.single_qubits[0].readout
     delay = platform.config(platform.qubits[0].acquisition).delay
 
     readout.time_of_flight = None
     data = resonator_spectroscopy_acquisition(params, platform, [0])
     assert data.duration == 1000
-    assert data.window_start == {0: 0.0}
+    assert data.acquisition_delay == {0: delay}
+    assert data.time_of_flight == {0: None}
 
     readout.time_of_flight = delay - 150
     data = resonator_spectroscopy_acquisition(params, platform, [0])
-    assert data.window_start[0] == pytest.approx(150)
+    assert data.time_of_flight[0] == pytest.approx(delay - 150)
     readout.time_of_flight = None
 
 

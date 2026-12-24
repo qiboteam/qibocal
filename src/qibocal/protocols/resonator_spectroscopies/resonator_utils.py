@@ -2,6 +2,7 @@ import logging
 from typing import NamedTuple
 
 import numpy as np
+import plotly.graph_objects as go
 import scipy.constants
 from numpy.typing import NDArray
 from plotly.subplots import make_subplots
@@ -11,7 +12,16 @@ from scipy.optimize import least_squares, leastsq, minimize
 
 from qibocal.auto.operation import Results
 
-from ..plotting import FREQUENCY_GHZ, PHASE_RAD, SIGNAL, data_trace, fit_trace
+from ..plotting import (
+    FIT_WIDTH,
+    FREQUENCY_GHZ,
+    PHASE_RAD,
+    REFERENCE_COLOR,
+    SIGNAL,
+    data_trace,
+    fit_trace,
+    transparent,
+)
 from ..utils import (
     DELAY_FIT_PERCENTAGE,
     DISTANCE_XY,
@@ -56,14 +66,19 @@ def s21_environment(
 ) -> NDArray:
     r"""Environment of the S21 notch resonator model.
 
-    A complex gain, :math:`A (1 + a (f - f_r)) e^{i\alpha} e^{-2\pi i f \tau}`, with
-    a magnitude linear in the frequency.
+    A complex gain, :math:`A (1 + a (f - f_r)) e^{i\alpha} e^{-2\pi i (f - f_r) \tau}`,
+    with a magnitude linear in the frequency.
+
+    Both the slope and the phase shift are referenced to the resonance: :math:`\alpha`
+    is the phase of the background at :math:`f_r`. Referenced to :math:`f = 0`, it
+    would be extrapolated far from the data, and inherit an uncertainty
+    :math:`2\pi f_r \sigma_\tau` from the cable delay.
     """
     return (
         amplitude
         * (1 + slope * (frequencies - resonance))
         * np.exp(1j * alpha)
-        * np.exp(-2 * np.pi * 1j * frequencies * tau)
+        * np.exp(-2 * np.pi * 1j * (frequencies - resonance) * tau)
     )
 
 
@@ -147,22 +162,27 @@ def s21(
     *,
     window: AcquisitionWindow | None = None,
 ) -> NDArray:
-    """Full model of the S21 notch resonator based on eq. (1) described in:
+    r"""Full model of the S21 notch resonator based on eq. (1) described in:
     "Efficient and robust analysis of complex scattering data under noise in microwave resonators"
     (https://doi.org/10.1063/1.4907935) by S. Probst et al and on eq. (E.1) described in:
     "The Physics of Superconducting Microwave Resonators"
     (https://doi.org/10.7907/RAT0-VM75) by J. Gao.
 
-    The equation is split into two parts describing the ideal resonator and the environment.
+    The equation is split into two parts describing the ideal resonator and the environment,
+    cf. :func:`s21_environment`.
+
+    The coupling quality factor is complex, :math:`Q_c = |Q_c| e^{-i\phi}`, thus the
+    internal one is :math:`1/Q_i = 1/Q_l - \cos\phi / |Q_c|`, cf. :func:`q_internal`.
 
     Args:
         frequencies (NDArray[float]): frequencies (Hz) at which the measurement was taken.
         resonance (float): resonance frequency (Hz).
         q_loaded (float): loaded quality factor.
-        q_coupling (float): coupling quality factor.
-        phi (float): quantifies the impedance mismatch (Fano interference).
+        q_coupling (float): magnitude :math:`|Q_c|` of the coupling quality factor.
+        phi (float): argument of the coupling quality factor, from the impedance mismatch
+            (Fano interference).
         amplitude (float): accounts for additional attenuation/amplification present in the setup.
-        alpha (float): accounts for a additional phase shift.
+        alpha (float): phase of the background at the resonance frequency.
         tau (float): cable delay caused by the length of the cable and finite speed of light.
         slope (float): linear slope (1/Hz) of the background magnitude, around the resonance.
         window (AcquisitionWindow | None): timing of the probe and of its acquisition.
@@ -214,7 +234,7 @@ def s21_refine(
     Returns:
         The refined parameters and their uncertainties.
     """
-    refined, perr, _ = _s21_least_squares(
+    refined, perr, _, _ = _s21_least_squares(
         frequencies, z, parameters, slope_prior, window
     )
     return refined, perr
@@ -226,8 +246,11 @@ def _s21_least_squares(
     parameters: list[float],
     slope_prior: float | None,
     window: AcquisitionWindow | None,
-) -> tuple[NDArray, NDArray, float]:
-    """Implementation of :func:`s21_refine`, also returning the final cost."""
+) -> tuple[NDArray, NDArray, NDArray, float]:
+    """Implementation of :func:`s21_refine`.
+
+    Also returns the covariance of the parameters, and the final cost.
+    """
     p0 = np.array(parameters, dtype=float)
     if len(p0) == 7:
         p0 = np.append(p0, 0.0)
@@ -274,12 +297,13 @@ def _s21_least_squares(
     n = 2 * len(frequencies)
     variance = np.sum(sol.fun[:n] ** 2) / (n - free.sum())
     cov = np.linalg.pinv(sol.jac.T @ sol.jac) * variance
-    perr = np.zeros(8)
-    perr[free] = np.sqrt(np.abs(np.diag(cov))) * step[free]
+    covariance = np.zeros((8, 8))
+    covariance[np.ix_(free, free)] = cov * np.outer(step[free], step[free])
+    perr = np.sqrt(np.abs(np.diag(covariance)))
     refined = full(sol.x)
     # the phase shift is only defined modulo 2π
     refined[5] = periodic_boundary(refined[5])
-    return refined, perr, float(sol.cost)
+    return refined, perr, covariance, float(sol.cost)
 
 
 def _refinement_valid(frequencies: NDArray, p: NDArray, perr: NDArray) -> bool:
@@ -292,21 +316,121 @@ def _refinement_valid(frequencies: NDArray, p: NDArray, perr: NDArray) -> bool:
     )
 
 
+def time_of_flight_calibrated(data, qubit) -> bool:
+    """Whether the time of flight was calibrated when the data were acquired."""
+    return (getattr(data, "time_of_flight", None) or {}).get(qubit) is not None
+
+
 def acquisition_window(data, qubit) -> AcquisitionWindow | None:
     """Acquisition window of a spectroscopy, if recorded, cf. :class:`AcquisitionWindow`.
 
-    The probe is rectangular and acquired for its whole duration, starting
-    ``window_start`` ns after the arrival of its front. Data acquired before the
-    window was recorded return ``None``, i.e. the steady state.
+    The probe is rectangular and acquired for its whole duration. The acquisition
+    starts at the acquisition delay minus the time of flight, after the arrival of the
+    probe front. If the time of flight was not calibrated, the delay is assumed to
+    compensate it exactly, i.e. the acquisition starts with the probe arrival. Data
+    acquired before the window was recorded return ``None``, i.e. the steady state.
     """
     duration = getattr(data, "duration", None)
-    starts = getattr(data, "window_start", None) or {}
-    if duration is None or qubit not in starts:
+    delays = getattr(data, "acquisition_delay", None) or {}
+    if duration is None or qubit not in delays:
         return None
+    start = (
+        delays[qubit] - data.time_of_flight[qubit]
+        if time_of_flight_calibrated(data, qubit)
+        else 0.0
+    )
     nano = scipy.constants.nano
     return AcquisitionWindow(
-        start=starts[qubit] * nano, duration=duration * nano, probe=duration * nano
+        start=start * nano, duration=duration * nano, probe=duration * nano
     )
+
+
+def window_decomposition(
+    frequencies: NDArray, parameters: list[float], window: AcquisitionWindow | None
+) -> tuple[float, NDArray]:
+    r"""Probe and resonator weights of the windowed response, :math:`N = a - R B`.
+
+    The transmitted field, normalized to the environment, is
+    :math:`o(t) = p(t) - R\,g(t)`: :math:`p` is the probe (1 while it is on), and
+    :math:`g` the build-up and decay of the resonator, normalized to its steady state,
+    cf. :func:`window_average`. Its average over the window is linear in the steady
+    resonant term :math:`R`, with weights :math:`a = \langle p \rangle`, the fraction
+    of the window inside the probe, and :math:`B = \langle g \rangle`, which depends on
+    the frequency through the pole :math:`s`. Without a window, :math:`a = B = 1`.
+    """
+    if window is None:
+        return 1.0, np.ones_like(frequencies, dtype=complex)
+    resonance, q_loaded, q_coupling, phi = parameters[:4]
+    resonant = (q_loaded / np.abs(q_coupling)) * np.exp(1j * phi)
+    resonant = resonant / (1 + 2j * q_loaded * (frequencies / resonance - 1))
+    average = window_average(frequencies, resonance, q_loaded, q_coupling, phi, window)
+    # with no resonant term, the average is the probe weight alone
+    probe = float(
+        np.real(
+            window_average(frequencies[:1], resonance, q_loaded, np.inf, 0.0, window)
+        )[0]
+    )
+    return probe, (probe - average) / resonant
+
+
+def q_internal(parameters: list[float]) -> float:
+    r"""Internal quality factor, :math:`1/Q_i = 1/Q_l - \cos\phi/|Q_c|`.
+
+    Following :cite:p:`Probst2015`, with the complex :math:`Q_c = |Q_c| e^{-i\phi}`.
+    It is negative or infinite for an unphysical fit, cf. :func:`s21_physical`.
+    """
+    _, q_loaded, q_coupling, phi = parameters[:4]
+    inverse = 1 / q_loaded - np.cos(phi) / np.abs(q_coupling)
+    return np.inf if inverse == 0 else float(1 / inverse)
+
+
+def s21_physical(parameters: list[float]) -> bool:
+    r"""Whether the internal losses are positive, :math:`Q_l \cos\phi < |Q_c|`.
+
+    Otherwise, the steady-state circle encloses the origin, and its phase winds by
+    :math:`2\pi` across the resonance. A miscalibrated time of flight, or probe
+    duration, may result in such a fit, since the timing trades off against the
+    linewidth.
+    """
+    _, q_loaded, q_coupling, phi = parameters[:4]
+    return bool(q_loaded * np.cos(phi) < np.abs(q_coupling))
+
+
+def s21_derived(
+    parameters: list[float], covariance: NDArray
+) -> dict[str, tuple[float, float]]:
+    """Linewidth and internal quality factor, with uncertainties.
+
+    The uncertainties are propagated linearly, with the full covariance of the fit,
+    since the quality factors are strongly correlated.
+
+    Returns:
+        The values and uncertainties of the linewidth ``kappa`` (:math:`\\kappa/2\\pi`,
+        in Hz) and of the internal quality factor ``q_internal``.
+    """
+    resonance, q_loaded, q_coupling, phi = parameters[:4]
+    covariance = np.asarray(covariance)[:4, :4]
+    kappa = resonance / q_loaded
+    grad_kappa = np.array([1 / q_loaded, -resonance / q_loaded**2, 0.0, 0.0])
+    q_i = q_internal(parameters)
+    # 1/Qi = 1/QL - cos(phi)/|Qc|, thus dQi = -Qi^2 d(1/Qi)
+    grad_inverse = np.array(
+        [
+            0.0,
+            -1 / q_loaded**2,
+            np.sign(q_coupling) * np.cos(phi) / q_coupling**2,
+            np.sin(phi) / np.abs(q_coupling),
+        ]
+    )
+    grad_q_i = -(q_i**2) * grad_inverse if np.isfinite(q_i) else np.zeros(4)
+
+    def error(grad):
+        return float(np.sqrt(max(grad @ covariance @ grad, 0.0)))
+
+    return {
+        "kappa": (float(kappa), error(grad_kappa)),
+        "q_internal": (q_i, error(grad_q_i)),
+    }
 
 
 WINDOW_STARTS = (1.0, 0.75, 0.55, 0.4, 0.3)
@@ -323,24 +447,42 @@ def _window_fit(
     start: list[float],
     slope_prior: float | None,
     window: AcquisitionWindow,
-) -> tuple[NDArray, NDArray] | None:
+) -> tuple[NDArray, NDArray, NDArray] | None:
     """Windowed least squares, from several starting linewidths.
 
     The steady-state estimate ``start`` is broadened by the window, thus each start
     rescales its loaded quality factor by one of :data:`WINDOW_STARTS`, and the solution
     with the lowest cost is kept. ``None`` is returned if none of them succeeds.
+
+    Returns:
+        The parameters, their uncertainties and covariance.
     """
     best = None
     for factor in WINDOW_STARTS:
         p0 = np.array(start, dtype=float)
         p0[1] /= factor
         try:
-            p, perr, cost = _s21_least_squares(frequencies, z, p0, slope_prior, window)
+            p, perr, cov, cost = _s21_least_squares(
+                frequencies, z, p0, slope_prior, window
+            )
         except (ValueError, np.linalg.LinAlgError):
             continue
-        if _refinement_valid(frequencies, p, perr) and (best is None or cost < best[2]):
-            best = (p, perr, cost)
-    return None if best is None else best[:2]
+        if _refinement_valid(frequencies, p, perr) and (best is None or cost < best[3]):
+            best = (p, perr, cov, cost)
+    return None if best is None else best[:3]
+
+
+class S21Fit(NamedTuple):
+    """Result of :func:`s21_fit`."""
+
+    frequency: float
+    """Resonance frequency [Hz]."""
+    parameters: list[float]
+    """Model parameters, i.e. the arguments of :func:`s21`."""
+    errors: list[float]
+    """Uncertainties of the parameters."""
+    covariance: list[list[float]]
+    """Covariance of the parameters, zero for the algebraic estimate."""
 
 
 def s21_fit(
@@ -349,7 +491,7 @@ def s21_fit(
     fit=None,
     slope_prior=S21_SLOPE_PRIOR,
     window: AcquisitionWindow | None = None,
-) -> tuple[float, list[float], list[float]] | None:
+) -> S21Fit | None:
     """
     Calibrates the S21 profile of a notch resonator, based on https://github.com/qkitgroup/qkit.
 
@@ -370,9 +512,10 @@ def s21_fit(
                 cf. :data:`S21_SLOPE_PRIOR`. If ``None``, the environment is constant.
             window (AcquisitionWindow | None): timing of the probe and its acquisition.
         Returns:
-            The resonance frequency, the model parameters, i.e. the arguments of
-            :func:`s21`, and their uncertainties.
+            The resonance frequency, the model parameters, their uncertainties and
+            covariance, cf. :class:`S21Fit`.
 
+    A warning is logged if the fit is unphysical, cf. :func:`s21_physical`.
     """
     f_data = data.freq
     z_data = np.abs(data.signal) * np.exp(1j * data.phase)
@@ -393,8 +536,12 @@ def s21_fit(
     amplitude = np.abs(off_resonant_point)
     alpha = np.angle(off_resonant_point)
     phi = periodic_boundary(beta - alpha)
+    # the normalized diameter is Q_l/|Q_c|
     r_0_norm = r_0 / amplitude
-    q_coupling = q_loaded / (2 * r_0_norm) / np.cos(phi)
+    q_coupling = q_loaded / (2 * r_0_norm)
+    # the off-resonant point has the phase of the background at f = 0, since the
+    # whole delay was removed: reference it to the resonance, cf. s21_environment
+    alpha = periodic_boundary(alpha - 2 * np.pi * resonance * tau)
 
     model_parameters = [
         resonance,
@@ -406,18 +553,18 @@ def s21_fit(
         tau,
         0.0,
     ]
-    perr = [0.0] * 8
+    perr = np.zeros(8)
+    covariance = np.zeros((8, 8))
 
     try:
-        refined, refined_err = s21_refine(
-            f_data, z_data, model_parameters, slope_prior=slope_prior
+        refined, refined_err, refined_cov, _ = _s21_least_squares(
+            f_data, z_data, model_parameters, slope_prior, None
         )
     except (ValueError, np.linalg.LinAlgError):
         logger.warning("S21 least-squares refinement failed: algebraic estimate kept.")
     else:
         if _refinement_valid(f_data, refined, refined_err):
-            model_parameters = [float(p) for p in refined]
-            perr = [float(e) for e in refined_err]
+            model_parameters, perr, covariance = refined, refined_err, refined_cov
         else:
             logger.warning(
                 "S21 least-squares refinement is unphysical: algebraic estimate kept."
@@ -428,10 +575,20 @@ def s21_fit(
         if windowed is None:
             logger.warning("S21 windowed fit failed: no result.")
             return None
-        model_parameters = [float(p) for p in windowed[0]]
-        perr = [float(e) for e in windowed[1]]
+        model_parameters, perr, covariance = windowed
 
-    return model_parameters[0], model_parameters, perr
+    model_parameters = [float(p) for p in model_parameters]
+    if not s21_physical(model_parameters):
+        logger.warning(
+            "Unphysical S21 fit, with negative internal losses: check the time of "
+            "flight and the probe duration."
+        )
+    return S21Fit(
+        model_parameters[0],
+        model_parameters,
+        [float(e) for e in perr],
+        np.asarray(covariance, dtype=float).tolist(),
+    )
 
 
 def spectroscopy_plot(data, qubit, fit: Results = None):
@@ -523,282 +680,231 @@ def spectroscopy_plot(data, qubit, fit: Results = None):
     return figures, fitting_report
 
 
-def s21_spectroscopy_plot(data, qubit, fit: Results = None):
-    figures = []
-    fig_raw = make_subplots(
-        rows=2,
+WINDOW_FACTOR_MIN = 0.3
+"""Smallest window factor :math:`|B|` divided out in the calibrated figure.
+
+Below it, the window is too short compared to :math:`1/\\kappa`, and dividing it out
+mostly amplifies the noise, cf. :func:`s21_spectroscopy_plot`.
+"""
+
+
+def _stacked_figure(rows: int) -> go.Figure:
+    """Complex plane on the left, and ``rows`` panels sharing the frequency on the right.
+
+    The panels on the right have their vertical axes on the right, to leave the gap
+    between the columns empty.
+    """
+    specs = [[{"rowspan": rows}, {}]] + [[None, {}] for _ in range(rows - 1)]
+    fig = make_subplots(
+        rows=rows,
         cols=2,
-        horizontal_spacing=0.1,
-        vertical_spacing=0.1,
-        specs=[
-            [{"rowspan": 2}, {}],
-            [None, {}],
-        ],
+        column_widths=[0.45, 0.55],
+        horizontal_spacing=0.04,
+        vertical_spacing=0.03,
+        specs=specs,
     )
+    fig.update_xaxes(scaleanchor="y", scaleratio=1, title="Real [a.u.]", row=1, col=1)
+    fig.update_yaxes(
+        scaleanchor="x", scaleratio=1, title="Imaginary [a.u.]", row=1, col=1
+    )
+    for row in range(1, rows + 1):
+        fig.update_yaxes(side="right", row=row, col=2)
+        fig.update_xaxes(matches="x2", showticklabels=row == rows, row=row, col=2)
+    fig.update_xaxes(title=FREQUENCY_GHZ, row=rows, col=2)
+    fig.update_layout(
+        height=230 * rows + 120, showlegend=True, legend={"x": 1.09, "y": 1}
+    )
+    return fig
+
+
+def _complex_traces(
+    fig: go.Figure,
+    frequencies: NDArray,
+    z: NDArray,
+    names: tuple[str, str, str],
+    fit: bool,
+    suffix: str | None = None,
+    **kwargs,
+):
+    """Complex plane, magnitude and phase of ``z``, as data or as a fitted curve."""
+    trace = fit_trace if fit else data_trace
+    if suffix is None:
+        suffix = " fit" if fit else ""
+    freq = frequencies * scipy.constants.nano
+    values = (
+        (z.real, z.imag),
+        (freq, np.abs(z)),
+        (freq, np.unwrap(np.angle(z))),
+    )
+    for index, ((x, y), name, (row, col)) in enumerate(
+        zip(values, names, [(1, 1), (1, 2), (2, 2)])
+    ):
+        options = {"index": index, "name": name + suffix, "legendgroup": name}
+        fig.add_trace(trace(x, y, **(options | kwargs)), row=row, col=col)
+
+
+def _s21_report(data, qubit, fit: Results, window: AcquisitionWindow | None) -> str:
+    """Fitting table of the s21 model, with the acquisition window and warnings."""
+    params = fit.fitted_parameters[qubit]
+    errors = getattr(fit, "error_fit_parameters", {}).get(qubit)
+    if errors is None or len(errors) != len(params):
+        errors = [0.0] * len(params)
+    if data.power_level == PowerLevel.low:
+        label, freq = "Dressed Resonator Frequency [Hz]", fit.frequency
+    else:
+        label, freq = "Bare Resonator Frequency [Hz]", fit.bare_frequency
+    q_i = (q_internal(params), getattr(fit, "q_internal_error", {}).get(qubit, 0.0))
+    kappa = (
+        params[0] / params[1],
+        getattr(fit, "kappa_error", {}).get(qubit, 0.0),
+    )
+    labels = [
+        label,
+        "Loaded Quality Factor",
+        "Internal Quality Factor",
+        "Coupling Quality Factor |Qc|",
+        "Linewidth κ/2π [Hz]",
+        "Fano Interference φ [rad]",
+        "Amplitude [a.u.]",
+        "Phase Shift at Resonance [rad]",
+        "Electronic Delay [s]",
+        "Magnitude Slope [1/Hz]",
+    ]
+    values = [
+        (freq[qubit], errors[0]),
+        (params[1], errors[1]),
+        q_i,
+        (params[2], errors[2]),
+        kappa,
+        *zip(params[3:8], errors[3:8]),
+    ]
+    report = table_html(table_dict(qubit, labels, values, display_error=True))
+    if window is not None:
+        # exact settings of the acquisition: no uncertainties
+        report += table_html(
+            table_dict(
+                qubit,
+                ["Probe Duration [ns]", "Acquisition Start t0 [ns]", "κ·T"],
+                [
+                    f"{window.probe / scipy.constants.nano:.0f}",
+                    f"{window.start / scipy.constants.nano:.0f}",
+                    f"{2 * np.pi * kappa[0] * window.duration:.1f}",
+                ],
+            )
+        )
+    warnings = []
+    if window is not None and not time_of_flight_calibrated(data, qubit):
+        warnings.append(
+            "Time of flight not calibrated: the acquisition is assumed to start with "
+            "the probe arrival, i.e. t0 = 0."
+        )
+    if not s21_physical(params):
+        warnings.append(
+            "Unphysical fit, with negative internal losses (Q<sub>l</sub> cos φ ≥ "
+            "|Q<sub>c</sub>|): check the time of flight and the probe duration."
+        )
+    return report + "".join(f"<p><b>⚠ {w}</b></p>" for w in warnings)
+
+
+def s21_spectroscopy_plot(data, qubit, fit: Results = None):
+    """Figures and fitting table of the s21 fit.
+
+    The calibrated figure divides the data by the fitted environment, and by the
+    window, cf. :func:`window_decomposition`: from :math:`N = a - R B`, the estimate
+    :math:`R = (a - N)/B` is the steady state that an infinitely long probe would
+    measure, and it lies on the steady-state circle :math:`1 - R`, if the model holds.
+    The division scales the noise by :math:`1/|B|`, thus it is skipped for windows
+    much shorter than :math:`1/\\kappa`, cf. :data:`WINDOW_FACTOR_MIN`. The residuals of
+    the windowed fit, normalized to the environment but not divided by :math:`B`,
+    have a uniform noise.
+    """
+    figures = []
     qubit_data = data[qubit]
     fitting_report = ""
     frequencies = qubit_data.freq
-    signal = qubit_data.signal
     phase = qubit_data.phase
     phase = (
         -phase if data.phase_sign else phase
     )  # TODO: tmp patch for the sign of the phase
     phase = np.unwrap(phase)  # TODO: move phase unwrapping in qibolab
-    s21_raw = np.abs(signal) * np.exp(1j * phase)
-    fig_raw.add_trace(
-        data_trace(
-            np.real(s21_raw),
-            np.imag(s21_raw),
-            index=0,
-            name="S21",
-            legendgroup="S21",
-        ),
-        row=1,
-        col=1,
-    )
+    s21_raw = np.abs(qubit_data.signal) * np.exp(1j * phase)
+    freqrange = np.linspace(min(frequencies), max(frequencies), 2 * len(frequencies))
+    names = ("S21", "Magnitude", "Phase")
 
-    fig_raw.add_trace(
-        data_trace(
-            frequencies * scipy.constants.nano,
-            signal,
-            index=1,
-            name="Magnitude",
-            legendgroup="Magnitude",
+    fig_raw = _stacked_figure(2)
+    _complex_traces(fig_raw, frequencies, s21_raw, names, fit=False)
+    fig_raw.update_yaxes(title="Magnitude [a.u.]", row=1, col=2)
+    fig_raw.update_yaxes(title=PHASE_RAD, row=2, col=2)
+    fig_raw.update_layout(title="Raw data")
+
+    if fit is None or qubit not in fit.fitted_parameters:
+        return [fig_raw], fitting_report
+
+    params = fit.fitted_parameters[qubit]
+    window = acquisition_window(data, qubit)
+    _complex_traces(
+        fig_raw, freqrange, s21(freqrange, *params, window=window), names, fit=True
+    )
+    if window is not None:
+        # same parameters in the steady state, hidden until clicked in the legend
+        _complex_traces(
+            fig_raw,
+            freqrange,
+            s21(freqrange, *params),
+            ("Steady state",) * 3,
+            fit=True,
+            suffix="",
+            line={"color": REFERENCE_COLOR, "dash": "dot", "width": FIT_WIDTH},
+            visible="legendonly",
+        )
+        for trace in fig_raw.data[-2:]:
+            trace.showlegend = False
+    fitting_report = _s21_report(data, qubit, fit, window)
+
+    normalized = s21_raw / s21_environment(frequencies, *params[:1], *params[4:])
+    probe, factor = window_decomposition(frequencies, params, window)
+    if np.min(np.abs(factor)) >= WINDOW_FACTOR_MIN:
+        shown = 1 - (probe - normalized) / factor
+        curve = s21(freqrange, *params[:4])
+        title = "Calibrated data, steady-state equivalent"
+    else:
+        shown = normalized
+        curve = s21(freqrange, *params[:4], window=window)
+        title = "Calibrated data, windowed (probe too short to correct)"
+    residuals = normalized - s21(frequencies, *params[:4], window=window)
+    sigma = np.sqrt(np.mean(np.abs(residuals) ** 2) / 2)
+
+    fig_calibrated = _stacked_figure(3)
+    calibrated_names = ("S21", "Transmission", "Phase")
+    _complex_traces(fig_calibrated, frequencies, shown, calibrated_names, fit=False)
+    _complex_traces(fig_calibrated, freqrange, curve, calibrated_names, fit=True)
+    freq = frequencies * scipy.constants.nano
+    fig_calibrated.add_trace(
+        go.Scatter(
+            x=freq[[0, -1, -1, 0]],
+            y=[-sigma, -sigma, sigma, sigma],
+            fill="toself",
+            mode="none",
+            fillcolor=transparent(REFERENCE_COLOR, 0.25),
+            name="±σ",
+            legendgroup="Residual",
         ),
-        row=1,
+        row=3,
         col=2,
     )
-
-    fig_raw.add_trace(
-        data_trace(
-            frequencies * scipy.constants.nano,
-            phase,
-            index=2,
-            name="Phase",
-            legendgroup="Phase",
-        ),
-        row=2,
-        col=2,
-    )
-
-    freqrange = np.linspace(
-        min(frequencies),
-        max(frequencies),
-        2 * len(frequencies),
-    )
-
-    if fit is not None:
-        params = fit.fitted_parameters[qubit]
-        window = acquisition_window(data, qubit)
-        s21_fitted = s21(freqrange, *params, window=window)
-
-        fig_raw.add_trace(
-            fit_trace(
-                np.real(s21_fitted),
-                np.imag(s21_fitted),
-                index=0,
-                name="S21 fit",
-                legendgroup="S21",
-            ),
-            row=1,
-            col=1,
-        )
-        fig_raw.add_trace(
-            fit_trace(
-                freqrange * scipy.constants.nano,
-                np.abs(s21_fitted),
-                index=1,
-                name="Magnitude fit",
-                legendgroup="Magnitude",
-            ),
-            row=1,
+    for index, (part, name) in enumerate(
+        [(residuals.real, "Residual, real"), (residuals.imag, "Residual, imag")]
+    ):
+        fig_calibrated.add_trace(
+            data_trace(freq, part, index=3 + index, name=name, legendgroup="Residual"),
+            row=3,
             col=2,
         )
-        fig_raw.add_trace(
-            fit_trace(
-                freqrange * scipy.constants.nano,
-                np.unwrap(np.angle(s21_fitted)),
-                index=2,
-                name="Phase fit",
-                legendgroup="Phase",
-            ),
-            row=2,
-            col=2,
-        )
-
-        if data.power_level == PowerLevel.low:
-            label = "Dressed Resonator Frequency [Hz]"
-            freq = fit.frequency
-        else:
-            label = "Bare Resonator Frequency [Hz]"
-            freq = fit.bare_frequency
-
-        if data.amplitudes[qubit] is not None:
-            errors = getattr(fit, "error_fit_parameters", {}).get(qubit)
-            if errors is None or len(errors) != len(params):
-                errors = [0.0] * len(params)
-            q_internal = 1.0 / (1.0 / params[1] - 1.0 / params[2])
-            # uncorrelated propagation, through 1/Qi = 1/QL - 1/Qc
-            q_internal_err = q_internal**2 * np.hypot(
-                errors[1] / params[1] ** 2, errors[2] / params[2] ** 2
-            )
-            kappa = params[0] / params[1]
-            kappa_err = kappa * np.hypot(errors[0] / params[0], errors[1] / params[1])
-            labels = [
-                label,
-                "Loaded Quality Factor",
-                "Internal Quality Factor",
-                "Coupling Quality Factor",
-                "Linewidth κ/2π [Hz]",
-                "Fano Interference [rad]",
-                "Amplitude [a.u.]",
-                "Phase Shift [rad]",
-                "Electronic Delay [s]",
-            ]
-            values = [
-                (freq[qubit], errors[0]),
-                (params[1], errors[1]),
-                (q_internal, q_internal_err),
-                (params[2], errors[2]),
-                (kappa, kappa_err),
-                (params[3], errors[3]),
-                (params[4], errors[4]),
-                (params[5], errors[5]),
-                (params[6], errors[6]),
-            ]
-            if len(params) > 7:
-                labels.append("Magnitude Slope [1/Hz]")
-                values.append((params[7], errors[7]))
-
-            fitting_report = table_html(
-                table_dict(
-                    qubit,
-                    labels,
-                    values,
-                    display_error=True,
-                )
-            )
-        # divide by the fitted environment, to show the ideal resonator
-        s21_calibrated = s21_raw / s21_environment(
-            frequencies, *params[:1], *params[4:]
-        )
-        fig_calibrated = make_subplots(
-            rows=2,
-            cols=2,
-            horizontal_spacing=0.1,
-            vertical_spacing=0.1,
-            specs=[
-                [{"rowspan": 2}, {}],
-                [None, {}],
-            ],
-        )
-
-        fig_calibrated.add_trace(
-            data_trace(
-                np.real(s21_calibrated),
-                np.imag(s21_calibrated),
-                index=0,
-                name="S21",
-                legendgroup="S21",
-            ),
-            row=1,
-            col=1,
-        )
-
-        fig_calibrated.add_trace(
-            data_trace(
-                frequencies * scipy.constants.nano,
-                np.abs(s21_calibrated),
-                index=1,
-                name="Transmission",
-                legendgroup="Transmission",
-            ),
-            row=1,
-            col=2,
-        )
-
-        fig_calibrated.add_trace(
-            data_trace(
-                frequencies * scipy.constants.nano,
-                np.unwrap(np.angle(s21_calibrated)),
-                index=2,
-                name="Phase",
-                legendgroup="Phase",
-            ),
-            row=2,
-            col=2,
-        )
-
-        freqrange = np.linspace(
-            min(frequencies),
-            max(frequencies),
-            2 * len(frequencies),
-        )
-        s21_calibrated_fitted = s21(
-            freqrange, params[0], params[1], params[2], params[3], window=window
-        )
-        fig_calibrated.add_trace(
-            fit_trace(
-                np.real(s21_calibrated_fitted),
-                np.imag(s21_calibrated_fitted),
-                index=0,
-                name="S21 fit",
-                legendgroup="S21",
-            ),
-            row=1,
-            col=1,
-        )
-        fig_calibrated.add_trace(
-            fit_trace(
-                freqrange * scipy.constants.nano,
-                np.abs(s21_calibrated_fitted),
-                index=1,
-                name="Transmission fit",
-                legendgroup="Transmission",
-            ),
-            row=1,
-            col=2,
-        )
-        fig_calibrated.add_trace(
-            fit_trace(
-                freqrange * scipy.constants.nano,
-                np.unwrap(np.angle(s21_calibrated_fitted)),
-                index=2,
-                name="Phase fit",
-                legendgroup="Phase",
-            ),
-            row=2,
-            col=2,
-        )
-
-        fig_calibrated.update_xaxes(scaleanchor="y", scaleratio=1, row=1, col=1)
-        fig_calibrated.update_yaxes(scaleanchor="x", scaleratio=1, row=1, col=1)
-        fig_calibrated.update_layout(
-            title="Calibrated data",
-            showlegend=True,
-            xaxis_title="Real [a.u.]",
-            yaxis_title="Imaginary [a.u.]",
-            xaxis2_title=FREQUENCY_GHZ,
-            yaxis2_title="Transmission [a.u.]",
-            xaxis3_title=FREQUENCY_GHZ,
-            yaxis3_title=PHASE_RAD,
-        )
-        figures.append(fig_calibrated)
-
-    fig_raw.update_xaxes(scaleanchor="y", scaleratio=1, row=1, col=1)
-    fig_raw.update_yaxes(scaleanchor="x", scaleratio=1, row=1, col=1)
-    fig_raw.update_layout(
-        title="Raw data",
-        showlegend=True,
-        xaxis_title="Real [a.u.]",
-        yaxis_title="Imaginary [a.u.]",
-        xaxis2_title=FREQUENCY_GHZ,
-        yaxis2_title="Magnitude [a.u.]",
-        xaxis3_title=FREQUENCY_GHZ,
-        yaxis3_title=PHASE_RAD,
-    )
-    figures.append(fig_raw)
-    figures.reverse()
+    fig_calibrated.update_yaxes(title="Transmission", row=1, col=2)
+    fig_calibrated.update_yaxes(title=PHASE_RAD, row=2, col=2)
+    fig_calibrated.update_yaxes(title="Residual / env", row=3, col=2)
+    fig_calibrated.update_layout(title=title)
+    figures = [fig_calibrated, fig_raw]
 
     return figures, fitting_report
 

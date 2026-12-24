@@ -216,7 +216,7 @@ Example
 Requirements
 ^^^^^^^^^^^^
 
-- :ref:`resonator_spectroscopy`, for the linewidth :math:`\kappa`
+- :ref:`resonator_scattering`, for the linewidth :math:`\kappa`
 - :ref:`dispersive_shift`, for :math:`\chi`
 - :ref:`ramsey`, for the drive frequency and :math:`T_2^*`
 - :ref:`single-shot`
@@ -240,7 +240,7 @@ The linewidth is then stored in the calibration, together with the photons, if t
 
 Together, :math:`n` and :math:`\kappa` give the photons left after any latency following the measurement.
 
-The ring-down is a refinement of the linewidth measured in the frequency domain, by the :ref:`resonator_spectroscopy`,
+The ring-down is a refinement of the linewidth measured in the frequency domain, by the :ref:`resonator_scattering`,
 and a validation of the photons measured by ``residual_photons``.
 It is not needed for the calibration of the readout operations: the linewidth, from any source, and the photons left
 by the measurement, from ``residual_photons``, are enough to compute the photons left after any latency.

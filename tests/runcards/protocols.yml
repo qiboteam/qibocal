@@ -50,14 +50,13 @@ actions:
       amplitude_range: [0.1, 0.5, 0.1]
       nshots: 10
 
-  - id: resonator spectroscopy low power
-    operation: resonator_spectroscopy
+  - id: resonator scattering
+    operation: resonator_scattering
     parameters:
       freq_width: 10_000_000
       freq_step: 50_000
       amplitude: 0.022
       power_level: low
-      fit_function: s21
       nshots: 10
 
   - id: qubit spectroscopy

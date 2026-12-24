@@ -1,6 +1,6 @@
-from _collections_abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
@@ -21,19 +21,12 @@ from qibocal.protocols.utils import (
     Range,
     RangeLike,
     lorentzian_fit,
-    lorentzian_with_linear_background,
     readout_frequency,
     to_range,
 )
 from qibocal.result import magnitude, phase
 
-from .resonator_utils import (
-    acquisition_window,
-    s21,
-    s21_fit,
-    s21_spectroscopy_plot,
-    spectroscopy_plot,
-)
+from .resonator_utils import spectroscopy_plot
 
 __all__ = ["ResSpecType", "ResonatorSpectroscopyData", "resonator_spectroscopy"]
 
@@ -48,39 +41,11 @@ ResSpecType = np.dtype(
 
 
 @dataclass
-class ResonatorSpectroscopyFit:
-    """ResonatorSpectroscopy fit."""
-
-    function: Callable
-    """Protocol function to fit data with a model."""
-    fit: Callable
-    """Fit function used for the resonance."""
-    values: Callable
-    """Extract values from data."""
-    plot: Callable
-    """Plotting function for ResonatorSpectroscopy."""
-
-
-FITS = {
-    "lorentzian": ResonatorSpectroscopyFit(
-        lorentzian_with_linear_background,
-        lorentzian_fit,
-        lambda z: z.signal,
-        spectroscopy_plot,
-    ),
-    "s21": ResonatorSpectroscopyFit(
-        s21,
-        s21_fit,
-        lambda z: (z.signal, z.phase),
-        s21_spectroscopy_plot,
-    ),
-}
-"""Dictionary of available fitting routines for ResonatorSpectroscopy."""
-
-
-@dataclass
 class ResonatorSpectroscopyParameters(Parameters):
-    """ResonatorSpectroscopy runcard inputs."""
+    """ResonatorSpectroscopy runcard inputs.
+
+    Shared by :data:`resonator_spectroscopy` and :data:`.resonator_scattering`.
+    """
 
     frequency: RangeLike | None = None
     """Frequency range for sweep [Hz]."""
@@ -99,8 +64,6 @@ class ResonatorSpectroscopyParameters(Parameters):
     power_level: PowerLevel | str = PowerLevel.low
     """Power regime (low or high). If low the readout frequency will be updated.
     If high both the readout frequency and the bare resonator frequency will be updated."""
-    fit_function: str = "lorentzian"
-    """Protocol function (lorentzian or s21) to fit data with a model."""
     phase_sign: bool = True
     """Several instruments have their convention about the sign of the phase. If True, the routine
     will apply a minus to the phase data."""
@@ -148,24 +111,23 @@ class ResonatorSpectroscopyResults(Results):
         default_factory=dict,
     )
     """Readout amplitude for each qubit."""
-    kappa: dict[QubitId, float] = field(default_factory=dict)
-    """Loaded resonator linewidth [Hz] for each qubit.
-
-    Only available with the ``s21`` fit, at low power.
-    """
     error_fit_parameters: dict[QubitId, list[float]] = field(default_factory=dict)
     """Uncertainties of the fitted parameters."""
-    kappa_error: dict[QubitId, float] = field(default_factory=dict)
-    """Uncertainty of the loaded resonator linewidth [Hz]."""
+
+    OPTIONAL = ("bare_frequency", "error_fit_parameters")
+    """Results which may be missing for a qubit with a successful fit."""
 
     def __contains__(self, key: QubitId):
         return all(
             key in getattr(self, field.name)
             for field in fields(self)
             if isinstance(getattr(self, field.name), dict)
-            and field.name
-            not in ("bare_frequency", "kappa", "error_fit_parameters", "kappa_error")
+            and field.name not in self.OPTIONAL
         )
+
+
+OBSOLETE_DATA = ("fit_function", "window_start")
+"""Data attributes of older versions, ignored when loading."""
 
 
 @dataclass
@@ -176,8 +138,6 @@ class ResonatorSpectroscopyData(Data):
     """Resonator type."""
     amplitudes: dict[QubitId, float]
     """Amplitudes provided by the user."""
-    fit_function: str = "lorentzian"
-    """Fit function (optional) used for the resonance."""
     phase_sign: bool = False
     """Several instruments have their convention about the sign of the phase. If True, the routine
     will apply a minus to the phase data."""
@@ -191,30 +151,24 @@ class ResonatorSpectroscopyData(Data):
     ``None`` for data acquired before it was recorded, which are fitted with the
     steady-state model.
     """
-    window_start: dict[QubitId, float] = field(default_factory=dict)
-    """Start of the acquisition after the arrival of the probe front [ns].
+    acquisition_delay: dict[QubitId, float] = field(default_factory=dict)
+    """Acquisition delay of each qubit [ns], a configuration of the instrument."""
+    time_of_flight: dict[QubitId, float | None] = field(default_factory=dict)
+    """Calibrated time of flight of each qubit [ns], ``None`` if not calibrated.
 
-    It is the acquisition delay minus the calibrated time of flight, or zero if the
-    latter is not available, cf. :func:`acquisition_start`.
+    It is a property of the setup, cf. :attr:`.calibration.Readout.time_of_flight`.
+    The acquisition starts at the delay minus the time of flight, after the arrival
+    of the probe front, cf. :func:`.resonator_utils.acquisition_window`.
     """
 
-
-def acquisition_start(platform: CalibrationPlatform, qubit: QubitId) -> float:
-    """Start of the acquisition after the arrival of the probe front [ns].
-
-    The acquisition delay is a configuration of the instrument, while the time of
-    flight is a property of the setup, cf. :attr:`.calibration.Readout.time_of_flight`.
-    If the latter is not calibrated, the delay is assumed to compensate it exactly.
-    """
-    delay = platform.config(platform.qubits[qubit].acquisition).delay
-    time_of_flight = platform.calibration.single_qubits[qubit].readout.time_of_flight
-    if time_of_flight is None:
-        log.warning(
-            f"No time of flight calibrated for qubit {qubit}: the acquisition is "
-            "assumed to start with the probe arrival."
-        )
-        return 0.0
-    return float(delay - time_of_flight)
+    @staticmethod
+    def load_params(path: Path, filename: str):
+        """Load the parameters, ignoring the obsolete ones, cf. :data:`OBSOLETE_DATA`."""
+        params = Data.load_params(path, filename)
+        if params is not None:
+            for key in OBSOLETE_DATA:
+                params.pop(key, None)
+        return params
 
 
 def _acquisition(
@@ -225,7 +179,8 @@ def _acquisition(
     """Data acquisition for resonator spectroscopy.
 
     The sequence is made of simultaneous rectangular readouts, whose amplitude and
-    duration are given as inputs.
+    duration are given as inputs. The acquisition delay and the time of flight are
+    recorded, to locate the acquisition window.
     """
     sequence = PulseSequence()
     ro_pulses = {}
@@ -246,14 +201,27 @@ def _acquisition(
         for q in targets
     ]
 
+    time_of_flight = {
+        q: platform.calibration.single_qubits[q].readout.time_of_flight for q in targets
+    }
+    for q, value in time_of_flight.items():
+        if value is None:
+            log.warning(
+                f"No time of flight calibrated for qubit {q}: the acquisition is "
+                "assumed to start with the probe arrival."
+            )
+
     data = ResonatorSpectroscopyData(
         resonator_type=platform.resonator_type,
         power_level=params.power_level,
         amplitudes=amplitudes,
-        fit_function=params.fit_function,
         phase_sign=params.phase_sign,
         duration=params.duration,
-        window_start={q: acquisition_start(platform, q) for q in targets},
+        acquisition_delay={
+            q: float(platform.config(platform.qubits[q].acquisition).delay)
+            for q in targets
+        },
+        time_of_flight=time_of_flight,
     )
 
     results = platform.execute(
@@ -283,58 +251,45 @@ def _acquisition(
     return data
 
 
+def corrected_phase(data: ResonatorSpectroscopyData, qubit: QubitId):
+    """Data of ``qubit``, with the phase sign convention applied and unwrapped."""
+    qubit_data = deepcopy(data[qubit])
+    qubit_data.phase = (
+        -qubit_data.phase if data.phase_sign else qubit_data.phase
+    )  # TODO: tmp patch for the sign of the phase
+    qubit_data.phase = np.unwrap(
+        qubit_data.phase
+    )  # TODO: move phase unwrapping in qibolab
+    return qubit_data
+
+
 def _fit(
     data: ResonatorSpectroscopyData,
 ) -> ResonatorSpectroscopyResults:
-    """Post-processing function for ResonatorSpectroscopy."""
-    # TODO: change data.qubits
-    qubits = data.qubits
+    """Lorentzian fit of the signal magnitude, with a linear background."""
     bare_frequency = {}
     frequency = {}
     fitted_parameters = {}
     errors = {}
-    kappa = {}
-    kappa_error = {}
 
-    fit = FITS[data.fit_function]
-
-    for qubit in qubits:
-        qubit_data = deepcopy(data[qubit])
-        qubit_data.phase = (
-            -qubit_data.phase if data.phase_sign else qubit_data.phase
-        )  # TODO: tmp patch for the sign of the phase
-        qubit_data.phase = np.unwrap(
-            qubit_data.phase
-        )  # TODO: move phase unwrapping in qibolab
-        extra = (
-            {"window": acquisition_window(data, qubit)}
-            if data.fit_function == "s21"
-            else {}
-        )
-        fit_result = fit.fit(
-            qubit_data, resonator_type=data.resonator_type, fit="resonator", **extra
+    for qubit in data.qubits:
+        fit_result = lorentzian_fit(
+            corrected_phase(data, qubit),
+            resonator_type=data.resonator_type,
+            fit="resonator",
         )
         if fit_result is not None:
             frequency[qubit], fitted_parameters[qubit], perr = fit_result
             errors[qubit] = [float(e) for e in perr]
             if data.power_level == PowerLevel.high:
                 bare_frequency[qubit] = frequency[qubit]
-            elif data.fit_function == "s21":
-                # the s21 model parameters are (resonance, loaded Q, ...)
-                resonance, q_loaded = fitted_parameters[qubit][:2]
-                kappa[qubit] = resonance / q_loaded
-                kappa_error[qubit] = float(
-                    kappa[qubit] * np.hypot(perr[0] / resonance, perr[1] / q_loaded)
-                )
 
     return ResonatorSpectroscopyResults(
         frequency=frequency,
         fitted_parameters=fitted_parameters,
         bare_frequency=bare_frequency if data.power_level == PowerLevel.high else {},
         amplitude=data.amplitudes,
-        kappa=kappa,
         error_fit_parameters=errors,
-        kappa_error=kappa_error,
     )
 
 
@@ -342,7 +297,7 @@ def _plot(
     data: ResonatorSpectroscopyData, target: QubitId, fit: ResonatorSpectroscopyResults
 ):
     """Plotting function for ResonatorSpectroscopy."""
-    return FITS[data.fit_function].plot(data, target, fit)
+    return spectroscopy_plot(data, target, fit)
 
 
 def _update(
@@ -353,9 +308,6 @@ def _update(
     update.readout_frequency(results.frequency[target], platform, target)
     if len(results.bare_frequency) == 0:
         update.dressed_resonator_frequency(results.frequency[target], platform, target)
-        if target in results.kappa:
-            update.resonator_linewidth(results.kappa[target], platform, target)
-
     else:
         update.bare_resonator_frequency(
             results.bare_frequency[target], platform, target
@@ -366,4 +318,8 @@ def _update(
 
 
 resonator_spectroscopy = Protocol(_acquisition, _fit, _plot, _update)
-"""ResonatorSpectroscopy Protocol object."""
+"""Resonator spectroscopy, with a Lorentzian fit of the signal magnitude.
+
+A quick identification of the resonance. For the linewidth and the quality factors,
+cf. :data:`.resonator_scattering`, which shares the acquisition.
+"""
