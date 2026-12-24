@@ -39,6 +39,15 @@ class ResonatorDepletionParameters(DepletionParameters):
     sensitivity of the Ramsey, such that the constant offset of the ring-down is
     resolved, cf. :func:`ringdown`. At least :data:`MIN_POINTS` of them are needed.
     """
+    freeze_decay: float | None = None
+    """Cf. :attr:`.acquisition.DepletionParameters.freeze_decay`.
+
+    The decay is fitted on each trace by default. Fixed to a stale :math:`T_2^*`, the
+    missing decay is absorbed by the dephasing of the photons, which appears as a
+    constant offset of the ring-down: on hardware, a Gaussian 1.6 µs decay with a
+    calibrated 36 µs one gave 0.2 photons, and biased :math:`\\kappa`. Fitting the
+    decay roughly doubles the error on :math:`\\kappa`.
+    """
 
 
 @dataclass

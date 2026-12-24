@@ -186,6 +186,8 @@ At 20, fixing it is only slightly worse in that case, while it still halves the 
 On hardware, on a flux-tunable qubit with :math:`T_2^*` 24 times the delay range, it reduced the error on the
 ring-down linewidth by more than three times.
 For fixed-frequency qubits, whose decay is exponential, ``freeze_decay`` may be lowered to about 10.
+A stale :math:`T_2^*` biases the photons instead, since their dephasing absorbs the missing decay, cf.
+`Resonator depletion`_: the Ramsey should be recent.
 
 .. note::
 
@@ -234,12 +236,14 @@ relax time.
 It is not asserted to be photons: any constant bias of the Ramsey fit appears in the same way, e.g. an offset
 :math:`\delta` of the frequency reference of the Ramsey, which shifts the qubit as :math:`\delta / 2\chi` photons would,
 or a distortion of its first delays.
-On hardware it was observed at 0.15–0.6 photons, flat from 2 to 4 µs after the measurement.
-Steady photons as many would dephase the qubit at a rate :math:`4 c \chi^2 \kappa / (\kappa^2 + 4 \chi^2)`, i.e. limit
-:math:`T_2^*` to a few µs, which a longer calibrated :math:`T_2^*` rules out.
-Without the offset, the exponential is pulled towards the flat tail, underestimating :math:`\kappa` by up to a factor
-two.
-The relax times should thus extend well beyond the decay, to a few µs, such that the offset is resolved.
+On hardware, with the decay fixed to a stale :math:`T_2^*`, it was observed at 0.15–0.6 photons, flat from 2 to 4 µs
+after the measurement, and the exponential alone underestimated :math:`\kappa` by a factor two.
+The traces there, with the resonator empty, decayed as a Gaussian with a 1.6 µs time, against a calibrated 36 µs
+one: the dephasing of the photons absorbed the missing decay.
+Thus, unlike ``residual_photons``, ``resonator_depletion`` fits the decay of each trace by default (``freeze_decay``
+is ``None``), which removed the offset, at the cost of about twice the error on :math:`\kappa`.
+The offset is kept as a safeguard against other constant biases.
+The relax times should extend well beyond the decay, to a few µs, such that the offset is resolved.
 The reduced :math:`\chi^2` of the ring-down fit is reported: well above 1, the ring-down is not described by the model.
 Photons too many to be measured are excluded (cf. ``SATURATION``), together with all the shorter relax times, whose
 saturated Ramsey may alias to few photons.
