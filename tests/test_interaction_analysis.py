@@ -1,0 +1,180 @@
+"""Unit tests for the CZ and iSWAP energy levels analysis of the chevron protocol."""
+
+import logging
+
+import numpy as np
+import pytest
+
+from qibocal.protocols.two_qubit_interaction.chevron.interaction_analysis import (
+    cz_interacting_state,
+    cz_optimal_operating_point,
+    cz_resonances,
+    interaction_models,
+    iswap_resonances,
+    two_qubit_interaction_model,
+)
+
+# calibration of the mock platform pair (0, 1): frequencies and anharmonicities
+# in Hz, flux coefficients [a, b, c] in Hz too, f_H(A) = f01_H + a A^2 + b A + c
+MODEL = {
+    "low_qubit": 0,
+    "high_qubit": 1,
+    "low_f01": 4.0e9,
+    "high_f01": 4.2e9,
+    "flux_coefficients": [-2.0e9, 0.1e9, 0.001e9],
+    "low_eta": -0.1e9,
+    "high_eta": -0.1e9,
+}
+
+
+def high_frequency(model, amplitude):
+    """Frequency of the flux pulsed qubit [Hz]."""
+    return model["high_f01"] + np.polyval(model["flux_coefficients"], amplitude)
+
+
+def expected_roots(model, target):
+    """Amplitudes at which the high frequency qubit reaches ``target`` [Hz]."""
+    a, b, c = model["flux_coefficients"]
+    shift = target - model["high_f01"]
+    return sorted(np.roots([a, b, c - shift]).real)
+
+
+def test_interaction_model(platform):
+    cz = two_qubit_interaction_model(platform, (0, 1), "CZ")
+    iswap = two_qubit_interaction_model(platform, (0, 1), "iSWAP")
+    # qubits are ordered by frequency, independently of the pair order
+    assert two_qubit_interaction_model(platform, (1, 0), "CZ") == cz
+    assert cz["low_f01"] < cz["high_f01"]
+    assert len(cz["flux_coefficients"]) == 3
+    # anharmonicities only enter the CZ interaction
+    assert {"low_eta", "high_eta"} <= cz.keys()
+    assert not {"low_eta", "high_eta"} & iswap.keys()
+    assert {k: v for k, v in cz.items() if not k.endswith("_eta")} == iswap
+
+
+def test_cz_resonances():
+    resonances = cz_resonances(MODEL)
+    np.testing.assert_allclose(
+        resonances["02"],
+        expected_roots(MODEL, MODEL["low_f01"] - MODEL["high_eta"]),
+    )
+    np.testing.assert_allclose(
+        resonances["20"],
+        expected_roots(MODEL, MODEL["low_f01"] + MODEL["low_eta"]),
+    )
+
+    # at the interaction points |11> is degenerate with |02> and |20>
+    def e11(x):
+        return high_frequency(MODEL, x) + MODEL["low_f01"]
+
+    for x in resonances["02"]:
+        e02 = 2 * high_frequency(MODEL, x) + MODEL["high_eta"]
+        assert e11(x) == pytest.approx(e02)
+    for x in resonances["20"]:
+        e20 = 2 * MODEL["low_f01"] + MODEL["low_eta"]
+        assert e11(x) == pytest.approx(e20)
+
+
+def test_cz_resonances_without_11_02():
+    # f12 of the high frequency qubit below f01 of the low one: 11 and 02 never cross
+    model = MODEL | {"high_eta": -0.3e9}
+    resonances = cz_resonances(model)
+    assert resonances["02"] == []
+    assert len(resonances["20"]) == 2
+
+
+def test_cz_resonances_missing_11_20():
+    # a parabola opening upwards never brings the high frequency qubit down
+    with pytest.raises(ValueError, match="No 11-20 interaction point"):
+        cz_resonances(MODEL | {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]})
+
+
+def test_cz_optimal_operating_point():
+    resonances = cz_resonances(MODEL)
+    state, amplitude = cz_optimal_operating_point(resonances)
+    assert state == "02"
+    assert amplitude == min(resonances["02"], key=abs)
+    assert all(abs(amplitude) <= abs(r) for roots in resonances.values() for r in roots)
+
+
+@pytest.mark.parametrize(
+    "amplitude_range,state2_qubit",
+    [
+        # no sweep: the optimal operating point, 11-02
+        (None, MODEL["high_qubit"]),
+        # a single state in the sweep
+        ((0.15, 0.35, 0.01), MODEL["high_qubit"]),
+        ((0.37, 0.45, 0.005), MODEL["low_qubit"]),
+        # sweep given in decreasing order
+        ((0.35, 0.15, -0.01), MODEL["high_qubit"]),
+        # both 11-02 points in the sweep: we can determine the interacting state
+        ((-0.25, 0.3, 0.01), MODEL["high_qubit"]),
+        # no point in the sweep: the closest to its extremes is selected
+        ((0.0, 0.2, 0.01), MODEL["high_qubit"]),
+        ((0.43, 0.6, 0.01), MODEL["low_qubit"]),
+    ],
+)
+def test_cz_interacting_state(amplitude_range, state2_qubit):
+    model = cz_interacting_state(MODEL, amplitude_range)
+    assert model["state2_qubit"] == state2_qubit
+    # the energy model is preserved
+    assert {k: v for k, v in model.items() if k != "state2_qubit"} == MODEL
+
+
+def equidistant_sweep():
+    """Sweep with no interaction point, equidistant from 11-02 and 11-20."""
+    resonances = cz_resonances(MODEL)
+    low, high = max(resonances["02"]), max(resonances["20"])
+    margin = (high - low) / 4
+    return (low + margin, high - margin, 0.01)
+
+
+@pytest.mark.parametrize(
+    "amplitude_range,message",
+    [
+        ((0.1, 0.6, 0.01), "contains the interaction points of both states"),
+        (equidistant_sweep(), "equidistant"),
+    ],
+)
+def test_cz_interacting_state_ambiguous(amplitude_range, message, caplog):
+    with caplog.at_level(logging.WARNING, logger="qibocal"):
+        model = cz_interacting_state(MODEL, amplitude_range)
+    # no qubit to rotate: the pair is not acquired
+    assert model["state2_qubit"] is None
+    assert message in caplog.text
+    assert "only the energy levels analysis is performed" in caplog.text
+
+
+def test_iswap_resonances():
+    model = {k: v for k, v in MODEL.items() if not k.endswith("_eta")}
+    resonances = iswap_resonances(model)
+    np.testing.assert_allclose(resonances, expected_roots(model, model["low_f01"]))
+    # E_01 = E_10 at both interaction points, symmetric around the sweet spot
+    for x in resonances:
+        assert high_frequency(model, x) == pytest.approx(model["low_f01"])
+    a, b, _ = model["flux_coefficients"]
+    assert np.mean(resonances) == pytest.approx(-b / (2 * a))
+
+
+def test_iswap_resonances_missing():
+    model = {k: v for k, v in MODEL.items() if not k.endswith("_eta")}
+    with pytest.raises(ValueError, match="No 01-10 interaction point"):
+        iswap_resonances(model | {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]})
+
+
+@pytest.mark.parametrize("native", ["CZ", "iSWAP"])
+def test_interaction_models(platform, native):
+    model = two_qubit_interaction_model(platform, (0, 1), native)
+    # without a sweep, the optimal operating point selects the CZ state
+    models = interaction_models(platform, [(0, 1)], native)
+    assert list(models) == [(0, 1)]
+    assert models[(0, 1)]["amplitude_sweep"] is None
+    if native == "CZ":
+        assert models[(0, 1)]["state2_qubit"] in (0, 1)
+    else:
+        assert "state2_qubit" not in models[(0, 1)]
+    # the sweep the model is evaluated against is stored with the model, as given:
+    # the plot takes its minimum and maximum
+    models = interaction_models(platform, [(0, 1)], native, (0.35, 0.15, -0.01))
+    assert tuple(models[(0, 1)]["amplitude_sweep"]) == (0.35, 0.15)
+    assert {k: models[(0, 1)][k] for k in model} == model

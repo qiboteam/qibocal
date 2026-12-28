@@ -102,7 +102,14 @@ def _parking_platform(parked: dict):
 
 def _chevron_sequence(platform, pairs, parking=True):
     return chevron_sequence(
-        platform, pairs, (0.1, 0.2, 0.05), (10, 20, 5), parking=parking, native="CZ"
+        platform,
+        pairs,
+        (0.1, 0.2, 0.05),
+        (10, 20, 5),
+        parking=parking,
+        native="CZ",
+        # final RX on the high-frequency qubit, for the interacting state |02>
+        state2_qubits={pair: pair[1] for pair in pairs},
     )
 
 

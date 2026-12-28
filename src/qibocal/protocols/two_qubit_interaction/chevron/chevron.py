@@ -23,7 +23,8 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 
 from .... import update
 from ..utils import order_pair
-from .utils import chevron_sequence, fit_gate_parameters
+from . import interaction_analysis as interaction
+from .utils import acquired_pairs, chevron_sequence, fit_gate_parameters
 
 __all__ = ["chevron"]
 
@@ -37,25 +38,33 @@ class ChevronParameters(Parameters):
     duration: RangeLike | None = None
     """Flux pulse durations [ns]."""
     amplitude_min: float | None = None
-    """Amplitude minimum, used when ``amplitude`` is not given."""
+    """Amplitude minimum. Deprecated, use ``amplitude`` instead."""
     amplitude_max: float | None = None
-    """Amplitude maximum, used when ``amplitude`` is not given."""
+    """Amplitude maximum. Deprecated, use ``amplitude`` instead."""
     amplitude_step: float | None = None
-    """Amplitude step, used when ``amplitude`` is not given."""
+    """Amplitude step. Deprecated, use ``amplitude`` instead."""
     duration_min: float | None = None
-    """Duration minimum, used when ``duration`` is not given."""
+    """Duration minimum. Deprecated, use ``duration`` instead."""
     duration_max: float | None = None
-    """Duration maximum, used when ``duration`` is not given."""
+    """Duration maximum. Deprecated, use ``duration`` instead."""
     duration_step: float | None = None
-    """Duration step, used when ``duration`` is not given."""
-    dt: int | None = 0
+    """Duration step. Deprecated, use ``duration`` instead."""
+    dt: int = 0
     """Time delay between flux pulses and readout."""
     parking: bool = True
     """Whether to park non interacting qubits or not."""
     native: Literal["CZ", "iSWAP"] = "CZ"
     """Two qubit interaction to be calibrated."""
+    energy_levels_analysis_only: bool = False
+    """Run only the energy levels analysis without acquisition.
 
-    def amplitude_range(self) -> Range:
+    The report shows the energies of the interacting states and the suggested
+    operating point, for both CZ and iSWAP.
+    """
+
+    def amplitude_range(self) -> Range | None:
+        if self.energy_levels_analysis_only:
+            return
         if self.amplitude is not None:
             return to_range(self.amplitude)
         assert self.amplitude_min is not None
@@ -63,7 +72,9 @@ class ChevronParameters(Parameters):
         assert self.amplitude_step is not None
         return (self.amplitude_min, self.amplitude_max, self.amplitude_step)
 
-    def duration_range(self) -> Range:
+    def duration_range(self) -> Range | None:
+        if self.energy_levels_analysis_only:
+            return
         if self.duration is not None:
             return to_range(self.duration)
         assert self.duration_min is not None
@@ -76,7 +87,7 @@ class ChevronParameters(Parameters):
 class ChevronResults(Results):
     """CzFluxTime outputs when fitting will be done."""
 
-    native: str = "CZ"
+    native: Literal["CZ", "iSWAP"]
     """Two qubit interaction to be calibrated."""
     duration: dict[QubitPairId, float] = field(default_factory=dict)
     """Gate duration [ns], the first return for CZ and the first exchange for iSWAP."""
@@ -93,18 +104,23 @@ class ChevronResults(Results):
 class ChevronData(Data):
     """Chevron acquisition outputs."""
 
-    native: str
+    native: Literal["CZ", "iSWAP"]
     """Two qubit interaction to be calibrated.
 
     iSWAP and CZ are the possible options.
 
     """
-    amplitude: Range
+    amplitude: Range | None
     """Swept amplitudes."""
-    duration: Range
+    duration: Range | None
     """Swept durations [ns]."""
     nshots: int
     """Shots per point, which set the binomial noise of the probabilities."""
+    interaction_model: dict[QubitPairId, dict] = field(default_factory=dict)
+    """Calibration values entering the meaningful parameters for the interaction.
+
+    It differs from iSWAP and CZ.
+    """
     _sorted_pairs: list = field(init=False, repr=False, metadata={"exclude": True})
     """Pairs to be calibrated sorted by frequency."""
     data: dict[QubitPairId, np.ndarray] = field(default_factory=dict)
@@ -168,14 +184,33 @@ def _aquisition(
     )
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+
+    data.interaction_model = interaction.interaction_models(
+        platform,
+        data.sorted_pairs,
+        params.native,
+        amplitude_range=amplitude,
+    )
+
+    if params.energy_levels_analysis_only:
+        return data
+
+    assert amplitude and duration
+    # pairs whose energy levels cannot be computed have no model: skipped.
+    # For CZ, the qubit receiving the final RX pulse (None for iSWAP).
+    state2_qubits = acquired_pairs(data.interaction_model, params.native)
+    if not state2_qubits:
+        return data
+
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
-        ordered_pairs=data.sorted_pairs,
+        ordered_pairs=list(state2_qubits),
         amplitude=amplitude,
         duration=duration,
         parking=params.parking,
         native=params.native,
         dt=params.dt,
+        state2_qubits=state2_qubits,
     )
     duration_sweeper, amplitude_sweeper = sweepers_list
 
@@ -188,12 +223,13 @@ def _aquisition(
         averaging_mode=AveragingMode.CYCLIC,
     )
 
-    for pair in data.sorted_pairs:
-        low_id, high_id = readout_ids[pair]
+    for pair, state2_qubit in state2_qubits.items():
+        # for CZ, the readout of the qubit receiving the final RX pulse is
+        # inverted, so that both traces follow the |11> population
         data.data[pair[0], pair[1]] = np.stack(
             [
-                results[low_id],
-                1 - results[high_id] if params.native == "CZ" else results[high_id],
+                1 - results[ro_id] if qubit == state2_qubit else results[ro_id]
+                for qubit, ro_id in zip(pair, readout_ids[pair])
             ]
         )
     return data
@@ -202,7 +238,9 @@ def _aquisition(
 def _fit(data: ChevronData) -> ChevronResults:
     amplitude = {}
     duration = {}
-    for pair in data.sorted_pairs:
+    # fitting only well-defined sweeps, especially for CZ chevron
+    for pair in data.data:
+        assert data.amplitude and data.duration
         try:
             amplitude[pair], duration[pair] = fit_gate_parameters(
                 data[pair],
@@ -217,12 +255,37 @@ def _fit(data: ChevronData) -> ChevronResults:
     return ChevronResults(native=data.native, amplitude=amplitude, duration=duration)
 
 
-def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
+def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
     """Plot the experiment result for a single pair."""
+    figures = []
+    fitting_report = ""
+
     # Data is stored under the frequency-ordered pair, but the report may pass
     # the target in the platform's pair order.
     reversed_target = (target[1], target[0])
-    data_target = target if target in data.data else reversed_target
+    data_target = target if target in data.sorted_pairs else reversed_target
+    # data acquired before the energy model was stored has no entry
+    if data_target in data.interaction_model:
+        gate_amplitude = None
+        if fit is not None and data_target in fit.amplitude:
+            gate_amplitude = fit.amplitude[data_target]
+        # energy levels analysis first, followed by the chevron
+        figures.append(
+            interaction.plot_two_qubits_state_energies(
+                model=data.interaction_model[data_target],
+                native=data.native,
+                gate_amplitude=gate_amplitude,
+                # None when the model ignored the sweep (energy levels analysis only)
+                amplitude_sweep=data.interaction_model[data_target].get(
+                    "amplitude_sweep"
+                ),
+            )
+        )
+
+    if data_target not in data.data:
+        # not acquired: only the energy levels analysis is shown
+        return figures, fitting_report
+
     fig = make_subplots(
         rows=1,
         cols=2,
@@ -232,7 +295,7 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
         ),
         shared_xaxes="all",
     )
-    fitting_report = ""
+
     amplitude, duration = np.arange(*data.amplitude), np.arange(*data.duration)
     for i, _data in enumerate([data[data_target][0], data[data_target][1]]):
         fig.add_trace(
@@ -271,6 +334,17 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
                     col=col,
                 )
 
+        fitting_report = table_html(
+            table_dict(
+                data_target[1],
+                ["Resonance amplitude [a.u.]", f"{fit.native} duration [ns]"],
+                [
+                    fit.amplitude[data_target],
+                    np.round(fit.duration[data_target], 1),
+                ],
+            )
+        )
+
     fig.update_layout(
         xaxis_title="Duration [ns]",
         xaxis2_title="Duration [ns]",
@@ -291,19 +365,9 @@ def _plot(data: ChevronData, fit: ChevronResults, target: QubitPairId):
         fig.update_xaxes(showticklabels=True, showline=True, row=1, col=j)
         fig.update_yaxes(showticklabels=True, showline=True, row=1, col=j)
 
-    if fit is not None and data_target in fit:
-        fitting_report = table_html(
-            table_dict(
-                data_target[1],
-                ["Resonance amplitude", f"{fit.native} duration [ns]"],
-                [
-                    fit.amplitude[data_target],
-                    np.round(fit.duration[data_target], 1),
-                ],
-            )
-        )
-
-    return [fig], fitting_report
+    # energy levels analysis first, followed by the chevron
+    figures.append(fig)
+    return figures, fitting_report
 
 
 def _update(
@@ -311,17 +375,15 @@ def _update(
 ):
     # Fit results use the acquisition order
     reversed_target = (target[1], target[0])
-    result_target = target if target in results.amplitude else reversed_target
+    if any(t in results for t in [target, reversed_target]):
+        result_target = target if target in results.amplitude else reversed_target
 
-    if result_target not in results:
-        return
-
-    getattr(update, f"{results.native}_duration")(
-        results.duration[result_target], platform, target
-    )
-    getattr(update, f"{results.native}_amplitude")(
-        results.amplitude[result_target], platform, target
-    )
+        getattr(update, f"{results.native}_duration")(
+            results.duration[result_target], platform, target
+        )
+        getattr(update, f"{results.native}_amplitude")(
+            results.amplitude[result_target], platform, target
+        )
 
 
 chevron = Protocol(_aquisition, _fit, _plot, _update, two_qubit_gates=True)
