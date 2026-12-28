@@ -3,6 +3,7 @@ from itertools import chain
 
 import numpy as np
 import scipy
+import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
@@ -13,7 +14,6 @@ from qibolab import (
     PulseSequence,
     Sweeper,
 )
-import scipy.constants
 from scipy.optimize import curve_fit
 
 from qibocal.auto.operation import (
