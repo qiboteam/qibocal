@@ -19,29 +19,31 @@ from qibocal.natives import two_qubit_native
 from qibocal.protocols.utils import Range, minmax_scaling
 from qibocal.update import replace
 
-COUPLER_PULSE_START = 0
-"""Start of coupler pulse."""
-COUPLER_PULSE_DURATION = 100
-"""Duration of coupler pulse."""
-
 
 def _pair_sequence(
     platform: CalibrationPlatform,
     ordered_pair: QubitPairId,
-    duration_max: int | None = None,
+    duration_max: float | None = None,
     parking: bool = False,
     native: str = "CZ",
-    dt: int = 0,
+    dt: float = 0,
 ):
-    """Chevron pulse sequence."""
-    sequence = PulseSequence()
+    """Chevron pulse sequence.
+
+    RX pulses prepare ``|11>`` for CZ and ``|01>`` for iSWAP, the flux pulse acts on
+    the high frequency qubit, and both qubits are measured. There is no final RX
+    pulse: for CZ the qubit rotating in the 0-1 subspace shows the chevron, while the
+    one rotating in the 1-2 subspace has little contrast with a binary classifier,
+    and the fit gives it zero weight, see :func:`fit_gate_parameters`.
+    """
     low_natives = platform.natives.single_qubit[ordered_pair[0]]
     high_natives = platform.natives.single_qubit[ordered_pair[1]]
-    if native == "CZ":
-        sequence += low_natives.RX()
-    sequence += high_natives.RX()
 
-    drive_duration = sequence.duration
+    state_preparation_seq = PulseSequence()
+    if native == "CZ":
+        state_preparation_seq += low_natives.RX()
+    state_preparation_seq += high_natives.RX()
+
     raw_flux_sequence = two_qubit_native(
         platform, ordered_pair, native
     ).create_sequence()
@@ -54,14 +56,12 @@ def _pair_sequence(
     if duration_max is not None:
         flux_pulse = replace(flux_pulse, duration=duration_max)
 
-    sequence.append((flux_channel, Delay(duration=drive_duration)))
-    sequence.append((flux_channel, flux_pulse))
+    sequence = PulseSequence([(flux_channel, flux_pulse)])
 
     parking_pulses = []
     if parking:
         for ch, pulse in raw_flux_sequence:
             if not isinstance(pulse, VirtualZ) and ch != flux_channel:
-                sequence.append((ch, Delay(duration=drive_duration)))
                 sequence.append((ch, pulse))
                 parking_pulses.append(pulse)
 
@@ -71,26 +71,18 @@ def _pair_sequence(
         platform.qubits[ordered_pair[0]].acquisition,
         platform.qubits[ordered_pair[1]].acquisition,
     )
-    ro_low_delay = ro_high_delay = drive_delay = Delay(duration=flux_duration)
+    ro_low_delay = ro_high_delay = Delay(duration=flux_duration)
     dt_delay = Delay(duration=dt)
-    drive_channel, second_rx = high_natives.RX()[0]
+
     sequence += [
-        (ro_low_channel, Delay(duration=drive_duration)),
-        (ro_high_channel, Delay(duration=drive_duration)),
         (ro_low_channel, ro_low_delay),
         (ro_high_channel, ro_high_delay),
         (ro_low_channel, dt_delay),
         (ro_high_channel, dt_delay),
-        (drive_channel, drive_delay),
-        (drive_channel, dt_delay),
     ]
 
-    if native == "CZ":
-        sequence += [
-            (ro_low_channel, Delay(duration=second_rx.duration)),
-            (ro_high_channel, Delay(duration=second_rx.duration)),
-            (drive_channel, second_rx),
-        ]
+    # add state preparation
+    sequence = state_preparation_seq | sequence
 
     # add readout
     sequence += low_natives.MZ() + high_natives.MZ()
@@ -99,7 +91,7 @@ def _pair_sequence(
         sequence,
         flux_pulse,
         parking_pulses,
-        [ro_low_delay, ro_high_delay, drive_delay],
+        [ro_low_delay, ro_high_delay],
     )
 
 
@@ -265,6 +257,7 @@ def has_second_crossing(mask: NDArray[np.bool_], resonance_idx: int) -> bool:
     width = max(
         (np.ptp(c) + 1 for c in clusters(exchanging, 3) if touches(c)), default=0
     )
+
     return any(not touches(c) for c in clusters(exchanging, max(3, width)))
 
 

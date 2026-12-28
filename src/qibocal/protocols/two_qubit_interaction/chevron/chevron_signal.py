@@ -11,6 +11,7 @@ from qibocal.result import magnitude
 
 from ...utils import minmax_scaling, readout_frequency
 from ..utils import order_pair
+from . import interaction_analysis as interaction
 from .chevron import (
     ChevronData,
     ChevronParameters,
@@ -66,6 +67,18 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    # energy levels analysis, only shown in the report
+    data.interaction_model = interaction.interaction_models(
+        platform,
+        data.sorted_pairs,
+        params.native,
+        amplitude_range=amplitude,
+        strict=params.energy_levels_analysis_only,
+    )
+    if params.energy_levels_analysis_only:
+        return data
+
+    assert amplitude and duration
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
         ordered_pairs=data.sorted_pairs,
@@ -94,13 +107,10 @@ def _aquisition(
     )
 
     for pair in data.sorted_pairs:
-        low_id, high_id = readout_ids[pair]
         data.data[pair[0], pair[1]] = np.stack(
             [
-                minmax_scaling(magnitude(results[low_id]), axis=None),
-                1 - minmax_scaling(magnitude(results[high_id]), axis=None)
-                if params.native == "CZ"
-                else minmax_scaling(magnitude(results[high_id]), axis=None),
+                minmax_scaling(magnitude(results[ro_id]), axis=None)
+                for ro_id in readout_ids[pair]
             ]
         )
 
