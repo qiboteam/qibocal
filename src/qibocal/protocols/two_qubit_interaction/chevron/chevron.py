@@ -24,7 +24,7 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 from .... import update
 from ..utils import order_pair
 from . import interaction_analysis as interaction
-from .utils import acquired_pairs, chevron_sequence, fit_gate_parameters
+from .utils import chevron_sequence, fit_gate_parameters
 
 __all__ = ["chevron"]
 
@@ -185,32 +185,26 @@ def _aquisition(
 
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
 
+    # energy levels analysis, only shown in the report
     data.interaction_model = interaction.interaction_models(
         platform,
         data.sorted_pairs,
         params.native,
         amplitude_range=amplitude,
+        strict=params.energy_levels_analysis_only,
     )
-
     if params.energy_levels_analysis_only:
         return data
 
     assert amplitude and duration
-    # pairs whose energy levels cannot be computed have no model: skipped.
-    # For CZ, the qubit receiving the final RX pulse (None for iSWAP).
-    state2_qubits = acquired_pairs(data.interaction_model, params.native)
-    if not state2_qubits:
-        return data
-
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
-        ordered_pairs=list(state2_qubits),
+        ordered_pairs=data.sorted_pairs,
         amplitude=amplitude,
         duration=duration,
         parking=params.parking,
         native=params.native,
         dt=params.dt,
-        state2_qubits=state2_qubits,
     )
     duration_sweeper, amplitude_sweeper = sweepers_list
 
@@ -223,14 +217,9 @@ def _aquisition(
         averaging_mode=AveragingMode.CYCLIC,
     )
 
-    for pair, state2_qubit in state2_qubits.items():
-        # for CZ, the readout of the qubit receiving the final RX pulse is
-        # inverted, so that both traces follow the |11> population
+    for pair in data.sorted_pairs:
         data.data[pair[0], pair[1]] = np.stack(
-            [
-                1 - results[ro_id] if qubit == state2_qubit else results[ro_id]
-                for qubit, ro_id in zip(pair, readout_ids[pair])
-            ]
+            [results[ro_id] for ro_id in readout_ids[pair]]
         )
     return data
 

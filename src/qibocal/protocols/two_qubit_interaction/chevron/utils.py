@@ -13,7 +13,7 @@ from scipy.ndimage import uniform_filter
 from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
 
-from qibocal.auto.operation import QubitId, QubitPairId
+from qibocal.auto.operation import QubitPairId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.natives import two_qubit_native
 from qibocal.protocols.utils import Range, minmax_scaling
@@ -27,26 +27,20 @@ def _pair_sequence(
     parking: bool = False,
     native: str = "CZ",
     dt: float = 0,
-    state2_qubit: QubitId | None = None,
 ):
     """Chevron pulse sequence.
 
-    For CZ, the final RX pulse is applied to ``state2_qubit``, the qubit occupying
-    level 2 in the interacting non-computational state (``|02>`` or ``|20>``),
-    see :func:`~.interaction_analysis.cz_interacting_state`. It is required for CZ, and
-    ignored for iSWAP, which has no final RX pulse.
+    RX pulses prepare ``|11>`` for CZ and ``|01>`` for iSWAP, the flux pulse acts on
+    the high frequency qubit, and both qubits are measured. There is no final RX
+    pulse: for CZ the qubit rotating in the 0-1 subspace shows the chevron, while the
+    one rotating in the 1-2 subspace has little contrast with a binary classifier,
+    and the fit gives it zero weight, see :func:`fit_gate_parameters`.
     """
-    sequence = PulseSequence()
     low_natives = platform.natives.single_qubit[ordered_pair[0]]
     high_natives = platform.natives.single_qubit[ordered_pair[1]]
 
     state_preparation_seq = PulseSequence()
     if native == "CZ":
-        # should never happen because we are already filtering out during chevron acquisition
-        if state2_qubit is None:
-            raise ValueError(
-                "Must be known which qubit to rotate at the end of the pulse sequence."
-            )
         state_preparation_seq += low_natives.RX()
     state_preparation_seq += high_natives.RX()
 
@@ -62,7 +56,7 @@ def _pair_sequence(
     if duration_max is not None:
         flux_pulse = replace(flux_pulse, duration=duration_max)
 
-    sequence |= PulseSequence([(flux_channel, flux_pulse)])
+    sequence = PulseSequence([(flux_channel, flux_pulse)])
 
     parking_pulses = []
     if parking:
@@ -87,21 +81,6 @@ def _pair_sequence(
         (ro_high_channel, dt_delay),
     ]
 
-    sequence_delays = [ro_low_delay, ro_high_delay]
-
-    if native == "CZ":
-        state2_channel, state2_rx = platform.natives.single_qubit[state2_qubit].RX()[0]
-        drive_delay = Delay(duration=flux_duration)
-        ro_additional_delay = Delay(duration=state2_rx.duration)
-        sequence += [
-            (state2_channel, drive_delay),
-            (state2_channel, dt_delay),
-            (state2_channel, state2_rx),
-            (ro_high_channel, ro_additional_delay),
-            (ro_low_channel, ro_additional_delay),
-        ]
-        sequence_delays.append(drive_delay)
-
     # add state preparation
     sequence = state_preparation_seq | sequence
 
@@ -112,7 +91,7 @@ def _pair_sequence(
         sequence,
         flux_pulse,
         parking_pulses,
-        sequence_delays,
+        [ro_low_delay, ro_high_delay],
     )
 
 
@@ -124,7 +103,6 @@ def chevron_sequence(
     parking: bool = False,
     native: str = "CZ",
     dt: int = 0,
-    state2_qubits: dict[QubitPairId, QubitId | None] | None = None,
 ) -> tuple[
     PulseSequence,
     list[Sweeper],
@@ -134,9 +112,6 @@ def chevron_sequence(
 
     Raises a ValueError if two pairs play on a common channel, e.g. when one parks a
     qubit of the other.
-
-    For CZ, ``state2_qubits`` maps each pair to the qubit receiving the final RX
-    pulse, see :func:`_pair_sequence` and :func:`acquired_pairs`.
 
     Returns:
         The combined sequence, the ``[duration, amplitude]`` parallel sweepers to pass
@@ -157,7 +132,6 @@ def chevron_sequence(
             parking=parking,
             dt=dt,
             native=native,
-            state2_qubit=(state2_qubits or {}).get(pair),
         )
         # a pulse on the flux channel of the non-fluxed qubit shifts it as well
         channels = sequence.channels | {
@@ -192,24 +166,6 @@ def chevron_sequence(
     )
 
     return complete_sequence, [duration_sweeper, amplitude_sweeper], readout_ids
-
-
-def acquired_pairs(
-    interaction_model: dict[QubitPairId, dict], native: str
-) -> dict[QubitPairId, QubitId | None]:
-    """Pairs to acquire, each with the qubit receiving the final RX pulse.
-
-    Pairs whose energy levels cannot be computed have no ``interaction_model`` and
-    are not acquired, as well as ambiguous CZ interactions, without a known
-    ``state2_qubit``: for them, only the energy levels analysis is shown.
-    The qubit is None for iSWAP, which has no final RX pulse.
-    """
-    state2_qubits = {
-        pair: model.get("state2_qubit") for pair, model in interaction_model.items()
-    }
-    if native == "CZ":
-        return {pair: q for pair, q in state2_qubits.items() if q is not None}
-    return state2_qubits
 
 
 SNR_THRESHOLD = 2.0

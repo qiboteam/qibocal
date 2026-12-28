@@ -20,7 +20,7 @@ from .chevron import (
     _plot,
     _update,
 )
-from .utils import acquired_pairs, chevron_sequence
+from .utils import chevron_sequence
 
 __all__ = ["chevron_signal"]
 
@@ -67,38 +67,32 @@ def _aquisition(
         nshots=params.nshots,
     )
     data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
+    # energy levels analysis, only shown in the report
     data.interaction_model = interaction.interaction_models(
         platform,
         data.sorted_pairs,
         params.native,
         amplitude_range=amplitude,
+        strict=params.energy_levels_analysis_only,
     )
-
     if params.energy_levels_analysis_only:
         return data
 
     assert amplitude and duration
-    # pairs whose energy levels cannot be computed have no model: skipped.
-    # For CZ, the qubit receiving the final RX pulse (None for iSWAP).
-    state2_qubits = acquired_pairs(data.interaction_model, params.native)
-    if not state2_qubits:
-        return data
-
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
-        ordered_pairs=list(state2_qubits),
+        ordered_pairs=data.sorted_pairs,
         amplitude=amplitude,
         duration=duration,
         parking=params.parking,
         native=params.native,
         dt=params.dt,
-        state2_qubits=state2_qubits,
     )
     duration_sweeper, amplitude_sweeper = sweepers_list
 
     updates = {
         platform.qubits[q].probe: {"frequency": readout_frequency(q, platform)}
-        for pair in state2_qubits
+        for pair in data.sorted_pairs
         for q in pair
     }
 
@@ -112,17 +106,11 @@ def _aquisition(
         averaging_mode=AveragingMode.CYCLIC,
     )
 
-    for pair, state2_qubit in state2_qubits.items():
-        # for CZ, the signal of the qubit receiving the final RX pulse is
-        # inverted, so that both traces follow the |11> population
-        signals = [
-            minmax_scaling(magnitude(results[ro_id]), axis=None)
-            for ro_id in readout_ids[pair]
-        ]
+    for pair in data.sorted_pairs:
         data.data[pair[0], pair[1]] = np.stack(
             [
-                1 - signal if qubit == state2_qubit else signal
-                for qubit, signal in zip(pair, signals)
+                minmax_scaling(magnitude(results[ro_id]), axis=None)
+                for ro_id in readout_ids[pair]
             ]
         )
 

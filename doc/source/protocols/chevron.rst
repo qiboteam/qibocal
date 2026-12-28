@@ -36,14 +36,17 @@ in the :math:`\ket{1}`.
 With this sequence the CZ gate is implemented leveraging the avoided crossing between the state :math:`\ket{11}`
 and one of the non-computational states :math:`\ket{02}` or :math:`\ket{20}`, where states are labelled as
 :math:`\ket{n_L n_H}`, with :math:`L` and :math:`H` the qubits with lower and higher frequency, respectively.
-A final :math:`\pi` pulse is applied before readout to the qubit occupying level 2 in the non-computational state.
+There is no final :math:`\pi` pulse: whichever the interacting state, one qubit rotates in the
+:math:`\ket{0}`/:math:`\ket{1}` subspace and shows the chevron, while the other one rotates in the
+:math:`\ket{1}`/:math:`\ket{2}` subspace and, as explained in the note above, receives a low weight in the fit.
 
 Energy levels analysis
 ^^^^^^^^^^^^^^^^^^^^^^
 
-Before the chevron, the report shows the energies of the states involved in the interaction as a function of the flux pulse amplitude :math:`A`, analitically computed from the calibration data.
+Before the chevron, the report shows the energies of the states involved in the interaction as a function of the flux pulse amplitude :math:`A`, analytically computed from the calibration data.
+This analysis only helps choosing the amplitude sweep and interpreting the chevron: neither the pulse sequence nor the fit depend on it.
 
-As we already discussed, this analysis is crucial for CZ gate, where it becomes necessary to know which state :math:`\ket{11}` is initeracting with.
+For the CZ gate it shows which state :math:`\ket{11}` interacts with.
 The higher-frequency qubit is fluxed, its frequency follows :math:`f_H(A)` as a function of the flux pulse amplitude :math:`A`, such that the two resonance conditions are
 
 .. math::
@@ -52,17 +55,17 @@ The higher-frequency qubit is fluxed, its frequency follows :math:`f_H(A)` as a 
 	\ket{11} \leftrightarrow \ket{20}: \quad f_H(A) = f_L + \alpha_L,
 
 with :math:`\alpha` the anharmonicities.
-This system of equations gives up to four solutions, which are all the possible interaction points, and the interaction probed by the amplitude sweep determines which qubit receives the final :math:`\pi` pulse.
-If the sweep contains the interaction points of a single state, that state is selected; if it contains none, the state whose interaction point is closest to the sweep extremes is selected.
-If the sweep contains interaction points of both states, or none and the closest ones are equidistant from it, the choice is ambiguous: a warning asks to change the sweep, and the pair is not acquired, showing only the energy levels analysis.
-The readout of the qubit receiving the final :math:`\pi` pulse is inverted, so that both measured probabilities follow the :math:`\ket{11}` population.
-
-This requires the ``frequency_01`` and ``frequency_12`` calibrations of both qubits, together with the ``flux_coefficients`` of the higher-frequency qubit.
+This system of equations gives up to four solutions, which are all the possible interaction points.
 Moving the higher-frequency qubit away from its sweet spot, :math:`\ket{11}` meets the closest interaction point first, while operating at a farther one requires crossing it, losing population on the way.
+For the CZ gate the analysis requires the ``frequency_01`` and ``frequency_12`` calibrations of both qubits, together with the ``flux_coefficients`` of the higher-frequency qubit.
 
-For iSWAP gate the analysis gets simplified because there is only :math:`\ket{01}\longleftrightarrow\ket{10}` transition toggling it.
-The resonance condition :math:`f_H(A) = f_L` always has two solutions, symmetric around the sweet spot, since the higher-frequency qubit starts above the lower-frequency one and is fluxed down.
+For the iSWAP gate the analysis is simpler, since only the :math:`\ket{01} \leftrightarrow \ket{10}` interaction is involved.
+The resonance condition :math:`f_H(A) = f_L` has two solutions, symmetric around the sweet spot, since the higher-frequency qubit starts above the lower-frequency one and is fluxed down.
 For the iSWAP gate only the ``frequency_01`` of both qubits and the ``flux_coefficients`` of the higher-frequency qubit are needed.
+
+If no interaction point is found, e.g. because of stale calibration values, the energy levels are plotted anyway and the plot title reports it.
+If these calibrations are missing, a warning is logged and the report omits the analysis for that pair, whose chevron is still acquired.
+With ``energy_levels_analysis_only: true``, which only performs this analysis, an error is raised instead.
 
 Parameters
 ^^^^^^^^^^

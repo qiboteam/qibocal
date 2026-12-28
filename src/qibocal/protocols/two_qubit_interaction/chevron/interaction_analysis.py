@@ -89,10 +89,10 @@ def cz_resonances(model: dict) -> dict[str, list[float]]:
 
     Both resonance conditions reduce to a quadratic in ``x`` that is solved in closed form.
 
-    By physics, there is always a solution between ``|11>`` and ``|20>`` state,
-    since ``|11>`` starts above ``|20>`` at the starting configuration of the high frequency qubit,
-    which can then be fluxed down to meet ``|20>``, and an error is raised if it is
-    not found. On the other hand the ``|11>`` and ``|02>`` states may not cross.
+    Physically ``|11>`` always meets ``|20>``, since it starts above it and the high
+    frequency qubit is fluxed down, while ``|11>`` and ``|02>`` may not cross. Either
+    list is empty when no solution is found, e.g. with stale calibration values: the
+    energy levels are still plotted.
     """
     # flux coefficients are in Hz, as the frequencies
     a, b, c = model["flux_coefficients"]
@@ -110,86 +110,15 @@ def cz_resonances(model: dict) -> dict[str, list[float]]:
         # E_11 = E_20  <=>  f_high(x) = f01_low + eta_low
         "20": solve_quadratic(a, b, offset - (model["low_f01"] + model["low_eta"])),
     }
-    if not resonances["20"]:
-        raise ValueError(
-            "No 11-20 interaction point found, while it must exist: check the "
-            f"calibrated frequencies, anharmonicities and flux coefficients of qubits "
-            f"{model['low_qubit']} and {model['high_qubit']}."
-        )
     return resonances
 
 
 def cz_optimal_operating_point(
     resonances: dict[str, list[float]],
-) -> tuple[str, float]:
-    """Interaction point with the smallest flux amplitude modulus."""
+) -> tuple[str, float] | None:
+    """Interaction point with the smallest flux amplitude modulus, if any."""
     points = [(state, root) for state, roots in resonances.items() for root in roots]
-    return min(points, key=lambda point: abs(point[1]))
-
-
-def cz_interacting_state(
-    model: dict,
-    amplitude_range: Range | None = None,
-) -> dict:
-    """State interacting with ``|11>`` within an amplitude sweep.
-
-    If the interaction points of a single state (``"02"`` or ``"20"``) lie in
-    ``amplitude_range``, that state is selected. If none does, the state whose
-    interaction point is closest to the sweep extremes is selected. The choice
-    is ambiguous when interaction points of both states lie in the sweep, or
-    when they are equidistant from it: a warning is logged and ``state2_qubit``
-    is ``None``, so that only the energy levels analysis is performed.
-    """
-
-    low_qubit, high_qubit = model["low_qubit"], model["high_qubit"]
-    resonances = cz_resonances(model)
-
-    if amplitude_range is None:
-        closest_state, _ = cz_optimal_operating_point(resonances)
-    else:
-        amplitude_min, amplitude_max = sorted(amplitude_range[:2])
-        sweep = f"[{amplitude_min:.4g}, {amplitude_max:.4g}]"
-        points = {state: roots for state, roots in resonances.items() if roots}
-
-        def describe(points):
-            return ", ".join(
-                f"11-{state} at {', '.join(f'{r:.4g}' for r in roots)}"
-                for state, roots in points.items()
-            )
-
-        inside = {
-            state: [r for r in roots if amplitude_min <= r <= amplitude_max]
-            for state, roots in points.items()
-        }
-        inside = {state: roots for state, roots in inside.items() if roots}
-        if len(inside) > 1:
-            log.warning(
-                f"The amplitude sweep {sweep} contains the interaction points of both "
-                f"states ({describe(inside)}): only the energy levels analysis is "
-                "performed. Change the sweep to include only one of them."
-            )
-            return model | {"state2_qubit": None}
-        if len(inside) == 1:
-            closest_state = next(iter(inside))
-        else:
-            distances = {
-                state: min(
-                    min(abs(r - amplitude_min), abs(r - amplitude_max)) for r in roots
-                )
-                for state, roots in points.items()
-            }
-            closest_state = min(distances, key=distances.get)
-            if len(distances) > 1 and np.isclose(*distances.values()):
-                log.warning(
-                    f"The amplitude sweep {sweep} contains no interaction point, and "
-                    f"the closest ones are equidistant from it ({describe(points)}): "
-                    "only the energy levels analysis is performed. Change the sweep "
-                    "to include one of them."
-                )
-                return model | {"state2_qubit": None}
-
-    # states are labelled |low, high>: in |02> the high qubit occupies level 2
-    return model | {"state2_qubit": high_qubit if closest_state == "02" else low_qubit}
+    return min(points, key=lambda point: abs(point[1]), default=None)
 
 
 def interaction_models(
@@ -197,21 +126,19 @@ def interaction_models(
     pairs: list[QubitPairId],
     native: Literal["CZ", "iSWAP"],
     amplitude_range: Range | None = None,
+    strict: bool = False,
 ) -> dict[QubitPairId, dict]:
-    """Energy models of the frequency ordered ``pairs``, shared by the chevrons.
+    """Energy models of the frequency ordered ``pairs``, for the report.
 
     Returns the model of each pair, see :func:`two_qubit_interaction_model`, with
-    the ``"amplitude_sweep"`` (minimum and maximum) it was evaluated against, or
-    ``None`` when no ``amplitude_range`` is given. For CZ, the model also holds
-    ``"state2_qubit"``, the qubit receiving the final RX pulse of the chevron
-    sequence, i.e. occupying level 2 in the state interacting with ``|11>`` within
-    ``amplitude_range``, see :func:`cz_interacting_state`. It is ``None`` when the
-    interaction is ambiguous, and the pair is not to be acquired. With no
-    ``amplitude_range``, the optimal operating point selects the state.
+    the ``"amplitude_sweep"`` (minimum and maximum) to shade in the plot, or
+    ``None`` when no ``amplitude_range`` is given. The models do not enter the
+    acquisition nor the fit.
 
     If the model cannot be computed for a pair, e.g. because of missing
-    calibration values, a warning is logged and the pair is left out, so that the
-    other pairs are still analysed and acquired.
+    calibration values, the error is raised when ``strict``, e.g. when the energy
+    levels analysis is the only output. Otherwise a warning is logged and the pair
+    is left out: its chevron is still acquired, without the energy levels plot.
     """
     # start and stop of the sweep, stored with the data
     amplitude_sweep = None if amplitude_range is None else amplitude_range[:2]
@@ -219,21 +146,21 @@ def interaction_models(
     for pair in pairs:
         try:
             model = two_qubit_interaction_model(calibration_platform, pair, native)
-            # for CZ we need to determine if |11> is either interacting with |02> or |20>
-            # and define the pulse sequence accordingly. Determining theinteracting state is
-            # done by `cz_interacting_state`
-            # NOTE: for iSWAP there is only one transition allowed so there is not any analogous
-            # function for this interaction
-            if native == "CZ":
-                model = cz_interacting_state(model, amplitude_range)
         except (ValueError, KeyError) as error:
-            log.warning(
-                f"Skipping acquisition for pair {pair}, its energy levels cannot be computed: "
+            message = (
+                f"Energy levels of pair {pair} cannot be computed: "
                 f"{str(error).rstrip('.')}."
             )
+            if strict:
+                raise ValueError(message) from error
+            log.warning(f"{message} Its energy levels analysis is not shown.")
             continue
         models[pair] = model | {"amplitude_sweep": amplitude_sweep}
     return models
+
+
+DEFAULT_AMPLITUDE_HALF_WIDTH = 1.0
+"""Plotted flux amplitudes around the sweet spot, without any other reference."""
 
 
 ######################
@@ -254,20 +181,14 @@ def iswap_resonances(model: dict) -> list[float]:
     The resonance condition ``f_high(x) = f01_low`` is the intersection of the
     parabola with a horizontal line, solved in closed form. Since the high
     frequency qubit starts above the low frequency one, and is fluxed down
-    moving away from its sweet spot, the solution always exists: two interaction
-    points, symmetric around the sweet spot. An error is raised if it is not found.
+    moving away from its sweet spot, there are physically two interaction points,
+    symmetric around the sweet spot. The list is empty when no solution is found,
+    e.g. with stale calibration values: the energy levels are still plotted.
     """
     # flux coefficients are in Hz, as the frequencies
     a, b, c = model["flux_coefficients"]
     # E_01 = E_10  <=>  f_high(x) = f01_low
-    resonances = solve_quadratic(a, b, c + model["high_f01"] - model["low_f01"])
-    if not resonances:
-        raise ValueError(
-            "No 01-10 interaction point found, while it must exist: check the "
-            f"calibrated frequencies and flux coefficients of qubits "
-            f"{model['low_qubit']} and {model['high_qubit']}."
-        )
-    return resonances
+    return solve_quadratic(a, b, c + model["high_f01"] - model["low_f01"])
 
 
 #########################
@@ -292,7 +213,10 @@ def plot_two_qubits_state_energies(
     The plot is centred on the sweet spot of the high frequency qubit and extends
     past the farthest interaction point by a 10% margin of its distance. The
     interaction points are shown grouped by the interacting states, and the one
-    with the smallest amplitude is marked as the optimal operating point. If
+    with the smallest amplitude is marked as the optimal operating point. Without
+    interaction points, e.g. with stale calibration values, the energies are still
+    plotted, over the swept and fitted amplitudes or else over
+    ``DEFAULT_AMPLITUDE_HALF_WIDTH``, and the title reports it. If
     given, ``gate_amplitude`` is marked as well, e.g. to compare the fitted
     chevron amplitude with the suggested one, and ``amplitude_sweep`` (minimum
     and maximum swept amplitudes) is shaded, extending the plotted range to
@@ -306,9 +230,9 @@ def plot_two_qubits_state_energies(
 
     if native == "iSWAP":
         resonances = iswap_resonances(model)
-        optimal = min(resonances, key=abs)
+        optimal = min(resonances, key=abs, default=None)
         # interaction points grouped by the pair of interacting states
-        interactions = {"01-10": resonances}
+        interactions = {"01-10": resonances} if resonances else {}
         optimal_interaction = "01-10"
 
         def energy_01(x):
@@ -319,12 +243,15 @@ def plot_two_qubits_state_energies(
     else:
         resonances_dict = cz_resonances(model)
         resonances = [root for roots in resonances_dict.values() for root in roots]
-        optimal_state, optimal = cz_optimal_operating_point(resonances_dict)
+        optimal_point = cz_optimal_operating_point(resonances_dict)
+        optimal = None if optimal_point is None else optimal_point[1]
         # interaction points grouped by the state interacting with |11>
         interactions = {
             f"11-{state}": roots for state, roots in resonances_dict.items() if roots
         }
-        optimal_interaction = f"11-{optimal_state}"
+        optimal_interaction = (
+            None if optimal_point is None else f"11-{optimal_point[0]}"
+        )
 
         def energy_11(x):
             return high_frequency(np.asarray(x)) + low_f01
@@ -333,7 +260,17 @@ def plot_two_qubits_state_energies(
 
     sweet_spot = -b / (2 * a) if a != 0 else 0.0
     margin = 0.1  # adding a margin in the plot
-    half_width = max(abs(r - sweet_spot) for r in resonances) * (1 + margin)
+    # without interaction points, the swept and fitted amplitudes set the range
+    extremes = resonances or [
+        x
+        for x in [*(amplitude_sweep or []), gate_amplitude]
+        if x is not None and x != sweet_spot
+    ]
+    half_width = (
+        max(abs(x - sweet_spot) for x in extremes) * (1 + margin)
+        if extremes
+        else DEFAULT_AMPLITUDE_HALF_WIDTH
+    )
     amplitude_min, amplitude_max = sweet_spot - half_width, sweet_spot + half_width
     if amplitude_sweep is not None:
         # always show the whole swept region
@@ -378,24 +315,25 @@ def plot_two_qubits_state_energies(
                 ),
             )
         )
-    fig.add_trace(
-        go.Scatter(
-            x=[optimal],
-            y=energy_func([optimal]) * scipy.constants.nano,
-            mode="markers",
-            marker={
-                "size": 18,
-                "symbol": "circle-open",
-                "line": {"width": 3},
-                "color": "black",
-            },
-            name=f"Optimal operating point ({optimal_interaction})",
-            hovertemplate=(
-                f"Optimal operating point, {optimal_interaction}<br>"
-                "amplitude: %{x:.4f}<br>E / h: %{y:.4f} GHz<extra></extra>"
-            ),
+    if optimal is not None:
+        fig.add_trace(
+            go.Scatter(
+                x=[optimal],
+                y=energy_func([optimal]) * scipy.constants.nano,
+                mode="markers",
+                marker={
+                    "size": 18,
+                    "symbol": "circle-open",
+                    "line": {"width": 3},
+                    "color": "black",
+                },
+                name=f"Optimal operating point ({optimal_interaction})",
+                hovertemplate=(
+                    f"Optimal operating point, {optimal_interaction}<br>"
+                    "amplitude: %{x:.4f}<br>E / h: %{y:.4f} GHz<extra></extra>"
+                ),
+            )
         )
-    )
     # The swept region and the fitted amplitude are traces, rather than shapes,
     # so that they can be toggled from the legend. They live on a hidden y axis
     # spanning [0, 1], so that they cover the whole plot height whatever the
@@ -438,6 +376,7 @@ def plot_two_qubits_state_energies(
         title=(
             "State energies for qubits (low, high) = "
             f"({model['low_qubit']}, {model['high_qubit']})"
+            + ("" if interactions else ": no interaction point found")
         ),
         xaxis_title="Flux pulse amplitude [a.u.]",
         yaxis_title="Energy / h [GHz]",

@@ -108,8 +108,6 @@ def _chevron_sequence(platform, pairs, parking=True):
         (10, 20, 5),
         parking=parking,
         native="CZ",
-        # final RX on the high-frequency qubit, for the interacting state |02>
-        state2_qubits={pair: pair[1] for pair in pairs},
     )
 
 

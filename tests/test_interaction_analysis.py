@@ -5,12 +5,13 @@ import logging
 import numpy as np
 import pytest
 
+from qibocal.protocols.two_qubit_interaction.chevron import interaction_analysis
 from qibocal.protocols.two_qubit_interaction.chevron.interaction_analysis import (
-    cz_interacting_state,
     cz_optimal_operating_point,
     cz_resonances,
     interaction_models,
     iswap_resonances,
+    plot_two_qubits_state_energies,
     two_qubit_interaction_model,
 )
 
@@ -83,10 +84,15 @@ def test_cz_resonances_without_11_02():
     assert len(resonances["20"]) == 2
 
 
+# a parabola opening upwards never brings the high frequency qubit down: stale
+# calibration values, with no interaction point at all
+UPWARDS = {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]}
+
+
 def test_cz_resonances_missing_11_20():
-    # a parabola opening upwards never brings the high frequency qubit down
-    with pytest.raises(ValueError, match="No 11-20 interaction point"):
-        cz_resonances(MODEL | {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]})
+    # only plotted: a missing interaction point is not an error
+    assert cz_resonances(MODEL | UPWARDS) == {"02": [], "20": []}
+    assert cz_optimal_operating_point(cz_resonances(MODEL | UPWARDS)) is None
 
 
 def test_cz_optimal_operating_point():
@@ -95,54 +101,6 @@ def test_cz_optimal_operating_point():
     assert state == "02"
     assert amplitude == min(resonances["02"], key=abs)
     assert all(abs(amplitude) <= abs(r) for roots in resonances.values() for r in roots)
-
-
-@pytest.mark.parametrize(
-    "amplitude_range,state2_qubit",
-    [
-        # no sweep: the optimal operating point, 11-02
-        (None, MODEL["high_qubit"]),
-        # a single state in the sweep
-        ((0.15, 0.35, 0.01), MODEL["high_qubit"]),
-        ((0.37, 0.45, 0.005), MODEL["low_qubit"]),
-        # sweep given in decreasing order
-        ((0.35, 0.15, -0.01), MODEL["high_qubit"]),
-        # both 11-02 points in the sweep: we can determine the interacting state
-        ((-0.25, 0.3, 0.01), MODEL["high_qubit"]),
-        # no point in the sweep: the closest to its extremes is selected
-        ((0.0, 0.2, 0.01), MODEL["high_qubit"]),
-        ((0.43, 0.6, 0.01), MODEL["low_qubit"]),
-    ],
-)
-def test_cz_interacting_state(amplitude_range, state2_qubit):
-    model = cz_interacting_state(MODEL, amplitude_range)
-    assert model["state2_qubit"] == state2_qubit
-    # the energy model is preserved
-    assert {k: v for k, v in model.items() if k != "state2_qubit"} == MODEL
-
-
-def equidistant_sweep():
-    """Sweep with no interaction point, equidistant from 11-02 and 11-20."""
-    resonances = cz_resonances(MODEL)
-    low, high = max(resonances["02"]), max(resonances["20"])
-    margin = (high - low) / 4
-    return (low + margin, high - margin, 0.01)
-
-
-@pytest.mark.parametrize(
-    "amplitude_range,message",
-    [
-        ((0.1, 0.6, 0.01), "contains the interaction points of both states"),
-        (equidistant_sweep(), "equidistant"),
-    ],
-)
-def test_cz_interacting_state_ambiguous(amplitude_range, message, caplog):
-    with caplog.at_level(logging.WARNING, logger="qibocal"):
-        model = cz_interacting_state(MODEL, amplitude_range)
-    # no qubit to rotate: the pair is not acquired
-    assert model["state2_qubit"] is None
-    assert message in caplog.text
-    assert "only the energy levels analysis is performed" in caplog.text
 
 
 def test_iswap_resonances():
@@ -158,23 +116,67 @@ def test_iswap_resonances():
 
 def test_iswap_resonances_missing():
     model = {k: v for k, v in MODEL.items() if not k.endswith("_eta")}
-    with pytest.raises(ValueError, match="No 01-10 interaction point"):
-        iswap_resonances(model | {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]})
+    assert iswap_resonances(model | UPWARDS) == []
+
+
+@pytest.mark.parametrize("native", ["CZ", "iSWAP"])
+@pytest.mark.parametrize("sweep,gate_amplitude", [(None, None), ((0.1, 0.3), 0.2)])
+def test_plot_without_interaction_points(native, sweep, gate_amplitude):
+    model = MODEL | UPWARDS
+    if native == "iSWAP":
+        model = {k: v for k, v in model.items() if not k.endswith("_eta")}
+    fig = plot_two_qubits_state_energies(model, native, gate_amplitude, sweep)
+    names = [trace.name for trace in fig.data]
+    # the energy levels are plotted anyway, without interaction points
+    states = ["|01⟩", "|10⟩"] if native == "iSWAP" else ["|11⟩", "|02⟩", "|20⟩"]
+    assert all(state in names for state in states)
+    assert not any("interaction points" in n or "Optimal" in n for n in names)
+    assert "no interaction point found" in fig.layout.title.text
+    # around the sweet spot, covering the sweep if any
+    a, b, _ = model["flux_coefficients"]
+    amplitudes = fig.data[0].x
+    assert np.mean([amplitudes[0], amplitudes[-1]]) == pytest.approx(-b / (2 * a))
+    if sweep is not None:
+        assert amplitudes[0] <= min(sweep) and max(sweep) <= amplitudes[-1]
+
+
+@pytest.mark.parametrize("native", ["CZ", "iSWAP"])
+def test_plot_with_interaction_points(native):
+    model = MODEL
+    if native == "iSWAP":
+        model = {k: v for k, v in model.items() if not k.endswith("_eta")}
+    fig = plot_two_qubits_state_energies(model, native)
+    names = [trace.name for trace in fig.data]
+    assert any("interaction points" in n for n in names)
+    assert any(n.startswith("Optimal operating point") for n in names)
+    assert "no interaction point found" not in fig.layout.title.text
 
 
 @pytest.mark.parametrize("native", ["CZ", "iSWAP"])
 def test_interaction_models(platform, native):
     model = two_qubit_interaction_model(platform, (0, 1), native)
-    # without a sweep, the optimal operating point selects the CZ state
     models = interaction_models(platform, [(0, 1)], native)
     assert list(models) == [(0, 1)]
     assert models[(0, 1)]["amplitude_sweep"] is None
-    if native == "CZ":
-        assert models[(0, 1)]["state2_qubit"] in (0, 1)
-    else:
-        assert "state2_qubit" not in models[(0, 1)]
-    # the sweep the model is evaluated against is stored with the model, as given:
+    # the models are only plotted: nothing selects the pulse sequence
+    assert "state2_qubit" not in models[(0, 1)]
+    # the sweep shaded in the plot is stored with the model, as given:
     # the plot takes its minimum and maximum
     models = interaction_models(platform, [(0, 1)], native, (0.35, 0.15, -0.01))
     assert tuple(models[(0, 1)]["amplitude_sweep"]) == (0.35, 0.15)
     assert {k: models[(0, 1)][k] for k in model} == model
+
+
+@pytest.mark.parametrize("native", ["CZ", "iSWAP"])
+def test_interaction_models_missing_calibration(platform, native, monkeypatch, caplog):
+    def missing(*args):
+        raise ValueError("Calibration data not available.")
+
+    monkeypatch.setattr(interaction_analysis, "two_qubit_interaction_model", missing)
+    # the pair is left out of the report, but its chevron is still acquired
+    with caplog.at_level(logging.WARNING, logger="qibocal"):
+        assert interaction_models(platform, [(0, 1)], native) == {}
+    assert "Calibration data not available" in caplog.text
+    # when the energy levels analysis is the only output, it raises instead
+    with pytest.raises(ValueError, match="cannot be computed"):
+        interaction_models(platform, [(0, 1)], native, strict=True)
