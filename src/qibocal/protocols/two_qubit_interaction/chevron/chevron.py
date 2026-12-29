@@ -113,13 +113,13 @@ class ChevronData(Data):
     """Swept durations [ns]."""
     nshots: int
     """Shots per point, which set the binomial noise of the probabilities."""
+    frequency_order: dict[QubitPairId, QubitPairId]
+    """Lower- and higher-frequency qubit of each pair."""
     interaction_model: dict[QubitPairId, dict] = field(default_factory=dict)
     """Calibration values entering the meaningful parameters for the interaction.
 
     It differs from iSWAP and CZ.
     """
-    frequency_order: dict[QubitPairId, QubitPairId] = field(default_factory=dict)
-    """Lower- and higher-frequency qubit of each pair."""
     data: dict[QubitPairId, np.ndarray] = field(default_factory=dict)
     """Populations of the lower- and of the higher-frequency qubit, for each pair."""
     label: str | None = None
