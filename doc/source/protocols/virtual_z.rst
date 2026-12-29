@@ -2,7 +2,8 @@ Virtual Z
 =========
 
 The protocol applies the CZ gate once and measures conditional oscillations while
-sweeping the virtual Z phase.
+sweeping the virtual Z phase. See :ref:`two-qubit-gate-conventions` for how the gate
+is stored in the platform.
 
 Parameters
 ^^^^^^^^^^

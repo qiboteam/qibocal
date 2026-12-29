@@ -220,20 +220,25 @@ def readout_fidelity(fidelity: float, platform: Platform, qubit: QubitId):
 
 
 def virtual_phases(
-    phases: dict[QubitId, float], native: str, platform: Platform, pair: QubitPairId
+    phases: dict[QubitPairId, float], native: str, platform: Platform, pair: QubitPairId
 ):
-    native_sequence = two_qubit_native(platform, pair, native)
-    new_native = PulseSequence()
-    if len(native_sequence) > 1:
-        new_native.append(native_sequence[0])
-    else:  # pragma: no cover
-        new_native = native_sequence
-    for qubit, phase in phases.items():
-        if set(qubit) == set(pair):
-            new_native.append((platform.qubits[qubit[0]].drive, VirtualZ(phase=phase)))
+    """Replace the virtual Z phases of ``pair``, keeping the other pulses of ``native``.
+
+    ``phases`` is keyed by the corrected qubit, followed by the other one of its pair.
+    """
+    a, b = pair
+    drive_a, drive_b = platform.qubits[a].drive, platform.qubits[b].drive
+    assert drive_a is not None and drive_b is not None
+    new_phases = {drive_a: phases[a, b], drive_b: phases[b, a]}
+    other_pulses = [
+        (ch, pulse)
+        for ch, pulse in two_qubit_native(platform, pair, native)
+        if not (isinstance(pulse, VirtualZ) and ch in new_phases)
+    ]
+    virtual_zs = [(ch, VirtualZ(phase=phase)) for ch, phase in new_phases.items()]
 
     path = f"native_gates.two_qubit.{_dump_pair(native_pair(pair, native))}.{native}"
-    platform.update({path: new_native})
+    platform.update({path: PulseSequence(other_pulses + virtual_zs)})
 
 
 def cz_flux_path(pair: QubitPairId) -> str:

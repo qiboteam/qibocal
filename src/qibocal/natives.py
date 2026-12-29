@@ -1,4 +1,9 @@
-"""Conventions for the two-qubit natives calibrated by qibocal."""
+"""Conventions for the two-qubit natives calibrated by qibocal.
+
+The first element of a flux-activated native, e.g. CZ or iSWAP, is the pulse activating
+the interaction. The others, e.g. virtual Z phases or pulses parking other qubits, can
+follow in any order.
+"""
 
 from qibolab import Platform
 from qibolab._core.native import Native

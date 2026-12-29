@@ -47,11 +47,7 @@ def _pair_sequence(
     raw_flux_sequence = two_qubit_native(
         platform, ordered_pair, native
     ).create_sequence()
-    flux_channel, flux_pulse = next(
-        (ch, pulse)
-        for ch, pulse in raw_flux_sequence
-        if ch == platform.qubits[ordered_pair[1]].flux
-    )
+    flux_channel, flux_pulse = raw_flux_sequence[0]
 
     if duration_max is not None:
         flux_pulse = replace(flux_pulse, duration=duration_max)
