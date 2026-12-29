@@ -359,7 +359,6 @@ def plot_two_qubits_state_energies(
         xaxis_title="Flux pulse amplitude [a.u.]",
         yaxis_title="Energy / h [GHz]",
         showlegend=True,
-        margin={"b": 130},
         height=600,
     )
     return fig
