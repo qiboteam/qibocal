@@ -635,7 +635,7 @@ actions:
     operation: chevron
     targets: [[0, 1]]
     parameters:
-      amplitude: [0.1, 0.6, 0.01]
+      amplitude: [0.15, 0.35, 0.01]
       duration: [10, 50, 1]
       native: CZ
       nshots: 1000
@@ -645,8 +645,8 @@ actions:
     operation: chevron_signal
     targets: [[0, 1]]
     parameters:
-      amplitude_min: 0.1
-      amplitude_max: 0.6
+      amplitude_min: 0.15
+      amplitude_max: 0.35
       amplitude_step: 0.01
       duration_min: 10
       duration_max: 50
