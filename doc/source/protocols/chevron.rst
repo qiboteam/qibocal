@@ -104,7 +104,7 @@ We can repeat the same run with CZ gate and also executing the pulse sequence by
       operation: chevron
       targets: [[2,4]]
       parameters:
-        native:CZ
+        native: CZ
         amplitude: [0.245, 0.285, 0.0005]
         duration: [8, 100, 2]
         relaxation_time: 50000

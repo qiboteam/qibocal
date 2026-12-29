@@ -75,7 +75,9 @@ def two_qubit_interaction_model(
     if native == "CZ":
         high_eta, low_eta = high.anharmonicity, low.anharmonicity
         if np.any(np.isclose([high_eta, low_eta], 0)):
-            raise ValueError("Qubits must have frequency 1-2 defined.")
+            raise ValueError(
+                "Qubits must have frequency 0-1 and frequency 1-2 defined."
+            )
         model |= {"high_eta": high.anharmonicity, "low_eta": low.anharmonicity}
 
     return model
