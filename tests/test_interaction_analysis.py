@@ -7,7 +7,6 @@ import pytest
 
 from qibocal.protocols.two_qubit_interaction.chevron import interaction_analysis
 from qibocal.protocols.two_qubit_interaction.chevron.interaction_analysis import (
-    cz_optimal_operating_point,
     cz_resonances,
     interaction_models,
     iswap_resonances,
@@ -56,11 +55,11 @@ def test_interaction_model(platform):
 def test_cz_resonances():
     resonances = cz_resonances(MODEL)
     np.testing.assert_allclose(
-        resonances["02"],
+        sorted(resonances["02"]),
         expected_roots(MODEL, MODEL["low_f01"] - MODEL["high_eta"]),
     )
     np.testing.assert_allclose(
-        resonances["20"],
+        sorted(resonances["20"]),
         expected_roots(MODEL, MODEL["low_f01"] + MODEL["low_eta"]),
     )
 
@@ -92,21 +91,14 @@ UPWARDS = {"flux_coefficients": [2.0e9, 0.1e9, 0.001e9]}
 def test_cz_resonances_missing_11_20():
     # only plotted: a missing interaction point is not an error
     assert cz_resonances(MODEL | UPWARDS) == {"02": [], "20": []}
-    assert cz_optimal_operating_point(cz_resonances(MODEL | UPWARDS)) is None
-
-
-def test_cz_optimal_operating_point():
-    resonances = cz_resonances(MODEL)
-    state, amplitude = cz_optimal_operating_point(resonances)
-    assert state == "02"
-    assert amplitude == min(resonances["02"], key=abs)
-    assert all(abs(amplitude) <= abs(r) for roots in resonances.values() for r in roots)
 
 
 def test_iswap_resonances():
     model = {k: v for k, v in MODEL.items() if not k.endswith("_eta")}
     resonances = iswap_resonances(model)
-    np.testing.assert_allclose(resonances, expected_roots(model, model["low_f01"]))
+    np.testing.assert_allclose(
+        sorted(resonances), expected_roots(model, model["low_f01"])
+    )
     # E_01 = E_10 at both interaction points, symmetric around the sweet spot
     for x in resonances:
         assert high_frequency(model, x) == pytest.approx(model["low_f01"])
@@ -130,7 +122,7 @@ def test_plot_without_interaction_points(native, sweep, gate_amplitude):
     # the energy levels are plotted anyway, without interaction points
     states = ["|01⟩", "|10⟩"] if native == "iSWAP" else ["|11⟩", "|02⟩", "|20⟩"]
     assert all(state in names for state in states)
-    assert not any("interaction points" in n or "Optimal" in n for n in names)
+    assert not any("interaction points" in n for n in names)
     assert "no interaction point found" in fig.layout.title.text
     # around the sweet spot, covering the sweep if any
     a, b, _ = model["flux_coefficients"]
@@ -148,7 +140,6 @@ def test_plot_with_interaction_points(native):
     fig = plot_two_qubits_state_energies(model, native)
     names = [trace.name for trace in fig.data]
     assert any("interaction points" in n for n in names)
-    assert any(n.startswith("Optimal operating point") for n in names)
     assert "no interaction point found" not in fig.layout.title.text
 
 

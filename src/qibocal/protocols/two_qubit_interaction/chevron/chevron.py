@@ -58,8 +58,8 @@ class ChevronParameters(Parameters):
     energy_levels_analysis_only: bool = False
     """Run only the energy levels analysis without acquisition.
 
-    The report shows the energies of the interacting states and the suggested
-    operating point, for both CZ and iSWAP.
+    The report shows the energies of the interacting states and their interaction
+    points, for both CZ and iSWAP.
     """
 
     def amplitude_range(self) -> Range | None:
@@ -93,8 +93,14 @@ class ChevronResults(Results):
     """Gate duration [ns], the first return for CZ and the first exchange for iSWAP."""
     amplitude: dict[QubitPairId, float] = field(default_factory=dict)
     """Resonance flux amplitude."""
+    energy_levels_analysis_only: bool = False
+    """No chevron was acquired, hence no fit is expected."""
 
     def __contains__(self, key):
+        # without acquisition there is no fit to fail: the report shows the energy
+        # levels analysis only, without an error message
+        if self.energy_levels_analysis_only:
+            return True
         # results are stored under the frequency-ordered pair, the report may ask for
         # the pair in runcard order
         return super().__contains__(key) or super().__contains__(tuple(key)[::-1])
@@ -241,7 +247,13 @@ def _fit(data: ChevronData) -> ChevronResults:
             )
         except Exception as e:
             log.warning(f"Chevron fit failed for pair {pair} due to {e}")
-    return ChevronResults(native=data.native, amplitude=amplitude, duration=duration)
+    return ChevronResults(
+        native=data.native,
+        amplitude=amplitude,
+        duration=duration,
+        # the sweep is only missing when the energy levels analysis is the only output
+        energy_levels_analysis_only=data.amplitude is None,
+    )
 
 
 def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):

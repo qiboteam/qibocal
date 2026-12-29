@@ -8,9 +8,19 @@ from qibocal.auto.operation import QubitPairId
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
 from qibocal.protocols.two_qubit_interaction.utils import order_pair
-from qibocal.protocols.utils import Range, solve_quadratic
+from qibocal.protocols.utils import Range
 
 __all__ = []
+
+
+def real_roots(a: float, b: float, c: float) -> list[float]:
+    """Real roots of ``a x^2 + b x + c = 0``, in no particular order.
+
+    The roots are only plotted: complex ones, i.e. no interaction point, are
+    dropped.
+    """
+    roots = np.roots([a, b, c])
+    return roots[np.isreal(roots)].tolist()
 
 
 def two_qubit_interaction_model(
@@ -79,20 +89,20 @@ def two_qubit_interaction_model(
 def cz_resonances(model: dict) -> dict[str, list[float]]:
     """Flux amplitudes of the 11-02 and 11-20 resonances.
 
-    ``model`` is the energy model of :func:`two_qubit_interaction_model`. The high frequency qubit
-    follows ``f_high(x) = f01_high + a x^2 + b x + c``, with all frequencies in
-    Hz, so that
+    ``model`` is the energy model of :func:`two_qubit_interaction_model`.
+    The high frequency qubit follows ``f_high(x) = f01_high + a x^2 + b x + c``,
+    with all frequencies in Hz, so that
 
         E_11(x) = f_high(x) + f01_low
         E_02(x) = 2 f_high(x) + eta_high
         E_20    = 2 f01_low + eta_low
 
-    Both resonance conditions reduce to a quadratic in ``x`` that is solved in closed form.
+    Both resonance conditions reduce to a quadratic in ``x``.
 
     Physically ``|11>`` always meets ``|20>``, since it starts above it and the high
-    frequency qubit is fluxed down, while ``|11>`` and ``|02>`` may not cross. Either
-    list is empty when no solution is found, e.g. with stale calibration values: the
-    energy levels are still plotted.
+    frequency qubit is fluxed down, while ``|11>`` and ``|02>`` may not cross.
+    Either list is empty when no solution is found, e.g. with stale calibration
+    values: the energy levels are still plotted.
     """
     # flux coefficients are in Hz, as the frequencies
     a, b, c = model["flux_coefficients"]
@@ -101,24 +111,17 @@ def cz_resonances(model: dict) -> dict[str, list[float]]:
     # If Omega(high)_12 < Omega(low)_01, the 11 and 02 levels never cross
     # as flux is varied, and the 11-20 crossing is the only one.
     # In fact, since Omega(20) = 2 * Omega(low)_01 + anharm(low)
-    # and Omega(11) = Omega(low)_01 + Omega(high)_01, but Omega(high)_12 < Omega(low)_01 so for
-    # transmons (negative anharmonicity), then is also true that
+    # and Omega(11) = Omega(low)_01 + Omega(high)_01, but
+    # Omega(high)_12 < Omega(low)_01 so for transmons (negative anharmonicity),
+    # then is also true that
     # Omega(high)_01 > Omega(low)_01 + anharm(low).
     resonances = {
         # E_11 = E_02  <=>  f_high(x) = f01_low - eta_high
-        "02": solve_quadratic(a, b, offset - (model["low_f01"] - model["high_eta"])),
+        "02": real_roots(a, b, offset - (model["low_f01"] - model["high_eta"])),
         # E_11 = E_20  <=>  f_high(x) = f01_low + eta_low
-        "20": solve_quadratic(a, b, offset - (model["low_f01"] + model["low_eta"])),
+        "20": real_roots(a, b, offset - (model["low_f01"] + model["low_eta"])),
     }
     return resonances
-
-
-def cz_optimal_operating_point(
-    resonances: dict[str, list[float]],
-) -> tuple[str, float] | None:
-    """Interaction point with the smallest flux amplitude modulus, if any."""
-    points = [(state, root) for state, roots in resonances.items() for root in roots]
-    return min(points, key=lambda point: abs(point[1]), default=None)
 
 
 def interaction_models(
@@ -179,7 +182,7 @@ def iswap_resonances(model: dict) -> list[float]:
         E_10    = f01_low
 
     The resonance condition ``f_high(x) = f01_low`` is the intersection of the
-    parabola with a horizontal line, solved in closed form. Since the high
+    parabola with a horizontal line. Since the high
     frequency qubit starts above the low frequency one, and is fluxed down
     moving away from its sweet spot, there are physically two interaction points,
     symmetric around the sweet spot. The list is empty when no solution is found,
@@ -188,7 +191,7 @@ def iswap_resonances(model: dict) -> list[float]:
     # flux coefficients are in Hz, as the frequencies
     a, b, c = model["flux_coefficients"]
     # E_01 = E_10  <=>  f_high(x) = f01_low
-    return solve_quadratic(a, b, c + model["high_f01"] - model["low_f01"])
+    return real_roots(a, b, c + model["high_f01"] - model["low_f01"])
 
 
 #########################
@@ -212,13 +215,12 @@ def plot_two_qubits_state_energies(
 
     The plot is centred on the sweet spot of the high frequency qubit and extends
     past the farthest interaction point by a 10% margin of its distance. The
-    interaction points are shown grouped by the interacting states, and the one
-    with the smallest amplitude is marked as the optimal operating point. Without
+    interaction points are shown grouped by the interacting states. Without
     interaction points, e.g. with stale calibration values, the energies are still
     plotted, over the swept and fitted amplitudes or else over
     ``DEFAULT_AMPLITUDE_HALF_WIDTH``, and the title reports it. If
     given, ``gate_amplitude`` is marked as well, e.g. to compare the fitted
-    chevron amplitude with the suggested one, and ``amplitude_sweep`` (minimum
+    chevron amplitude with the interaction points, and ``amplitude_sweep`` (minimum
     and maximum swept amplitudes) is shaded, extending the plotted range to
     include it.
     """
@@ -230,10 +232,8 @@ def plot_two_qubits_state_energies(
 
     if native == "iSWAP":
         resonances = iswap_resonances(model)
-        optimal = min(resonances, key=abs, default=None)
         # interaction points grouped by the pair of interacting states
         interactions = {"01-10": resonances} if resonances else {}
-        optimal_interaction = "01-10"
 
         def energy_01(x):
             return high_frequency(np.asarray(x))
@@ -243,15 +243,10 @@ def plot_two_qubits_state_energies(
     else:
         resonances_dict = cz_resonances(model)
         resonances = [root for roots in resonances_dict.values() for root in roots]
-        optimal_point = cz_optimal_operating_point(resonances_dict)
-        optimal = None if optimal_point is None else optimal_point[1]
         # interaction points grouped by the state interacting with |11>
         interactions = {
             f"11-{state}": roots for state, roots in resonances_dict.items() if roots
         }
-        optimal_interaction = (
-            None if optimal_point is None else f"11-{optimal_point[0]}"
-        )
 
         def energy_11(x):
             return high_frequency(np.asarray(x)) + low_f01
@@ -312,25 +307,6 @@ def plot_two_qubits_state_energies(
                 hovertemplate=(
                     f"{states}<br>amplitude: %{{x:.4f}}<br>"
                     "E / h: %{y:.4f} GHz<extra></extra>"
-                ),
-            )
-        )
-    if optimal is not None:
-        fig.add_trace(
-            go.Scatter(
-                x=[optimal],
-                y=energy_func([optimal]) * scipy.constants.nano,
-                mode="markers",
-                marker={
-                    "size": 18,
-                    "symbol": "circle-open",
-                    "line": {"width": 3},
-                    "color": "black",
-                },
-                name=f"Optimal operating point ({optimal_interaction})",
-                hovertemplate=(
-                    f"Optimal operating point, {optimal_interaction}<br>"
-                    "amplitude: %{x:.4f}<br>E / h: %{y:.4f} GHz<extra></extra>"
                 ),
             )
         )
