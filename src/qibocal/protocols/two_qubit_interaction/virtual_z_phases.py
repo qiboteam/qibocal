@@ -121,7 +121,8 @@ def create_sequence(
     The sequence includes:
     - A preliminary RX90 pulse on the `target_qubit`.
     - An optional X pulse on the `control_qubit` based on the `setup` type.
-    - A flux pulse implementing the two-qubit native gate.
+    - The two-qubit native gate, e.g. with its parking pulses, but without its virtual
+      Z phases. `flux_pulse` replaces the pulse activating the interaction.
     - A delay of duration `dt` before the final X90 pulse on the target qubit.
     - Measurement pulses.
     It is possible to specify the maximum duration for the flux pulses with the
@@ -144,10 +145,10 @@ def create_sequence(
         assert control_natives.RX is not None
         sequence += control_natives.RX()
 
-    # CZ
-    flux_channel, cz_pulse = two_qubit_native(
+    # CZ, without its virtual Z phases
+    (flux_channel, cz_pulse), *others = two_qubit_native(
         platform, (target_qubit, control_qubit), "CZ"
-    )[0]
+    ).create_sequence()
     if flux_pulse is None:
         assert isinstance(cz_pulse, Pulse), "Flux pulse must be a Pulse object."
         flux_pulse = cz_pulse
@@ -155,13 +156,12 @@ def create_sequence(
     if flux_pulse_max_duration is not None:
         flux_pulse = replace(flux_pulse, duration=flux_pulse_max_duration)
 
-    sequence |= PulseSequence(
-        [
-            (flux_channel, Delay(duration=dt)),
-            (flux_channel, flux_pulse),
-            (flux_channel, Delay(duration=dt)),
-        ]
-    )
+    sequence |= [(flux_channel, Delay(duration=dt))]
+    sequence |= [
+        (flux_channel, flux_pulse),
+        *((ch, pulse) for ch, pulse in others if not isinstance(pulse, VirtualZ)),
+    ]
+    sequence |= [(flux_channel, Delay(duration=dt))]
 
     vz = VirtualZ(phase=vzphase)
     sequence.append((platform.qubits[target_qubit].drive, vz))
