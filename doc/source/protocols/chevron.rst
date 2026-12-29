@@ -93,7 +93,7 @@ The expected output is the following:
 .. image:: 2q_interaction_analysis_iswap.png
 
 The plot is centred on the sweet spot of the higher-frequency qubit and covers all the interaction points, independently of the sweep, while the swept amplitudes are shaded.
-For both gates the interaction point with the smallest :math:`|A|` is suggested as the optimal operating point and it's compared with the fitted gate amplitude if present.
+If present, the fitted gate amplitude is marked as well, to compare it with the interaction points.
 Setting ``energy_levels_analysis_only: true`` performs only this analysis, without any acquisition, for example to choose the amplitude sweep of a following chevron.
 
 We can repeat the same run with CZ gate and also executing the pulse sequence by keeping `energy_levels_analysis_only=False` (default value):
