@@ -94,7 +94,10 @@ class ChevronResults(Results):
     amplitude: dict[QubitPairId, float] = field(default_factory=dict)
     """Resonance flux amplitude."""
     energy_levels_analysis_only: bool = False
-    """No chevron was acquired, hence no fit is expected."""
+    """Whether only the energy levels analysis was performed.
+
+    If so, no chevron was acquired, and no fit is expected.
+    """
 
     def __contains__(self, key):
         # without acquisition there is no fit to fail: the report shows the energy
