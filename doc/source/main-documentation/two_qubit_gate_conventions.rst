@@ -9,9 +9,12 @@ platform ``parameters.json``, and update it there, following the conventions bel
 Pair
 ----
 
-``CZ`` and ``iSWAP`` are symmetric, so they are stored only once per pair, with the qubit
-ids sorted: ``"0-2"``, not ``"2-0"``. Integer ids come before string ones. All other
-natives are stored in their direction.
+``CZ`` and ``iSWAP`` are symmetric, so they are stored only once per pair, with the
+qubit ids sorted: ``"0-2"``, not ``"2-0"``. Integer ids come before string ones. All
+other natives are stored in their direction.
+
+The pairs in the ``two_qubits`` section of ``calibration.json`` are sorted in the same
+way.
 
 Order of the pulses
 -------------------

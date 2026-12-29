@@ -16,7 +16,7 @@ from qibolab import (
 
 from qibocal.auto.operation import QubitId, QubitPairId
 from qibocal.calibration.calibration import TwoQubitCalibration
-from qibocal.natives import native_pair, two_qubit_native
+from qibocal.natives import canonical, native_pair, two_qubit_native
 
 if TYPE_CHECKING:
     from qibocal.calibration import CalibrationPlatform
@@ -337,7 +337,9 @@ def readout_coupling(g: float, platform: Platform, qubit: QubitId):
 
 
 def pair_coupling(g: list[float], platform: Platform, pair: QubitPairId):
-    platform.calibration.two_qubits.setdefault(pair, TwoQubitCalibration()).coupling = g
+    platform.calibration.two_qubits.setdefault(
+        canonical(pair), TwoQubitCalibration()
+    ).coupling = g
 
 
 def kernel(kernel: np.ndarray, platform: Platform, qubit: QubitId):

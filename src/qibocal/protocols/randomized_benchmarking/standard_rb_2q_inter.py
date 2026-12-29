@@ -5,6 +5,7 @@ import plotly.graph_objects as go
 
 from qibocal.auto.operation import Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
+from qibocal.natives import canonical
 from qibocal.protocols.randomized_benchmarking.standard_rb import survival_figure
 from qibocal.protocols.randomized_benchmarking.standard_rb_2q import (
     StandardRB2QParameters,
@@ -55,10 +56,11 @@ def _acquisition(
     data = twoq_rb_acquisition(params, platform, targets, interleave=params.interleave)
     fidelity = {}
     for target in targets:
-        assert target in platform.calibration.two_qubits, (
+        pair = canonical(target)
+        assert pair in platform.calibration.two_qubits, (
             "Pair not calibrated, run standard 2q rb before interleaved version"
         )
-        fidelity[target] = platform.calibration.two_qubits[target].rb_fidelity
+        fidelity[target] = platform.calibration.two_qubits[pair].rb_fidelity
     data.fidelity = fidelity
     return data
 
@@ -149,7 +151,7 @@ def _update(
     """Write cz fidelity in calibration."""
     # TODO: shall we use the gate fidelity or the pulse fidelity
     target = tuple(target)
-    platform.calibration.two_qubits[target].cz_fidelity = tuple(
+    platform.calibration.two_qubits[canonical(target)].cz_fidelity = tuple(
         results.fidelity_cz[target]
     )
 
