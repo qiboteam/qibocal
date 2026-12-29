@@ -50,7 +50,7 @@ class CouplerChevronAmplitudeParameters(Parameters):
     """Flux pulse amplitudes of the high frequency qubit."""
     coupler_amplitude: RangeLike
     """Coupler flux pulse amplitudes."""
-    duration: float | None = None
+    duration: float | None
     """Interaction (gate) time [ns] of both flux pulses, kept fixed.
 
     If ``None``, the duration of the flux pulse of the high frequency qubit in the
