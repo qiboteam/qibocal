@@ -418,8 +418,6 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
 def _update(
     results: VirtualZPhasesResults, platform: CalibrationPlatform, target: QubitPairId
 ):
-    # FIXME: quick fix for qubit order
-    target = tuple(sorted(target))
     update.virtual_phases(results.virtual_phase, results.native, platform, target)
 
 
