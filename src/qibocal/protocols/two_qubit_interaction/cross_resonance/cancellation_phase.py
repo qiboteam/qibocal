@@ -395,8 +395,6 @@ def _update(
     # here is updated the full CNOT Pulse Sequence, which is composed by a CR sequence followe by a X_pi/2 and Z_(-pi/2) rotations on
     # target and control qubit respectively
 
-    target = target[::-1] if target not in results.cancellation_pulse_phases else target
-
     # now no check is needed since the acquisition was executed correctly,
     # which means we have all parameters defined.
     cr_pulse, canc_pulse = cross_resonance_pulses(platform, target[0], target[1])

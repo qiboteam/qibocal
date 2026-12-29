@@ -10,7 +10,7 @@ from qibolab._core.pulses.envelope import Snz
 from qibocal import update
 from qibocal.auto.operation import Data, Parameters, Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
-from qibocal.natives import two_qubit_native
+from qibocal.natives import canonical, two_qubit_native
 
 from ..flux_dependence.cryoscope import to_samples
 from ..utils import table_dict, table_html
@@ -77,8 +77,6 @@ class SNZIdlingResults(SNZFinetuningResults):
 class SNZIdlingData(Data):
     sampling_rate: float = 1
     """Sampling rate of devices."""
-    _sorted_pairs: list[QubitPairId] = field(default_factory=dict)
-    """List of sorted pairs."""
     thetas: list = field(default_factory=list)
     """Angles swept."""
     amplitudes: list = field(default_factory=list)
@@ -86,23 +84,13 @@ class SNZIdlingData(Data):
     t_idles: list = field(default_factory=list)
     """Idling times swept [ns]."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
+    """Raw data, for each (lower-frequency qubit, higher-frequency qubit, setup)."""
     tp: float | None = None
     """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     b_amplitude: float | None = None
     """SNZ B amplitude."""
     padding_duration: float = 0
     """Duration of the zero padding added before and after the SNZ pulse [ns]."""
-
-    @property
-    def sorted_pairs(self) -> list:
-        return [
-            pair if isinstance(pair, tuple) else tuple(pair)
-            for pair in self._sorted_pairs
-        ]
-
-    @sorted_pairs.setter
-    def sorted_pairs(self, value):
-        self._sorted_pairs = value
 
     def parse(self, i, j) -> dict:
         return {
@@ -126,7 +114,6 @@ def _aquisition(
     """
     data = SNZIdlingData(
         sampling_rate=platform.sampling_rate,
-        _sorted_pairs=[order_pair(pair, platform) for pair in targets],
         thetas=params.theta_range.tolist(),
         amplitudes=params.amplitude_range.tolist(),
         t_idles=params.t_idle_range.tolist(),
@@ -135,12 +122,10 @@ def _aquisition(
         padding_duration=params.padding_duration,
     )
     padding = to_samples(params.padding_duration, platform.sampling_rate)
-    for ordered_pair in data.sorted_pairs:
-        target_vz = ordered_pair[0]
-        other_qubit_vz = ordered_pair[1]
-
+    for pair in targets:
+        target_vz, other_qubit_vz = order_pair(pair, platform)
         # Find CZ flux pulse
-        cz_sequence = two_qubit_native(platform, ordered_pair, "CZ").create_sequence()
+        cz_sequence = two_qubit_native(platform, pair, "CZ").create_sequence()
         flux_channel, _ = cz_sequence[0]
         flux_pulses = list(cz_sequence.channel(flux_channel))
         assert len(flux_pulses) == 1, "Only 1 flux pulse is supported"
@@ -173,7 +158,7 @@ def _aquisition(
                     setup,
                     target_vz,
                     other_qubit_vz,
-                    ordered_pair,
+                    pair,
                     dt=0,
                     flux_pulse=flux_pulse,
                 )
@@ -236,8 +221,8 @@ def _fit(
     leakages = {}
     best_amplitude, best_t_idle = {}, {}
     best_leakage, best_angle = {}, {}
-    for pair in data.sorted_pairs:
-        _pair = tuple(pair)
+    for pair in data.pairs:
+        _pair = canonical(pair)
         angles[_pair], leakages[_pair], virtual_phases[_pair] = [], [], []
         (
             fitted_parameters[_pair[0], _pair[1], "I"],
@@ -248,8 +233,9 @@ def _fit(
             for j in range(len(data.t_idles)):
                 new_fitted_parameter, new_phases, new_angle, new_leak = fit_virtualz(
                     data.parse(i, j),
-                    _pair,
+                    pair,
                     thetas=data.thetas,
+                    key=_pair,
                 )
                 angles[_pair].append(new_angle[_pair])
                 leakages[_pair].append(new_leak[_pair])
@@ -297,8 +283,7 @@ def _plot(
 ):
     """Plot routine for OptimizeTwoQubitGate."""
     fitting_report = ""
-    if target not in data.sorted_pairs:
-        target = (target[1], target[0])
+    target = canonical(target)
     fig = make_subplots(
         rows=1,
         cols=2,
@@ -428,8 +413,7 @@ def _update(
     results: SNZIdlingResults, platform: CalibrationPlatform, target: QubitPairId
 ):
     path = update.cz_flux_path(target)
-    if target not in results.best_amplitude:
-        target = (target[1], target[0])
+    target = canonical(target)
     if target not in results.best_amplitude:
         return  # no point close enough to a CZ was found
     t_idle = results.best_t_idle[target]  # ns

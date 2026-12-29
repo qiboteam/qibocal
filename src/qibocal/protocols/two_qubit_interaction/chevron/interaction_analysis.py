@@ -133,7 +133,7 @@ def interaction_models(
     amplitude_range: Range | None = None,
     strict: bool = False,
 ) -> dict[QubitPairId, dict]:
-    """Energy models of the frequency ordered ``pairs``, for the report.
+    """Energy models of the ``pairs``, for the report.
 
     Returns the model of each pair, see :func:`two_qubit_interaction_model`, with
     the ``"amplitude_sweep"`` (minimum and maximum) to shade in the plot, or

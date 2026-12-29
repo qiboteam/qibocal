@@ -7,6 +7,7 @@ from qibolab import AcquisitionType, AveragingMode
 
 from qibocal.auto.operation import Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
+from qibocal.natives import canonical
 from qibocal.result import magnitude
 
 from ...utils import minmax_scaling, readout_frequency
@@ -65,12 +66,14 @@ def _aquisition(
         amplitude=amplitude,
         duration=duration,
         nshots=params.nshots,
+        frequency_order={
+            canonical(pair): order_pair(pair, platform) for pair in targets
+        },
     )
-    data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
     # energy levels analysis, only shown in the report
     data.interaction_model = interaction.interaction_models(
         platform,
-        data.sorted_pairs,
+        list(data.frequency_order),
         params.native,
         amplitude_range=amplitude,
         strict=params.energy_levels_analysis_only,
@@ -81,7 +84,7 @@ def _aquisition(
     assert amplitude and duration
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
-        ordered_pairs=data.sorted_pairs,
+        ordered_pairs=list(data.frequency_order.values()),
         amplitude=amplitude,
         duration=duration,
         parking=params.parking,
@@ -92,7 +95,7 @@ def _aquisition(
 
     updates = {
         platform.qubits[q].probe: {"frequency": readout_frequency(q, platform)}
-        for pair in data.sorted_pairs
+        for pair in data.frequency_order
         for q in pair
     }
 
@@ -106,11 +109,11 @@ def _aquisition(
         averaging_mode=AveragingMode.CYCLIC,
     )
 
-    for pair in data.sorted_pairs:
-        data.data[pair[0], pair[1]] = np.stack(
+    for pair, ordered_pair in data.frequency_order.items():
+        data.data[pair] = np.stack(
             [
                 minmax_scaling(magnitude(results[ro_id]), axis=None)
-                for ro_id in readout_ids[pair]
+                for ro_id in readout_ids[ordered_pair]
             ]
         )
 

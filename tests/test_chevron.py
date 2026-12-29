@@ -11,6 +11,7 @@ from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
     ChevronData,
     ChevronResults,
     _fit,
+    _update,
 )
 from qibocal.protocols.two_qubit_interaction.chevron.utils import (
     chevron_sequence,
@@ -27,6 +28,17 @@ def test_chevron_fit():
     pair = (2, 4)
     assert fitted.amplitude[pair] == approx_for_regression(expected.amplitude[pair])
     assert fitted.duration[pair] == approx_for_regression(expected.duration[pair])
+
+
+@pytest.mark.parametrize("target", [(0, 1), (1, 0)])
+def test_chevron_update(platform, target):
+    _update(
+        ChevronResults(native="CZ", amplitude={(0, 1): 0.3}, duration={(0, 1): 32.0}),
+        platform,
+        target,
+    )
+    _, pulse = platform.natives.two_qubit[0, 1]["CZ"][0]
+    assert (pulse.amplitude, pulse.duration) == (0.3, 32.0)
 
 
 def chevron(duration, amplitude, amplitude0, slope, g):
