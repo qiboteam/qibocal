@@ -1,33 +1,35 @@
 """Qubit-pair avoided crossings under a qubit flux pulse.
 
-Experiment
-    A long spectroscopy pulse on the lower-frequency qubit plays together with a
-    flux pulse on the higher-frequency qubit, then both qubits are read out.
-    The flux pulse amplitude (the *bias*, applied on top of the DC offset) and
-    the spectroscopy drive frequency are swept.
+A long spectroscopy pulse on the lower-frequency qubit plays together with a
+flux pulse on the higher-frequency qubit, then both qubits are read out.
+The flux pulse amplitude (the *bias*, applied on top of the DC offset) and
+the spectroscopy drive frequency are swept.
 
 Physics
-    While the fluxed qubit is far detuned, the driven qubit line is flat. Where its
-    frequency ``f_c(x)`` crosses the driven qubit frequency ``fq``, they hybridise with coupling
-    ``g``; with ``dx = x - xc`` and ``sc = f_c'(xc)`` the bare fluxed-qubit slope, the two
-    eigenbranches are
+    Flux crosstalk from the fluxed qubit's line also tunes the driven qubit, so its
+    bare line is not flat but ``f_d(x) = fq + k*dx``, with ``dx = x - xc`` and ``k``
+    the crosstalk slope. Where the fluxed-qubit frequency ``f_c(x)`` crosses it, they
+    hybridise with coupling ``g``; with ``sc = f_c'(xc)`` the bare fluxed-qubit slope
+    and ``r = sc - k`` the slope of their detuning, the two eigenbranches are
 
-        f(x) = fq + sc*dx/2 + s*sqrt((sc*dx/2)**2 + g**2),   s = +1 or -1.
+        f(x) = fq + (sc + k)*dx/2 + s*sqrt((r*dx/2)**2 + g**2),   s = +1 or -1.
 
-    The bright, qubit-like line follows ``s = -sign(sc*dx)``: it jumps by about
-    ``-2 g sign(sc)`` at ``xc`` (jump sign opposite to ``sc``) and its tangent there is
-    ``sc/2``. Hence each crossing gives a point ``f_c(xc) = fq`` of the fluxed-qubit curve
-    and, when both branches are resolved, the slope of their sum gives the bare
-    fluxed-qubit asymptote: ``d(f_+ + f_-)/dx = f_c'(x)``.
+    The bright, qubit-like line follows ``s = -sign(r*dx)``: far from ``xc`` it is the
+    driven-qubit asymptote of slope ``k``, it jumps by about ``-2 g sign(r)`` at ``xc``
+    and its tangent there is ``(sc + k)/2``. Hence each crossing gives a point
+    ``f_c(xc) = f_d(xc)`` of the fluxed-qubit curve and, when both branches are
+    resolved, the slope of their sum is ``d(f_+ + f_-)/dx = f_c'(x) + k``.
 
 Analysis
     Extract peaks once from the mean of the sign-aligned readout PCA maps.
-    Estimate crossings from minima of the branch separation or bright-branch
-    jumps, and align their frequencies to their mean. If exactly one crossing
-    is detected, RANSAC-fit its eigenbranches using the full extracted peak set.
-    Otherwise, report and plot the estimates without fitting.
+    Estimate the crosstalk slope ``k`` from a robust line through the bright branch,
+    away from the crossings. Estimate crossings from minima of the branch separation
+    or bright-branch jumps, and align their frequencies to the common driven-qubit
+    line. If exactly one crossing is detected, RANSAC-fit its eigenbranches,
+    including ``k``, using the full extracted peak set. Otherwise, report and plot
+    the estimates without fitting.
 
-Units: frequencies in Hz, biases in a.u., slopes in Hz/a.u.
+Units: frequencies in Hz, biases in a.u., slopes (including crosstalk) in Hz/a.u.
 """
 
 from dataclasses import dataclass, field
@@ -51,6 +53,7 @@ from qibolab import (
 )
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks
+from scipy.stats import theilslopes
 from sklearn.decomposition import PCA
 
 from qibocal import update
@@ -148,10 +151,16 @@ class AvoidedCrossingResults(Results):
     """Estimated crossings, refined by RANSAC only for a single detected crossing."""
 
     crossings: dict[QubitPairId, list[dict]] = field(default_factory=dict)
-    """Each crossing stores ``bias`` [a.u.], ``frequency`` [Hz], sloped-asymptote
-    ``slope`` [Hz/a.u.], ``coupling`` [Hz], full ``bias_range``, estimation
-    ``method`` and contributing ``readouts``. Estimates share their mean frequency.
-    The two asymptotes are f = frequency and f = frequency + slope*(x - bias)."""
+    """Each crossing stores ``bias`` [a.u.], ``frequency`` [Hz], fluxed-qubit
+    asymptote ``slope`` [Hz/a.u.], driven-qubit asymptote slope ``crosstalk``
+    [Hz/a.u.] and ``coupling`` [Hz]. Estimates lie on a common driven-qubit line.
+    The two asymptotes are f = frequency + crosstalk*(x - bias) and
+    f = frequency + slope*(x - bias)."""
+    crosstalk: dict[QubitPairId, float] = field(default_factory=dict)
+    """Flux crosstalk of the fluxed (higher-frequency) qubit's flux line on the
+    driven (lower-frequency) qubit, as the slope of the driven-qubit asymptote
+    ``df_low/dx`` [Hz/a.u.] with respect to the swept flux pulse amplitude.
+    Zero means no crosstalk, i.e. a horizontal asymptote."""
     peak_biases: dict[QubitPairId, list[float]] = field(default_factory=dict)
     """All extracted peak biases [a.u.] for each pair's mean readout map."""
     peak_frequencies: dict[QubitPairId, list[float]] = field(default_factory=dict)
@@ -327,11 +336,37 @@ def _numerical_slope(x, y):
     return float(np.median((y[step:] - y[:-step]) / (x[step:] - x[:-step])))
 
 
+def _driven_line(bias, bright, exclude=(), half_width=0.0):
+    """Robust (Theil-Sen) line ``f = intercept + crosstalk*x`` through the bright branch.
+
+    Far from the crossings the bright branch is the driven-qubit asymptote, whose
+    slope is the flux crosstalk. Points within ``half_width`` of any bias in
+    ``exclude`` are dropped; if too few remain, all bright points are used, relying
+    on the robustness of the estimator against the crossing jumps.
+    Returns ``(crosstalk, intercept)``, or ``(0.0, nan)`` without enough points.
+    """
+    detected = np.isfinite(bright)
+    keep = detected.copy()
+    for crossing_bias in exclude:
+        keep &= np.abs(bias - crossing_bias) > half_width
+    if keep.sum() < 4:
+        keep = detected
+    if keep.sum() < 4 or np.ptp(bias[keep]) == 0:
+        return 0.0, float("nan")
+    crosstalk, intercept, *_ = theilslopes(bright[keep], bias[keep])
+    return float(crosstalk), float(intercept)
+
+
 def _crossings(bias, frequencies, signal, extracted_bias, extracted_frequency):
-    """Estimate crossings from the already-extracted spectral peaks."""
+    """Estimate crossings and the crosstalk from the already-extracted spectral peaks.
+
+    Every estimate stores the fluxed-qubit ``slope`` and the driven-qubit
+    ``crosstalk`` slope, both in Hz/a.u.
+    """
     if len(bias) < 7 or len(frequencies) < 5:
         return []
     df = float(np.median(np.diff(frequencies)))
+    bias_step = float(np.median(np.diff(bias)))
     branches = np.full((len(bias), 2), np.nan)
     bright = np.full(len(bias), np.nan)
     for index, row in enumerate(signal):
@@ -346,6 +381,10 @@ def _crossings(bias, frequencies, signal, extracted_bias, extracted_frequency):
             bright[index] = detected[np.argmax(strength)]
         if len(detected) >= 2:
             branches[index] = np.sort(detected[np.argsort(strength)[-2:]])
+
+    # First-pass crosstalk over the whole bright trace: it tells the sign of the
+    # detuning slope r = slope - crosstalk, needed to validate bright-branch jumps.
+    crosstalk, _ = _driven_line(bias, bright)
 
     estimates = []
     resolved = np.flatnonzero(np.isfinite(branches).all(axis=1))
@@ -364,112 +403,155 @@ def _crossings(bias, frequencies, signal, extracted_bias, extracted_frequency):
                 continue
             indices = segment[start:stop]
             midpoint = np.mean(branches[segment[minimum]])
-            slope = _numerical_slope(bias[indices], branches[indices].sum(axis=1))
-            if abs(slope) * np.ptp(bias[indices]) < 3 * df:
+            # The branch sum has slope (fluxed slope + crosstalk).
+            total = _numerical_slope(bias[indices], branches[indices].sum(axis=1))
+            if abs(total - 2 * crosstalk) * np.ptp(bias[indices]) < 3 * df:
                 continue
             estimates.append(
                 {
                     "bias": float(bias[segment[minimum]]),
                     "frequency": float(midpoint),
-                    "slope": slope,
+                    "slope": total,
                     "coupling": float(np.diff(branches[segment[minimum]])[0] / 2),
                 }
             )
 
     detected = np.isfinite(bright)
     peak_bias, peak_frequency = bias[detected], bright[detected]
-    if len(peak_bias) < 7:
-        return sorted(estimates, key=lambda crossing: crossing["bias"])
-    trace = median_filter(peak_frequency, size=3, mode="nearest")
-    jumps = np.diff(trace)
-    typical = np.median(np.abs(jumps))
-    scatter = 1.4826 * np.median(np.abs(np.abs(jumps) - typical))
-    candidates, _ = find_peaks(
-        np.abs(jumps), height=max(3 * df, typical + 6 * scatter), distance=3
+    if len(peak_bias) >= 7:
+        trace = median_filter(peak_frequency, size=3, mode="nearest")
+        jumps = np.diff(trace)
+        typical = np.median(np.abs(jumps))
+        scatter = 1.4826 * np.median(np.abs(np.abs(jumps) - typical))
+        candidates, _ = find_peaks(
+            np.abs(jumps), height=max(3 * df, typical + 6 * scatter), distance=3
+        )
+        for position, index in enumerate(candidates):
+            if peak_bias[index + 1] - peak_bias[index] > 3 * bias_step:
+                continue
+            crossing_bias = float(np.mean(peak_bias[index : index + 2]))
+            if any(
+                abs(crossing_bias - crossing["bias"]) <= WINDOW * bias_step
+                for crossing in estimates
+            ):
+                continue
+            left = candidates[position - 1] + 1 if position else 0
+            right = (
+                candidates[position + 1] + 1
+                if position + 1 < len(candidates)
+                else len(trace)
+            )
+            start, stop = max(left, index - 3), min(right, index + 5)
+            if index - start < 2 or stop - index < 4:
+                continue
+            # Both one-sided tangents are (slope + crosstalk)/2 at the crossing.
+            total = _numerical_slope(
+                peak_bias[start : index + 1], peak_frequency[start : index + 1]
+            ) + _numerical_slope(
+                peak_bias[index + 1 : stop], peak_frequency[index + 1 : stop]
+            )
+            detuning_slope = total - 2 * crosstalk
+            # The bright branch jumps against the sign of the detuning slope.
+            if (
+                detuning_slope * jumps[index] >= 0
+                or abs(detuning_slope) * np.ptp(peak_bias[start:stop]) < 3 * df
+            ):
+                continue
+            estimates.append(
+                {
+                    "bias": crossing_bias,
+                    "frequency": float(np.mean(peak_frequency[index : index + 2])),
+                    "slope": total,
+                    "coupling": float(
+                        abs(np.diff(peak_frequency[index : index + 2])[0]) / 2
+                    ),
+                }
+            )
+
+    # Refine the crosstalk on the driven-qubit asymptote only, away from crossings.
+    crosstalk, _ = _driven_line(
+        bias,
+        bright,
+        exclude=[crossing["bias"] for crossing in estimates],
+        half_width=WINDOW * bias_step,
     )
-    for position, index in enumerate(candidates):
-        if peak_bias[index + 1] - peak_bias[index] > 3 * np.median(np.diff(bias)):
-            continue
-        crossing_bias = float(np.mean(peak_bias[index : index + 2]))
-        if any(
-            abs(crossing_bias - crossing["bias"]) <= WINDOW * np.median(np.diff(bias))
-            for crossing in estimates
-        ):
-            continue
-        left = candidates[position - 1] + 1 if position else 0
-        right = (
-            candidates[position + 1] + 1
-            if position + 1 < len(candidates)
-            else len(trace)
-        )
-        start, stop = max(left, index - 3), min(right, index + 5)
-        if index - start < 2 or stop - index < 4:
-            continue
-        slope = _numerical_slope(
-            peak_bias[start : index + 1], peak_frequency[start : index + 1]
-        ) + _numerical_slope(
-            peak_bias[index + 1 : stop], peak_frequency[index + 1 : stop]
-        )
-        if (
-            slope * jumps[index] >= 0
-            or abs(slope) * np.ptp(peak_bias[start:stop]) < 3 * df
-        ):
-            continue
-        estimates.append(
-            {
-                "bias": crossing_bias,
-                "frequency": float(np.mean(peak_frequency[index : index + 2])),
-                "slope": slope,
-                "coupling": float(
-                    abs(np.diff(peak_frequency[index : index + 2])[0]) / 2
-                ),
-            }
-        )
+    for crossing in estimates:
+        crossing["slope"] = float(crossing["slope"] - crosstalk)
+        crossing["crosstalk"] = crosstalk
     return sorted(estimates, key=lambda crossing: crossing["bias"])
 
 
-def _avoided_crossing(bias, crossing_bias, frequency, slope, coupling, branch):
-    """Eigenfrequencies of a horizontal qubit coupled to a locally linear qubit."""
-    detuning = slope * (np.asarray(bias) - crossing_bias)
-    return frequency + detuning / 2 + branch * np.hypot(detuning / 2, coupling)
+def _avoided_crossing(
+    bias, crossing_bias, frequency, slope, coupling, branch, crosstalk=0.0
+):
+    """Eigenfrequencies of two coupled, locally linear qubits.
+
+    The bare driven qubit is ``frequency + crosstalk*dx`` and the bare fluxed qubit
+    ``frequency + slope*dx``, with ``dx = bias - crossing_bias``.
+    """
+    dx = np.asarray(bias) - crossing_bias
+    detuning = (slope - crosstalk) * dx
+    return (
+        frequency
+        + (slope + crosstalk) * dx / 2
+        + branch * np.hypot(detuning / 2, coupling)
+    )
 
 
 def _fit_crossing(x, y, seed, frequencies):
-    """RANSAC-fit eigenbranches using every supplied peak across the full sweep."""
+    """RANSAC-fit eigenbranches using every supplied peak across the full sweep.
+
+    The fit is parametrized by the detuning slope ``slope - crosstalk``, whose sign
+    is fixed by the seed, and by the crosstalk slope, bounded around its seed.
+    """
 
     threshold = adaptive_residual_threshold(0.5e6, frequencies)
 
     domain = np.asarray([np.min(x), np.max(x)])
     frequency_scale = max(seed["coupling"], threshold)
     bias_scale = np.ptp(domain) / 2
-    centerline = seed["frequency"] + seed["slope"] * (x - seed["bias"]) / 2
+    seed_crosstalk = seed.get("crosstalk", 0.0)
+    centerline = (
+        seed["frequency"] + (seed["slope"] + seed_crosstalk) * (x - seed["bias"]) / 2
+    )
     branches = np.where(y >= centerline, 1, -1)
 
     normalized_x = (x - seed["bias"]) / bias_scale
     normalized_y = (y - seed["frequency"]) / frequency_scale
-    slope = seed["slope"] * bias_scale / frequency_scale
+    detuning_slope = (seed["slope"] - seed_crosstalk) * bias_scale / frequency_scale
+    crosstalk = seed_crosstalk * bias_scale / frequency_scale
 
     # Scalar point indices keep the shared RANSAC continuity score ordered by bias,
     # while allowing two branch observations at the same bias.
-    def model(index, center, offset, gradient, coupling):
+    def model(index, center, offset, relative, coupling, crosstalk):
         index = np.asarray(index, dtype=int)
         return _avoided_crossing(
-            normalized_x[index], center, offset, gradient, coupling, branches[index]
+            normalized_x[index],
+            center,
+            offset,
+            relative + crosstalk,
+            coupling,
+            branches[index],
+            crosstalk,
         )
 
-    slope_bounds = sorted((0.2 * slope, 3 * slope))
+    relative_bounds = sorted((0.2 * detuning_slope, 3 * detuning_slope))
+    # Symmetric bounds start the least-squares fits from the seed crosstalk.
+    crosstalk_width = abs(detuning_slope) / 2
     bounds = (
         [
             (domain[0] - seed["bias"]) / bias_scale,
             -1.0,
-            slope_bounds[0],
+            relative_bounds[0],
             max(threshold / 2, seed["coupling"] / 4) / frequency_scale,
+            crosstalk - crosstalk_width,
         ],
         [
             (domain[1] - seed["bias"]) / bias_scale,
             1.0,
-            slope_bounds[1],
+            relative_bounds[1],
             3.0,
+            crosstalk + crosstalk_width,
         ],
     )
     parameters, inliers = ransac_fit(
@@ -480,12 +562,13 @@ def _fit_crossing(x, y, seed, frequencies):
         bounds=bounds,
         max_trials=500,
     )
-    center, offset, gradient, coupling = parameters
+    center, offset, relative, coupling, crosstalk = parameters
     crossing_bias = float(seed["bias"] + center * bias_scale)
     return {
         "bias": crossing_bias,
         "frequency": float(seed["frequency"] + offset * frequency_scale),
-        "slope": float(gradient * frequency_scale / bias_scale),
+        "slope": float((relative + crosstalk) * frequency_scale / bias_scale),
+        "crosstalk": float(crosstalk * frequency_scale / bias_scale),
         "coupling": float(coupling * frequency_scale),
         "inliers": np.asarray(inliers, dtype=bool).tolist(),
     }
@@ -517,12 +600,22 @@ def _fit(data: AvoidedCrossingData) -> AvoidedCrossingResults:
             log.warning("No resolved avoided crossing for pair %s.", pair)
             continue
 
-        median_frequency = float(np.median([c["frequency"] for c in estimates]))
+        # All crossings lie on the same driven-qubit line of slope ``crosstalk``:
+        # align them to its median intercept instead of to a common frequency.
+        crosstalk = estimates[0]["crosstalk"]
+        intercept = float(
+            np.median([c["frequency"] - crosstalk * c["bias"] for c in estimates])
+        )
         median_coupling = float(np.median([c["coupling"] for c in estimates]))
         results.crossings[pair] = [
-            crossing | {"frequency": median_frequency, "coupling": median_coupling}
+            crossing
+            | {
+                "frequency": intercept + crosstalk * crossing["bias"],
+                "coupling": median_coupling,
+            }
             for crossing in estimates
         ]
+        results.crosstalk[pair] = crosstalk
         if len(estimates) == 1:
             try:
                 fit_hyperbola = _fit_crossing(
@@ -540,6 +633,7 @@ def _fit(data: AvoidedCrossingData) -> AvoidedCrossingResults:
                         }
                     ]
                     results.inliers[pair] = fit_hyperbola["inliers"]
+                    results.crosstalk[pair] = fit_hyperbola["crosstalk"]
             except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
                 log.warning(
                     "RANSAC failed for pair %s near bias %.6g: %s",
@@ -559,7 +653,7 @@ def _plot_crossings(
 
     scatters: list[go.Scatter] = []
     color = qualitative.Plotly[(number - 1) % len(qualitative.Plotly)]
-    for slope in (0, crossing["slope"]):
+    for slope in (crossing.get("crosstalk", 0.0), crossing["slope"]):
         asymptote = crossing["frequency"] + slope * (bias_points - crossing["bias"])
         asymptote_mask = (asymptote >= freq_limit[0]) & (asymptote <= freq_limit[1])
         scatters.append(
@@ -618,6 +712,7 @@ def _plot_hyperbolas(
             crossing["slope"],
             crossing["coupling"],
             branch,
+            crossing.get("crosstalk", 0.0),
         )
         hyp_mask = (freqs_plot >= freq_limit[0]) & (freqs_plot <= freq_limit[1])
         scatters_list.append(
@@ -768,6 +863,14 @@ def _plot(
                 ],
                 "Coupling [MHz]": [
                     c.get("coupling", np.nan) * scipy.constants.micro for c in crossings
+                ],
+                "Fluxed qubit slope [MHz/a.u.]": [
+                    c["slope"] * scipy.constants.micro for c in crossings
+                ],
+                "Crosstalk [MHz/a.u.]": [
+                    fit.crosstalk.get(target, c.get("crosstalk", 0.0))
+                    * scipy.constants.micro
+                    for c in crossings
                 ],
             }
         )
