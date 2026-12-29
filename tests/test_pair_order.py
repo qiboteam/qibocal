@@ -38,4 +38,5 @@ def test_first_qubit_with_higher_frequency(platform, name, target):
         # the random data of the mock platform has no chevron to fit
         assert data.frequency_order == {(0, 1): (1, 0)}
     else:
+        assert data.pairs == [(1, 0)]
         assert target in results

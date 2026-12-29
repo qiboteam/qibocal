@@ -75,7 +75,7 @@ class SNZFinetuningResults(Results):
     """Qubit leakage."""
     virtual_phases: dict = field(default_factory=dict)
 
-    """Virtual Z phase correction."""
+    """Virtual Z phase correction of the lower-frequency qubit."""
     fitted_parameters: dict = field(default_factory=dict)
 
     """Fit parameters."""

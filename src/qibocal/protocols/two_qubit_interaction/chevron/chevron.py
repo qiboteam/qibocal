@@ -222,7 +222,7 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
 
     target = canonical(target)
     low, high = data.frequency_order[target]
-    # data acquired before the energy model was stored has no entry
+    # no entry if the model cannot be computed, e.g. missing calibration values
     if target in data.interaction_model:
         gate_amplitude = None
         if fit is not None and target in fit.amplitude:
