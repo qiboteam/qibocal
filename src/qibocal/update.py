@@ -241,6 +241,16 @@ def virtual_phases(
     platform.update({path: PulseSequence(other_pulses + virtual_zs)})
 
 
+def two_qubit_gate(
+    gate: PulseSequence, native: str, platform: Platform, pair: QubitPairId
+):
+    """Store ``gate`` as the ``native`` of ``pair``, whether or not it had one."""
+    key = native_pair(pair, native)
+    # the whole pair, since it may not be in the platform either
+    gates = platform.natives.two_qubit.get(key, {}) | {native: gate}
+    platform.update({f"native_gates.two_qubit.{_dump_pair(key)}": gates})
+
+
 def cz_flux_path(pair: QubitPairId) -> str:
     """Parameters path of the CZ flux pulse of ``pair``."""
     return f"native_gates.two_qubit.{_dump_pair(native_pair(pair, 'CZ'))}.CZ.0.1"
