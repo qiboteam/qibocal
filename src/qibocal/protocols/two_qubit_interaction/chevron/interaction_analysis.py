@@ -123,14 +123,8 @@ def cz_resonances(model: dict) -> dict[str, list[float]]:
     a, b, c = model["flux_coefficients"]
     offset = c + model[f"{model['fluxed']}_f01"]
 
-    # If Omega(high)_12 < Omega(low)_01, the 11 and 02 levels never cross
-    # as the high frequency qubit is fluxed, and the 11-20 crossing is the only one.
-    # In fact, since Omega(20) = 2 * Omega(low)_01 + anharm(low)
-    # and Omega(11) = Omega(low)_01 + Omega(high)_01, but
-    # Omega(high)_12 < Omega(low)_01 so for transmons (negative anharmonicity),
-    # then is also true that
-    # Omega(high)_01 > Omega(low)_01 + anharm(low).
-    # Fluxing down the low frequency qubit instead reaches the 11-02 crossing.
+    # Fluxing down the high frequency qubit always reaches 11-20, but 11-02 only if
+    # f_high + eta_high > f_low. Otherwise fluxing down the low one reaches 11-02.
 
     # frequency of the fluxed qubit at which |11> meets each state
     if model["fluxed"] == "high":
