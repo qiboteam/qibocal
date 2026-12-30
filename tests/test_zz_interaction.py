@@ -91,6 +91,22 @@ def test_zz_coupling_fit():
                 )
 
 
+def test_jazz_fitting_flat_signal(mocker):
+    """A flat signal is not fitted: its offset is the median, with no oscillation."""
+    estimator = mocker.patch(
+        "qibocal.protocols.zz_interaction.jazz.quinn_fernandes_algorithm"
+    )
+    delays = np.linspace(0, 400, 21)
+    probs = np.full_like(delays, 0.3)
+    for fast_fit in (True, False):
+        popt, zz = jazz_fitting_process(
+            probs, delays, np.full_like(delays, 0.01), fast_fit=fast_fit
+        )
+        assert popt == [0.3, 0.0, 0.0, 1]
+        assert zz == [0.0, 0.0]
+    estimator.assert_not_called()
+
+
 # transmon-like parameters [Hz]
 # (detuning -350 MHz, away from the resonances at +-200 MHz)
 OMEGA1, OMEGA2, ALPHA = 4.0e9, 4.35e9, -200e6
