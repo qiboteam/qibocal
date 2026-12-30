@@ -169,7 +169,7 @@ def _aquisition(
         other_qubit_vz = ordered_pair[1]
         # Find CZ flux pulse
         cz_sequence = two_qubit_native(platform, ordered_pair, "CZ")
-        flux_channel = platform.qubits[ordered_pair[1]].flux
+        flux_channel, _ = cz_sequence[0]
         flux_pulses = list(cz_sequence.channel(flux_channel))
         assert len(flux_pulses) == 1, "Only 1 flux pulse is supported"
         cz_flux_pulse = flux_pulses[0]

@@ -57,6 +57,7 @@ Contents
     :maxdepth: 2
     :caption: Main documentation
 
+    main-documentation/two_qubit_gate_conventions
     api-reference/modules
     Developer guides <https://qibo.science/qibo/stable/developer-guides/index.html>
 

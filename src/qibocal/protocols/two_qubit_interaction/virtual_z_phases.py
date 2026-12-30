@@ -64,10 +64,10 @@ class VirtualZPhasesResults(Results):
     """Native two qubit gate."""
     leakage: dict[QubitPairId, dict[QubitId, float]]
     """Leakage on control qubit for pair."""
+    virtual_phase: dict[QubitPairId, float]
+    """Virtual Z phase correction."""
     angle: dict[QubitPairId, float] | None = None
     """Native angle."""
-    virtual_phase: dict[QubitPairId, dict[QubitId, float]] | None = None
-    """Virtual Z phase correction."""
 
     def __contains__(self, key: QubitPairId):
         """Check if key is in class.
@@ -145,16 +145,11 @@ def create_sequence(
         assert control_natives.RX is not None
         sequence += control_natives.RX()
 
-    flux_channel = platform.qubits[ordered_pair[1]].flux
-    assert flux_channel is not None, (
-        "Flux channel must be defined for the control qubit."
-    )
     # CZ
+    flux_channel, cz_pulse = two_qubit_native(platform, ordered_pair, "CZ")[0]
     if flux_pulse is None:
-        cz_sequence = two_qubit_native(platform, ordered_pair, "CZ")
-        flux_pulse_ = next(iter(cz_sequence.channel(flux_channel)))
-        assert isinstance(flux_pulse_, Pulse), "Flux pulse must be a Pulse object."
-        flux_pulse = flux_pulse_
+        assert isinstance(cz_pulse, Pulse), "Flux pulse must be a Pulse object."
+        flux_pulse = cz_pulse
 
     if flux_pulse_max_duration is not None:
         flux_pulse = replace(flux_pulse, duration=flux_pulse_max_duration)
@@ -423,8 +418,6 @@ def _plot(data: VirtualZPhasesData, fit: VirtualZPhasesResults, target: QubitPai
 def _update(
     results: VirtualZPhasesResults, platform: CalibrationPlatform, target: QubitPairId
 ):
-    # FIXME: quick fix for qubit order
-    target = tuple(sorted(target))
     update.virtual_phases(results.virtual_phase, results.native, platform, target)
 
 

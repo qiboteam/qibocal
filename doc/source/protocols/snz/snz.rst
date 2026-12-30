@@ -61,21 +61,22 @@ measured chevron, with the extracted :math:`t_\text{lim}`, is shown below.
 
 .. note::
 
-    The CZ native must contain a single flux pulse, on the higher-frequency qubit,
-    as its first element, e.g. for the pair ``(2, 4)``:
+    The CZ native must follow the :ref:`two-qubit-gate-conventions`, with a single flux
+    pulse on the higher-frequency qubit as its first element, e.g. for the pair
+    ``(2, 4)``:
 
     .. code-block:: json
 
-        "4-2": {
+        "2-4": {
           "CZ": [
             ["4/flux", {"kind": "pulse", "duration": 32.0, "amplitude": 0.268,
                         "envelope": {"kind": "snz", "t_idling": 4, "b_amplitude": 0.36}}]
           ]
         }
 
-    Further elements (e.g. virtual Z phases) may follow and are left untouched.
-    Flux pulses on both qubits, split flux pulses or tunable-coupler pulses are not
-    supported.
+    Further elements (e.g. parking pulses, virtual Z phases) may follow and are left
+    untouched. Flux pulses on both qubits, split flux pulses or tunable-coupler pulses
+    are not supported.
 
 All times in the protocol parameters (``tp``, ``t_idling``, ``t_idle_*``,
 ``padding_duration``) are in ns. Idling and padding times must correspond to a whole

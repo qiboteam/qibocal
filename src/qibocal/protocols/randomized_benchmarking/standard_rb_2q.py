@@ -4,6 +4,7 @@ import plotly.graph_objects as go
 
 from qibocal.auto.operation import Protocol, QubitPairId
 from qibocal.calibration import CalibrationPlatform
+from qibocal.natives import canonical
 from qibocal.protocols.randomized_benchmarking.standard_rb import (
     StandardRBParameters,
     survival_figure,
@@ -83,10 +84,11 @@ def _update(
     results: StandardRBResult, platform: CalibrationPlatform, target: QubitPairId
 ):
     """Write rb fidelity in calibration."""
-    if target not in platform.calibration.two_qubits:
-        platform.calibration.two_qubits[target] = TwoQubitCalibration()
+    pair = canonical(target)
+    if pair not in platform.calibration.two_qubits:
+        platform.calibration.two_qubits[pair] = TwoQubitCalibration()
 
-    platform.calibration.two_qubits[target].rb_fidelity = (
+    platform.calibration.two_qubits[pair].rb_fidelity = (
         results.fidelity[target],
         results.fidelity_uncertainty[target],
     )
