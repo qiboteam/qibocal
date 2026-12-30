@@ -56,7 +56,7 @@ In the following we show a possible runcard for the optimization of the readout 
     - id: ro_frequency
       operation: ro_frequency
       parameters:
-        freq_range: ['center', 1_000_000, 100_000]
+        frequency_range: ['center', 1_000_000, 100_000]
 
 .. image:: frequency_optimization.png
 
@@ -65,15 +65,15 @@ In the following we show a possible runcard for the optimization of the readout 
 Readout Amplitude-Frequency Simultaneous Optimization
 -----------------------------------------------------
 
-In addition to this metric, the protocol also computes the quantum non-demolition-ness (QND) of the measurement, which serves to evaluate measurement-induced state disturbance.
-To capture leakage outside the computational basis the protocol includes the computation of QND with an additional :math:`\pi` pulse.
-Readout parameters are then updated based on the configuration that yields the highest assignment fidelity.
+In addition to this metric, the protocol also computes the quantum non-demolition (QND) probability of the measurement, which serves to evaluate measurement-induced state disturbance.
+To capture leakage outside the computational basis the protocol includes the computation of the QND probability with an additional :math:`\pi` pulse.
+Readout parameters are then updated based on the configuration that yields the highest average of the two QND probabilities, among those with an assignment fidelity of at least 0.8.
 
 
 Parameters
 ^^^^^^^^^^
 
-.. autoclass:: qibocal.protocols.readout_optimization.ro_amplitude_frequency_optimization.ReadoutAmplitudeFrequencyOptimizationParameters
+.. autoclass:: qibocal.protocols.readout.amplitude_frequency_optimization.ReadoutAmplitudeFrequencyParameters
 	:noindex:
 
 
@@ -87,7 +87,7 @@ A possible runcard for the resonator optimization protocol could be:
     - id: ro_amplitude_frequency
       operation: ro_amplitude_frequency
       parameters:
-        freq_range: ['center', 3_000_000, 125_000]
+        frequency_range: ['center', 3_000_000, 125_000]
         amplitude_range: [0.00025, 0.0085, 0.00025]
         delay: 1000
 
