@@ -52,6 +52,9 @@ def test_interaction_model(platform):
     assert {"low_eta", "high_eta"} <= cz.keys()
     assert not {"low_eta", "high_eta"} & iswap.keys()
     assert {k: v for k, v in cz.items() if not k.endswith("_eta")} == iswap
+    # a gate activated by a coupler is not described by the model
+    with pytest.raises(ValueError, match="coupler_01/flux"):
+        two_qubit_interaction_model(platform, (0, 1), "CZ", "coupler_01/flux")
 
 
 def test_interaction_model_low_fluxed(platform):

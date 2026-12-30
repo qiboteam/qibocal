@@ -53,15 +53,16 @@ def interaction_gate(
     """``native`` of ``pair``, with its interaction pulse on ``flux_channel``.
 
     If the platform does not define it, it is only a rectangular interaction pulse,
-    whose amplitude and duration are still to be set. Other pulses on ``flux_channel``,
-    e.g. parking its qubit, are left out.
+    whose amplitude and duration are still to be set. If the interaction pulse moves to
+    ``flux_channel``, other pulses there, e.g. parking its qubit, are left out.
     """
     gate = stored_native(platform, pair, native)
     if gate is None:
         pulse = Pulse(duration=0, amplitude=0, envelope=Rectangular())
         return PulseSequence([(flux_channel, pulse)])
-    (_, pulse), *others = gate.create_sequence()
-    others = [(ch, other) for ch, other in others if ch != flux_channel]
+    (channel, pulse), *others = gate.create_sequence()
+    if channel != flux_channel:
+        others = [(ch, other) for ch, other in others if ch != flux_channel]
     return PulseSequence([(flux_channel, pulse), *others])
 
 
@@ -101,7 +102,7 @@ def _pair_sequence(
     parking_pulses = []
     if parking:
         for ch, pulse in raw_flux_sequence[1:]:
-            if not isinstance(pulse, VirtualZ):
+            if not isinstance(pulse, VirtualZ) and ch != flux_channel:
                 sequence.append((ch, pulse))
                 parking_pulses.append(pulse)
 

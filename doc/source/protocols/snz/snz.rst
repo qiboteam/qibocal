@@ -62,8 +62,7 @@ measured chevron, with the extracted :math:`t_\text{lim}`, is shown below.
 .. note::
 
     The CZ native must follow the :ref:`two-qubit-gate-conventions`, with a single flux
-    pulse on the higher-frequency qubit as its first element, e.g. for the pair
-    ``(2, 4)``:
+    pulse on one of the two qubits as its first element, e.g. for the pair ``(2, 4)``:
 
     .. code-block:: json
 

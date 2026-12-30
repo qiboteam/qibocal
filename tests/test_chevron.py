@@ -45,7 +45,10 @@ def _results(flux_channel):
 @pytest.mark.parametrize("flux_channel", ["0/flux", "1/flux"])
 @pytest.mark.parametrize("target", [(0, 1), (1, 0)])
 def test_chevron_update(platform, target, flux_channel):
-    others = platform.natives.two_qubit[0, 1]["CZ"][1:]
+    gate = platform.natives.two_qubit[0, 1]["CZ"]
+    # a second pulse on the line of the interaction pulse
+    gate.append(("1/flux", Pulse(duration=10, amplitude=0.1, envelope=Rectangular())))
+    others = gate[1:]
     _update(_results(flux_channel), platform, target)
     (channel, pulse), *new_others = platform.natives.two_qubit[0, 1]["CZ"]
     assert channel == flux_channel

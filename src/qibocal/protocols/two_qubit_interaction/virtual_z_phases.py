@@ -193,8 +193,8 @@ def _acquisition(
     Check the two-qubit landscape created by a flux pulse of a given duration
     and amplitude.
     The system is initialized with a X90 pulse on the low frequency qubit and either
-    an Id or an X gate on the high frequency qubit. Then the flux pulse is applied to
-    the high frequency qubit in order to perform a two-qubit interaction.
+    an Id or an X gate on the high frequency qubit. Then the flux pulse of the
+    gate is applied in order to perform a two-qubit interaction.
     A $X_{\beta}90$ pulse is applied to the low frequency qubit before measurement.
     That is, a pi-half pulse around the relative phase parametereized by the angle theta.
     Measurements on the low frequency qubit yield the 2Q-phase of the gate and the

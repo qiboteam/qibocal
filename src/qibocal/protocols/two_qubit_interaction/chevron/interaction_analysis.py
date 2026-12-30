@@ -61,7 +61,11 @@ def two_qubit_interaction_model(
     if not (high_freq and low_freq) or np.any(np.isclose([high_freq, low_freq], 0)):
         raise ValueError("Qubits must have frequency 0-1 defined.")
 
-    low_fluxed = flux_channel == calibration_platform.qubits[low_qubit].flux
+    low_flux = calibration_platform.qubits[low_qubit].flux
+    high_flux = calibration_platform.qubits[high_qubit].flux
+    if flux_channel not in (low_flux, high_flux):
+        raise ValueError(f"{flux_channel} is not the flux channel of either qubit.")
+    low_fluxed = flux_channel == low_flux
     fluxed_qubit = low_qubit if low_fluxed else high_qubit
     flux_coefficients = calibration.single_qubits[fluxed_qubit].qubit.flux_coefficients
     if not flux_coefficients or len(flux_coefficients) != 3:
