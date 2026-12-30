@@ -196,9 +196,10 @@ def _acquisition(
         envelope=Rectangular(),
     )
 
+    flux_range = to_range(params.bias, 0.0)
     flux_pulse = Pulse(
         duration=params.pulse_duration,
-        amplitude=to_range(params.bias)[0],
+        amplitude=flux_range[0],
         envelope=GaussianSquare(sigma=0.2, risefall=0),
     )
 
@@ -252,7 +253,7 @@ def _acquisition(
 
     flux_sweeper = Sweeper(
         parameter=Parameter.amplitude,
-        range=to_range(params.bias),
+        range=flux_range,
         pulses=[flux_pulse],
     )
 
