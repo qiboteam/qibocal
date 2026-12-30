@@ -1,11 +1,15 @@
+from typing import Literal
+
 import numpy as np
 from numpy.typing import NDArray
 from qibolab import (
     Delay,
     Parameter,
+    Pulse,
     PulseId,
     PulseLike,
     PulseSequence,
+    Rectangular,
     Sweeper,
     VirtualZ,
 )
@@ -15,14 +19,56 @@ from scipy.signal import find_peaks
 
 from qibocal.auto.operation import QubitPairId
 from qibocal.calibration import CalibrationPlatform
-from qibocal.natives import two_qubit_native
+from qibocal.natives import stored_native
 from qibocal.protocols.utils import Range, minmax_scaling
 from qibocal.update import replace
+
+
+def select_flux_channel(
+    platform: CalibrationPlatform,
+    ordered_pair: QubitPairId,
+    native: str,
+    flux_qubit: Literal["low", "high"] | None,
+) -> str:
+    """Channel of the interaction pulse of ``native``.
+
+    It is the flux channel of ``flux_qubit``. If ``None``, it is the channel of the
+    stored gate, or that of the high-frequency qubit if the gate is missing.
+    """
+    if flux_qubit is None:
+        gate = stored_native(platform, ordered_pair, native)
+        if gate is not None:
+            return gate[0][0]
+        flux_qubit = "high"
+    qubit = dict(zip(("low", "high"), ordered_pair))[flux_qubit]
+    channel = platform.qubits[qubit].flux
+    if channel is None:
+        raise ValueError(f"Qubit {qubit} has no flux channel.")
+    return channel
+
+
+def interaction_gate(
+    platform: CalibrationPlatform, pair: QubitPairId, native: str, flux_channel: str
+) -> PulseSequence:
+    """``native`` of ``pair``, with its interaction pulse on ``flux_channel``.
+
+    If the platform does not define it, it is only a rectangular interaction pulse,
+    whose amplitude and duration are still to be set. Other pulses on ``flux_channel``,
+    e.g. parking its qubit, are left out.
+    """
+    gate = stored_native(platform, pair, native)
+    if gate is None:
+        pulse = Pulse(duration=0, amplitude=0, envelope=Rectangular())
+        return PulseSequence([(flux_channel, pulse)])
+    (_, pulse), *others = gate.create_sequence()
+    others = [(ch, other) for ch, other in others if ch != flux_channel]
+    return PulseSequence([(flux_channel, pulse), *others])
 
 
 def _pair_sequence(
     platform: CalibrationPlatform,
     ordered_pair: QubitPairId,
+    flux_channel: str,
     duration_max: float | None = None,
     parking: bool = False,
     native: str = "CZ",
@@ -31,7 +77,7 @@ def _pair_sequence(
     """Chevron pulse sequence.
 
     RX pulses prepare ``|11>`` for CZ and ``|01>`` for iSWAP, the flux pulse acts on
-    the high frequency qubit, and both qubits are measured. There is no final RX
+    ``flux_channel``, and both qubits are measured. There is no final RX
     pulse: for CZ the qubit rotating in the 0-1 subspace shows the chevron, while the
     one rotating in the 1-2 subspace has little contrast with a binary classifier,
     and the fit gives it zero weight, see :func:`fit_gate_parameters`.
@@ -44,10 +90,8 @@ def _pair_sequence(
         state_preparation_seq += low_natives.RX()
     state_preparation_seq += high_natives.RX()
 
-    raw_flux_sequence = two_qubit_native(
-        platform, ordered_pair, native
-    ).create_sequence()
-    flux_channel, flux_pulse = raw_flux_sequence[0]
+    raw_flux_sequence = interaction_gate(platform, ordered_pair, native, flux_channel)
+    _, flux_pulse = raw_flux_sequence[0]
 
     if duration_max is not None:
         flux_pulse = replace(flux_pulse, duration=duration_max)
@@ -56,8 +100,8 @@ def _pair_sequence(
 
     parking_pulses = []
     if parking:
-        for ch, pulse in raw_flux_sequence:
-            if not isinstance(pulse, VirtualZ) and ch != flux_channel:
+        for ch, pulse in raw_flux_sequence[1:]:
+            if not isinstance(pulse, VirtualZ):
                 sequence.append((ch, pulse))
                 parking_pulses.append(pulse)
 
@@ -94,6 +138,7 @@ def _pair_sequence(
 def chevron_sequence(
     platform: CalibrationPlatform,
     ordered_pairs: list[QubitPairId],
+    flux_channels: list[str],
     amplitude: Range,
     duration: Range,
     parking: bool = False,
@@ -105,6 +150,8 @@ def chevron_sequence(
     dict[QubitPairId, tuple[PulseId, PulseId]],
 ]:
     """Chevron sequence and sweepers acquiring all ``ordered_pairs`` in parallel.
+
+    The interaction pulse of each pair is played on the respective ``flux_channels``.
 
     Raises a ValueError if two pairs play on a common channel, e.g. when one parks a
     qubit of the other.
@@ -120,10 +167,11 @@ def chevron_sequence(
     delays_list: list[PulseLike] = []
     parking_pulses_list: list[PulseLike] = []
     readout_ids: dict[QubitPairId, tuple[PulseId, PulseId]] = {}
-    for pair in ordered_pairs:
+    for pair, flux_channel in zip(ordered_pairs, flux_channels):
         sequence, flux_pulse, parking_pulses, delays = _pair_sequence(
             platform=platform,
             ordered_pair=pair,
+            flux_channel=flux_channel,
             duration_max=duration[1],
             parking=parking,
             dt=dt,

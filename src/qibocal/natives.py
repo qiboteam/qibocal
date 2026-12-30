@@ -30,8 +30,11 @@ def native_pair(pair: QubitPairId, native: str) -> QubitPairId:
     return canonical(pair) if native in SYMMETRIC_NATIVES else pair
 
 
-def two_qubit_native(platform: Platform, pair: QubitPairId, native: str) -> Native:
-    """Two-qubit ``native`` acting on ``pair``, stored under :func:`native_pair`."""
+def stored_native(platform: Platform, pair: QubitPairId, native: str) -> Native | None:
+    """Two-qubit ``native`` acting on ``pair``, stored under :func:`native_pair`.
+
+    ``None`` if the platform does not define it.
+    """
     key = native_pair(pair, native)
     natives = platform.natives.two_qubit.get(key, {})
     if native in natives:
@@ -43,4 +46,12 @@ def two_qubit_native(platform: Platform, pair: QubitPairId, native: str) -> Nati
             f"{native} is stored under {reverse}, but qibocal requires the canonical"
             f" pair {key}. Rename the key in the platform parameters."
         )
-    raise KeyError(f"No {native} defined for qubits {key}.")
+    return None
+
+
+def two_qubit_native(platform: Platform, pair: QubitPairId, native: str) -> Native:
+    """As :func:`stored_native`, for a ``native`` that must be defined."""
+    gate = stored_native(platform, pair, native)
+    if gate is None:
+        raise KeyError(f"No {native} defined for qubits {native_pair(pair, native)}.")
+    return gate

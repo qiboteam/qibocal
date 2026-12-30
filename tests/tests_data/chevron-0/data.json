@@ -16,6 +16,9 @@
             4
         ]
     },
+    "\"flux_channel\"": {
+        "[2, 4]": "4/flux"
+    },
     "\"label\"": null,
     "\"nshots\"": 200
 }

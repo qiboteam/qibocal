@@ -6,6 +6,7 @@ import pytest
 from conftest import approx_for_regression
 from qibolab import Pulse, PulseSequence, Rectangular, VirtualZ
 
+from qibocal import protocols
 from qibocal.natives import canonical
 from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
     ChevronData,
@@ -16,6 +17,7 @@ from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
 from qibocal.protocols.two_qubit_interaction.chevron.utils import (
     chevron_sequence,
     fit_gate_parameters,
+    select_flux_channel,
 )
 
 PATH_TESTING_DATA = Path(__file__).resolve().parent / "tests_data"
@@ -28,16 +30,71 @@ def test_chevron_fit():
     pair = (2, 4)
     assert fitted.amplitude[pair] == approx_for_regression(expected.amplitude[pair])
     assert fitted.duration[pair] == approx_for_regression(expected.duration[pair])
+    assert fitted.flux_channel == expected.flux_channel
 
 
-@pytest.mark.parametrize("target", [(0, 1), (1, 0)])
-def test_chevron_update(platform, target):
-    _update(
-        ChevronResults(native="CZ", amplitude={(0, 1): 0.3}, duration={(0, 1): 32.0}),
-        platform,
-        target,
+def _results(flux_channel):
+    return ChevronResults(
+        native="CZ",
+        flux_channel={(0, 1): flux_channel},
+        amplitude={(0, 1): 0.3},
+        duration={(0, 1): 32.0},
     )
-    _, pulse = platform.natives.two_qubit[0, 1]["CZ"][0]
+
+
+@pytest.mark.parametrize("flux_channel", ["0/flux", "1/flux"])
+@pytest.mark.parametrize("target", [(0, 1), (1, 0)])
+def test_chevron_update(platform, target, flux_channel):
+    others = platform.natives.two_qubit[0, 1]["CZ"][1:]
+    _update(_results(flux_channel), platform, target)
+    (channel, pulse), *new_others = platform.natives.two_qubit[0, 1]["CZ"]
+    assert channel == flux_channel
+    assert (pulse.amplitude, pulse.duration) == (0.3, 32.0)
+    # only the interaction pulse of the CZ is updated
+    assert new_others == list(others)
+    # the other gates of the pair are kept
+    assert "iSWAP" in platform.natives.two_qubit[0, 1]
+
+
+def test_select_flux_channel(platform):
+    def channel(flux_qubit):
+        return select_flux_channel(platform, (0, 1), "CZ", flux_qubit)
+
+    # qubit 1 has the higher frequency
+    assert channel("low") == "0/flux"
+    assert channel("high") == "1/flux"
+    # by default, the qubit fluxed by the gate in the platform
+    _update(_results("0/flux"), platform, (0, 1))
+    assert channel(None) == "0/flux"
+    # or the higher-frequency one if there is none
+    del platform.natives.two_qubit[0, 1]["CZ"]
+    assert channel(None) == "1/flux"
+
+
+@pytest.mark.parametrize("name", ["chevron", "chevron_signal"])
+@pytest.mark.parametrize("missing_pair", [False, True])
+def test_chevron_missing_gate(platform, missing_pair, name):
+    """The gate is calibrated from scratch, on the flux line of the chosen qubit."""
+    two_qubit = platform.natives.two_qubit
+    if missing_pair:
+        del two_qubit[0, 1]
+    else:
+        del two_qubit[0, 1]["CZ"]
+    protocol = getattr(protocols, name)
+    parameters = protocol.parameters_type.load(
+        {
+            "amplitude": (0.1, 0.3, 0.05),
+            "duration": (10, 30, 5),
+            "nshots": 10,
+            "flux_qubit": "low",
+        }
+    )
+    data = protocol.acquisition(parameters, platform, [(0, 1)])
+    assert data.flux_channel == {(0, 1): "0/flux"}
+
+    _update(_results("0/flux"), platform, (0, 1))
+    ((channel, pulse),) = platform.natives.two_qubit[0, 1]["CZ"]
+    assert channel == "0/flux"
     assert (pulse.amplitude, pulse.duration) == (0.3, 32.0)
 
 
@@ -116,6 +173,7 @@ def _chevron_sequence(platform, pairs, parking=True):
     return chevron_sequence(
         platform,
         pairs,
+        [f"{high}/flux" for _, high in pairs],
         (0.1, 0.2, 0.05),
         (10, 20, 5),
         parking=parking,
@@ -135,6 +193,15 @@ def _chevron_sequence(platform, pairs, parking=True):
 )
 def test_chevron_sequence_disjoint(pairs, parked):
     _chevron_sequence(_parking_platform(parked), pairs)
+
+
+def test_chevron_sequence_flux_channel():
+    """The flux pulse moves to the given channel, replacing its parking pulse."""
+    platform = _parking_platform({(0, 1): ["0/flux", "4/flux"]})
+    sequence, _, _ = chevron_sequence(
+        platform, [(0, 1)], ["0/flux"], (0.1, 0.2, 0.05), (10, 20, 5), parking=True
+    )
+    assert [ch for ch, _ in sequence if "flux" in ch] == ["0/flux", "4/flux"]
 
 
 @pytest.mark.parametrize(

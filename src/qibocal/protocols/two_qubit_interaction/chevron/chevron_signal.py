@@ -21,7 +21,7 @@ from .chevron import (
     _plot,
     _update,
 )
-from .utils import chevron_sequence
+from .utils import chevron_sequence, select_flux_channel
 
 __all__ = ["chevron_signal"]
 
@@ -69,11 +69,17 @@ def _aquisition(
         frequency_order={
             canonical(pair): order_pair(pair, platform) for pair in targets
         },
+        flux_channel={
+            canonical(pair): select_flux_channel(
+                platform, order_pair(pair, platform), params.native, params.flux_qubit
+            )
+            for pair in targets
+        },
     )
     # energy levels analysis, only shown in the report
     data.interaction_model = interaction.interaction_models(
         platform,
-        list(data.frequency_order),
+        data.flux_channel,
         params.native,
         amplitude_range=amplitude,
         strict=params.energy_levels_analysis_only,
@@ -85,6 +91,7 @@ def _aquisition(
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
         ordered_pairs=list(data.frequency_order.values()),
+        flux_channels=list(data.flux_channel.values()),
         amplitude=amplitude,
         duration=duration,
         parking=params.parking,

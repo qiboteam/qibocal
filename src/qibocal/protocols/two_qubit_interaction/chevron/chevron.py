@@ -23,7 +23,12 @@ from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to
 from .... import update
 from ..utils import order_pair
 from . import interaction_analysis as interaction
-from .utils import chevron_sequence, fit_gate_parameters
+from .utils import (
+    chevron_sequence,
+    fit_gate_parameters,
+    interaction_gate,
+    select_flux_channel,
+)
 
 __all__ = ["chevron"]
 
@@ -54,6 +59,12 @@ class ChevronParameters(Parameters):
     """Whether to park non interacting qubits or not."""
     native: Literal["CZ", "iSWAP"] = "CZ"
     """Two qubit interaction to be calibrated."""
+    flux_qubit: Literal["low", "high"] | None = None
+    """Whether to flux the qubit with the lower or the higher frequency.
+
+    By default it is the one fluxed by the gate in the platform, or the one with the
+    higher frequency if the gate is missing.
+    """
     energy_levels_analysis_only: bool = False
     """Run only the energy levels analysis without acquisition.
 
@@ -88,6 +99,8 @@ class ChevronResults(Results):
 
     native: Literal["CZ", "iSWAP"]
     """Two qubit interaction to be calibrated."""
+    flux_channel: dict[QubitPairId, str]
+    """Channel of the flux pulse, for each pair."""
     duration: dict[QubitPairId, float] = field(default_factory=dict)
     """Gate duration [ns], the first return for CZ and the first exchange for iSWAP."""
     amplitude: dict[QubitPairId, float] = field(default_factory=dict)
@@ -115,6 +128,8 @@ class ChevronData(Data):
     """Shots per point, which set the binomial noise of the probabilities."""
     frequency_order: dict[QubitPairId, QubitPairId]
     """Lower- and higher-frequency qubit of each pair."""
+    flux_channel: dict[QubitPairId, str]
+    """Channel of the flux pulse, for each pair."""
     interaction_model: dict[QubitPairId, dict] = field(default_factory=dict)
     """Calibration values entering the meaningful parameters for the interaction.
 
@@ -154,12 +169,18 @@ def _aquisition(
         frequency_order={
             canonical(pair): order_pair(pair, platform) for pair in targets
         },
+        flux_channel={
+            canonical(pair): select_flux_channel(
+                platform, order_pair(pair, platform), params.native, params.flux_qubit
+            )
+            for pair in targets
+        },
     )
 
     # energy levels analysis, only shown in the report
     data.interaction_model = interaction.interaction_models(
         platform,
-        list(data.frequency_order),
+        data.flux_channel,
         params.native,
         amplitude_range=amplitude,
         strict=params.energy_levels_analysis_only,
@@ -171,6 +192,7 @@ def _aquisition(
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
         ordered_pairs=list(data.frequency_order.values()),
+        flux_channels=list(data.flux_channel.values()),
         amplitude=amplitude,
         duration=duration,
         parking=params.parking,
@@ -212,7 +234,12 @@ def _fit(data: ChevronData) -> ChevronResults:
             )
         except Exception as e:
             log.warning(f"Chevron fit failed for pair {pair} due to {e}")
-    return ChevronResults(native=data.native, amplitude=amplitude, duration=duration)
+    return ChevronResults(
+        native=data.native,
+        flux_channel=data.flux_channel,
+        amplitude=amplitude,
+        duration=duration,
+    )
 
 
 def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
@@ -292,7 +319,7 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
 
         fitting_report = table_html(
             table_dict(
-                high,
+                data.flux_channel[target],
                 ["Resonance amplitude [a.u.]", f"{fit.native} duration [ns]"],
                 [
                     fit.amplitude[target],
@@ -333,12 +360,13 @@ def _update(
         return
 
     pair = canonical(target)
-    getattr(update, f"{results.native}_duration")(
-        results.duration[pair], platform, target
+    gate = interaction_gate(platform, pair, results.native, results.flux_channel[pair])
+    channel, pulse_ = gate[0]
+    pulse = update.replace(
+        pulse_, amplitude=results.amplitude[pair], duration=results.duration[pair]
     )
-    getattr(update, f"{results.native}_amplitude")(
-        results.amplitude[pair], platform, target
-    )
+    gate[0] = (channel, pulse)
+    update.two_qubit_gate(gate, results.native, platform, pair)
 
 
 chevron = Protocol(_aquisition, _fit, _plot, _update, two_qubit_gates=True)

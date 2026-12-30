@@ -106,8 +106,8 @@ def best_snz_point(angles, leakages, x, y, sigma=1):
     first order in ``alpha^2``, with ``cos(phi_2Q) ~ -1`` in the leakage term, is
     ``0.3 (1 + cos(phi_2Q)) + alpha^2 / 4`` and ``alpha^2 / 4 = L1``.
 
-    The measured qubit is the fluxed one, which leaks to |2>. So ``leakages`` is
-    right only if the readout counts |2> as |1>, else it is too small.
+    The measured qubit is the one with the higher frequency, which leaks to |2>. So
+    ``leakages`` is right only if the readout counts |2> as |1>, else it is too small.
 
     ``angles`` (via ``cos`` and ``sin``) and ``leakages`` are Gaussian-smoothed
     first (``sigma`` in grid points) so single noisy pixels do not win. The returned
