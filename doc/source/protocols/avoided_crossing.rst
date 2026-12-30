@@ -71,7 +71,8 @@ It follows a runcard example of this experiment.
         relaxation_time: 50000
 
 ``bias`` and ``frequency`` accept ``[start, stop, step]`` ranges; ``[center, width, step]``
-centers the frequency sweep on the drive frequency of the lower-frequency qubit.
+centers the frequency sweep on the drive frequency of the lower-frequency qubit, and the
+bias sweep on zero, i.e. on the existing DC flux offset.
 At least seven bias points and five frequency points are required to detect a crossing.
 
 The expected output is the following:

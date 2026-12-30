@@ -100,7 +100,10 @@ class AvoidedCrossingParameters(Parameters):
 
     bias: RangeLike
     """Higher-frequency qubit flux pulse amplitude range [a.u.], applied on top
-    of its DC flux offset."""
+    of its DC flux offset.
+
+    Center-relative ranges are centered on zero, i.e. on the DC flux offset.
+    """
     frequency: RangeLike
     """Spectroscopy frequency range [Hz] for the lower-frequency qubit.
 
