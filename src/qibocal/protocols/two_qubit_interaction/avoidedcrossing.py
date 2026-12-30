@@ -129,10 +129,15 @@ class AvoidedCrossingData(Data):
         return np.unique(self.data[pair]["freq"])
 
     def pair_signal(self, pair: QubitPairId) -> tuple[npt.NDArray, npt.NDArray]:
-        """Return the I/Q signals of both qubits for the given pair."""
+        """Return the I/Q signals of both qubits for the given pair.
+
+        Points are sorted by ascending bias, then frequency, to match the sorted
+        axes of ``bias`` and ``pair_frequency`` also for descending sweeps.
+        """
+        points = np.sort(self[pair], order=["bias", "freq"])
         qubit_dict = {}
         for qubit in ("low", "high"):
-            iq = np.column_stack((self[pair][f"{qubit}_i"], self[pair][f"{qubit}_q"]))
+            iq = np.column_stack((points[f"{qubit}_i"], points[f"{qubit}_q"]))
             signal = (
                 PCA().fit_transform(iq)[:, 0]
                 if len(iq) and np.isfinite(iq).all() and np.any(iq != iq[0])
