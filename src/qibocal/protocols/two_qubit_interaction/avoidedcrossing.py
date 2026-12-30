@@ -43,7 +43,6 @@ from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
     AveragingMode,
-    GaussianSquare,
     Parameter,
     Pulse,
     PulseId,
@@ -85,7 +84,7 @@ AvoidedCrossingType = np.dtype(
         ("high_q", float),
     ]
 )
-"""One map point: coupler bias, drive frequency and both readouts' I/Q components."""
+"""One map point: fluxed qubit bias, drive frequency and both readouts' I/Q components."""
 
 WINDOW = 10
 """Maximum half-width of numerical asymptote estimates, in bias steps."""
@@ -171,15 +170,11 @@ class AvoidedCrossingResults(Results):
     peak_frequencies: dict[QubitPairId, list[float]] = field(default_factory=dict)
     """All extracted peak frequencies [Hz] for each pair's mean readout map."""
     inliers: dict[QubitPairId, list] = field(default_factory=dict)
-    """Successful RANSAC fits: ``bias``, ``frequency``, ``slope``, ``coupling`` [Hz],
-    and the boolean ``inliers`` mask over the full extracted peak set."""
-    coupler: dict[QubitPairId, dict] = field(default_factory=dict)
-    """Parabola ``coefficients`` ``[c2, c1, c0]`` with their ``errors``, the vertex
-    ``sweetspot`` [a.u.] and ``frequency`` [Hz], and ``dof``.
-    Errors describe the scatter of the constraints, not measurement uncertainties."""
+    """Boolean RANSAC ``inliers`` mask over the full extracted peak set, stored only
+    for successful fits."""
 
     def __contains__(self, key):
-        # Crossings may exist without a coupler fit, and are still worth reporting.
+        # Crossings may exist without a RANSAC fit, and are still worth reporting.
         return tuple(key) in self.crossings
 
 
@@ -200,7 +195,7 @@ def _acquisition(
     flux_pulse = Pulse(
         duration=params.pulse_duration,
         amplitude=flux_range[0],
-        envelope=GaussianSquare(sigma=0.2, risefall=0),
+        envelope=Rectangular(),
     )
 
     full_sequence = PulseSequence()
@@ -224,7 +219,7 @@ def _acquisition(
         assert high_flux_channel is not None, "High flux channel must exist"
         high_ro_pulses_id[pair] = high_ro_pulse.id
 
-        # Drive and coupler pulse play together; the readout waits for both to end.
+        # Drive and flux pulse play together; the readout waits for both to end.
         sequence = PulseSequence(
             [(low_qd_channel, drive_pulse), (high_flux_channel, flux_pulse)]
         )
@@ -271,7 +266,6 @@ def _acquisition(
     flux_array = np.array(flux_sweeper.values)
     for pair in targets:
         freq = np.array(drive_sweepers[pair].values)
-        low_freq_q, high_freq_q = pair
         data.register_qubit(
             AvoidedCrossingType,
             pair,
@@ -630,16 +624,15 @@ def _fit(data: AvoidedCrossingData) -> AvoidedCrossingResults:
                     results.crossings[pair][0],
                     frequencies,
                 )
-                if fit_hyperbola is not None:
-                    results.crossings[pair] = [
-                        {
-                            key: value
-                            for key, value in fit_hyperbola.items()
-                            if key != "inliers"
-                        }
-                    ]
-                    results.inliers[pair] = fit_hyperbola["inliers"]
-                    results.crosstalk[pair] = fit_hyperbola["crosstalk"]
+                results.crossings[pair] = [
+                    {
+                        key: value
+                        for key, value in fit_hyperbola.items()
+                        if key != "inliers"
+                    }
+                ]
+                results.inliers[pair] = fit_hyperbola["inliers"]
+                results.crosstalk[pair] = fit_hyperbola["crosstalk"]
             except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
                 log.warning(
                     "RANSAC failed for pair %s near bias %.6g: %s",
