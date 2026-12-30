@@ -13,9 +13,15 @@ from qibolab import (
 
 from qibocal.auto.operation import Data, QubitId, Results
 from qibocal.calibration import CalibrationPlatform
-from qibocal.fitting.classifier.qubit_fit import QubitFit
 from qibocal.protocols.plotting import data_trace
-from qibocal.protocols.utils import binomial_error, table_dict, table_html
+from qibocal.protocols.utils import (
+    binomial_error,
+    classify,
+    compute_assignment_fidelity,
+    linear_classifier,
+    table_dict,
+    table_html,
+)
 
 
 @dataclass
@@ -85,22 +91,6 @@ def base_sequence(
     return [sequence_0, sequence_1], readouts
 
 
-def fit_classification_model(
-    measured_0: npt.NDArray[np.float64], measured_1: npt.NDArray[np.float64]
-) -> QubitFit:
-    """Fit a binary readout classification model to IQ samples.
-
-    It returns the fitted qubit classification model.
-    """
-
-    model = QubitFit()
-    model.fit(
-        np.concatenate((measured_0, measured_1)),
-        np.asarray([0] * len(measured_0) + [1] * len(measured_1)),
-    )
-    return model
-
-
 def fit_readout_classification_models(
     targets: list[QubitId],
     parameter_dict: dict[QubitId, list[float]],
@@ -134,23 +124,18 @@ def fit_readout_classification_models(
                 data[qubit, 0, param] = sweep_state_0
                 data[qubit, 1, param] = sweep_state_1
 
-            fitted_result = fit_classification_model(sweep_state_0, sweep_state_1)
+            angle, threshold = linear_classifier(sweep_state_0, sweep_state_1)
+            labels_0 = classify(sweep_state_0, angle, threshold)
+            labels_1 = classify(sweep_state_1, angle, threshold)
+            fidelity = compute_assignment_fidelity(labels_1, labels_0)
             # binomial error of the fidelity, computed here rather than in the plot
             # because the IQ shots are dropped unless save_iq
-            error_0 = np.mean(fitted_result.predict(sweep_state_0))
-            error_1 = 1 - np.mean(fitted_result.predict(sweep_state_1))
             fidelity_error = 0.5 * np.hypot(
-                binomial_error(error_0, len(sweep_state_0)),
-                binomial_error(error_1, len(sweep_state_1)),
+                binomial_error(np.mean(labels_0), len(sweep_state_0)),
+                binomial_error(1 - np.mean(labels_1), len(sweep_state_1)),
             )
-
             fit_res.setdefault(qubit, []).append(
-                [
-                    fitted_result.assignment_fidelity,
-                    fitted_result.angle,
-                    fitted_result.threshold,
-                    fidelity_error,
-                ]
+                [fidelity, angle, threshold, fidelity_error]
             )
 
     return ReadoutData(
