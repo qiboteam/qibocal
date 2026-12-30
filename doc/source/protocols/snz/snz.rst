@@ -74,9 +74,10 @@ measured chevron, with the extracted :math:`t_\text{lim}`, is shown below.
           ]
         }
 
-    Further elements (e.g. parking pulses, virtual Z phases) may follow and are left
-    untouched. Flux pulses on both qubits, split flux pulses or tunable-coupler pulses
-    are not supported.
+    Only this pulse is calibrated, so gates activated by more than one pulse, e.g. flux
+    pulses on both qubits or a tunable-coupler pulse, are not supported. Further
+    elements, e.g. parking pulses or virtual Z phases, may follow and are left untouched.
+    Parking pulses should last at least as long as the longest SNZ pulse of the sweep.
 
 All times in the protocol parameters (``tp``, ``t_idling``, ``t_idle_*``,
 ``padding_duration``) are in ns. Idling and padding times must correspond to a whole

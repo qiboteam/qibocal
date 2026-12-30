@@ -1,9 +1,10 @@
+from collections import defaultdict
 from inspect import Parameter, signature
 
 import numpy as np
 import pytest
 from qibo import gates
-from qibolab import Pulse, VirtualZ
+from qibolab import Pulse, PulseSequence, Rectangular, VirtualZ
 
 from qibocal.protocols.two_qubit_interaction.utils import order_pair, sinusoid
 from qibocal.protocols.two_qubit_interaction.virtual_z_phases import (
@@ -37,6 +38,27 @@ def test_create_sequence_keyword_phase(platform):
     assert fluxes == [flux]
     with pytest.raises(TypeError):
         create_sequence(platform, "I", *pair, 16, 80, flux_pulse, -0.7)
+
+
+def test_create_sequence_parking(platform):
+    """The parking pulse is played with the flux pulse, the virtual Z phases are not."""
+    cz = platform.natives.two_qubit[0, 1]["CZ"]
+    parking = Pulse(duration=50, amplitude=0.1, envelope=Rectangular())
+    platform.update(
+        {"native_gates.two_qubit.0-1.CZ": PulseSequence([*cz, ("2/flux", parking)])}
+    )
+    dt = 16
+    sequence, _, vz = create_sequence(platform, "I", 0, 1, dt)
+
+    assert [p for _, p in sequence if isinstance(p, VirtualZ)] == [vz]
+    clock, starts = defaultdict(float), defaultdict(list)
+    for ch, pulse in sequence.align_to_delays():
+        if isinstance(pulse, Pulse):
+            starts[ch].append(clock[ch])
+        clock[ch] += pulse.duration
+    assert starts["2/flux"] == starts["1/flux"]
+    # the final R90 waits for the longest pulse of the gate
+    assert starts["0/drive"][-1] == starts["2/flux"][0] + parking.duration + dt
 
 
 def test_phase_correction_sign(platform):
