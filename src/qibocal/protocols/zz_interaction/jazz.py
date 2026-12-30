@@ -3,6 +3,7 @@ from itertools import chain
 
 import numpy as np
 import scipy
+import scipy.constants
 from plotly.subplots import make_subplots
 from qibolab import (
     AcquisitionType,
