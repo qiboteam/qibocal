@@ -1,4 +1,3 @@
-import io
 import pathlib
 
 from jinja2 import Environment, FileSystemLoader
@@ -54,14 +53,9 @@ def plotter(
     completed node on specific target.
     """
     figures, fitting_report = generate_figures_and_report(node, target)
-    buffer = io.StringIO()
-    html_list = []
-    for figure in figures:
-        figure.write_html(buffer, include_plotlyjs=False, full_html=False)
-        buffer.seek(0)
-        html_list.append(buffer.read())
-    buffer.close()
-    all_html = "".join(html_list)
+    all_html = "".join(
+        figure.to_html(include_plotlyjs=False, full_html=False) for figure in figures
+    )
     return all_html, fitting_report
 
 
