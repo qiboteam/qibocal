@@ -10,6 +10,7 @@ from qibocal import protocols
 from qibocal.natives import canonical
 from qibocal.protocols.two_qubit_interaction.chevron.chevron import (
     ChevronData,
+    ChevronParameters,
     ChevronResults,
     _fit,
     _update,
@@ -57,6 +58,11 @@ def test_chevron_update(platform, target, flux_channel):
     assert new_others == list(others)
     # the other gates of the pair are kept
     assert "iSWAP" in platform.natives.two_qubit[0, 1]
+
+
+def test_chevron_unknown_native():
+    with pytest.raises(ValueError, match="cz"):
+        ChevronParameters(native="cz")
 
 
 def test_select_flux_channel(platform):

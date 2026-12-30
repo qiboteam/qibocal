@@ -17,8 +17,8 @@ from qibocal.auto.operation import (
 )
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
-from qibocal.natives import canonical
-from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to_range
+from qibocal.natives import SYMMETRIC_NATIVES, canonical
+from qibocal.protocols.utils import Range, RangeLike, table_html, to_range
 
 from .... import update
 from ..utils import order_pair
@@ -71,6 +71,11 @@ class ChevronParameters(Parameters):
     The report shows the energies of the interacting states and their interaction
     points, for both CZ and iSWAP.
     """
+
+    def __post_init__(self):
+        # an unknown gate would be created as a missing one
+        if self.native not in SYMMETRIC_NATIVES:
+            raise ValueError(f"native must be CZ or iSWAP, not {self.native}.")
 
     def amplitude_range(self) -> Range | None:
         if self.energy_levels_analysis_only:
@@ -318,14 +323,14 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
                 )
 
         fitting_report = table_html(
-            table_dict(
-                data.flux_channel[target],
-                ["Resonance amplitude [a.u.]", f"{fit.native} duration [ns]"],
-                [
-                    fit.amplitude[target],
-                    np.round(fit.duration[target], 1),
+            {
+                "Flux channel": data.flux_channel[target],
+                "Parameters": [
+                    "Resonance amplitude [a.u.]",
+                    f"{fit.native} duration [ns]",
                 ],
-            )
+                "Values": [fit.amplitude[target], np.round(fit.duration[target], 1)],
+            }
         )
 
     fig.update_layout(
