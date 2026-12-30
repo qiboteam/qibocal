@@ -24,8 +24,8 @@ Analysis
     Extract peaks once from the mean of the sign-aligned readout PCA maps.
     Estimate the crosstalk slope ``k`` from a robust line through the bright branch,
     away from the crossings. Estimate crossings from minima of the branch separation
-    or bright-branch jumps, and align their frequencies to the common driven-qubit
-    line. If exactly one crossing is detected, RANSAC-fit its eigenbranches,
+    or bright-branch jumps, validate them again with the final ``k``, and align their
+    frequencies to the common driven-qubit line. If exactly one crossing is detected, RANSAC-fit its eigenbranches,
     including ``k``, using the full extracted peak set. Otherwise, report and plot
     the estimates without fitting.
 
@@ -413,6 +413,7 @@ def _crossings(bias, frequencies, signal, extracted_bias, extracted_frequency):
                     "frequency": float(midpoint),
                     "slope": total,
                     "coupling": float(np.diff(branches[segment[minimum]])[0] / 2),
+                    "span": float(np.ptp(bias[indices])),
                 }
             )
 
@@ -465,6 +466,8 @@ def _crossings(bias, frequencies, signal, extracted_bias, extracted_frequency):
                     "coupling": float(
                         abs(np.diff(peak_frequency[index : index + 2])[0]) / 2
                     ),
+                    "span": float(np.ptp(peak_bias[start:stop])),
+                    "jump": float(jumps[index]),
                 }
             )
 
@@ -475,10 +478,20 @@ def _crossings(bias, frequencies, signal, extracted_bias, extracted_frequency):
         exclude=[crossing["bias"] for crossing in estimates],
         half_width=WINDOW * bias_step,
     )
+    # Re-check the candidates with the refined crosstalk, which can change the
+    # detuning slope accepted with the first-pass one.
+    validated = []
     for crossing in estimates:
+        span, jump = crossing.pop("span"), crossing.pop("jump", None)
+        detuning_slope = crossing["slope"] - 2 * crosstalk
+        if abs(detuning_slope) * span < 3 * df or (
+            jump is not None and detuning_slope * jump >= 0
+        ):
+            continue
         crossing["slope"] = float(crossing["slope"] - crosstalk)
         crossing["crosstalk"] = crosstalk
-    return sorted(estimates, key=lambda crossing: crossing["bias"])
+        validated.append(crossing)
+    return sorted(validated, key=lambda crossing: crossing["bias"])
 
 
 def _avoided_crossing(

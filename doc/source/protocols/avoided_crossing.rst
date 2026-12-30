@@ -39,6 +39,8 @@ projections are sign-aligned and averaged. At most two peaks per bias are extrac
 mean map. The crosstalk :math:`k` is estimated with a robust linear fit of the brightest
 branch away from the crossings, while the crossings are identified from the minima of the
 branch separation or, if only one branch is visible, from jumps of the brightest branch.
+Candidates are validated again with the final estimate of :math:`k`, and discarded if the
+detuning slope :math:`m-k` becomes too small or inconsistent with the observed jump.
 If exactly one crossing is detected, its parameters :math:`x_c`, :math:`f_0`, :math:`m`,
 :math:`k` and :math:`g` are refined by fitting the model above with RANSAC on all extracted
 peaks. If several crossings are detected the fit is skipped: all crossings are placed on the
