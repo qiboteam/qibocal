@@ -163,7 +163,6 @@ def _acquisition(
                     setup,
                     target_q,
                     control_q,
-                    pair,
                     params.dt,
                     flux_pulse_max_duration=params.duration_max,
                 )

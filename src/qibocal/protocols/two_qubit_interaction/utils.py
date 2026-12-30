@@ -152,39 +152,33 @@ def fit_virtualz(
     data: dict,
     pair: list,
     thetas: list,
-    key=None,
 ):
     fitted_parameters = {}
     angle = {}
     virtual_phase = {}
     leakage = {}
     fitted_param = {}
-    if key is None:
-        key = pair
 
-    target, control = pair
     for setup in ["I", "X"]:
-        target_data = data[target, control, setup][0]
+        target_data = data[*pair, setup][0]
         try:
             params = fit_sinusoid(np.array(thetas), target_data)
-            fitted_param[target, control, setup] = params
+            fitted_param[*pair, setup] = params
         except Exception as e:
-            log.warning(f"CZ fit failed for pair ({target, control}) due to {e}.")
+            log.warning(f"CZ fit failed for pair {pair} due to {e}.")
 
     for setup in ["I", "X"]:
         # leakage estimate: L = m /2
         # See NZ paper from Di Carlo
         # approximation which does not need qutrits
         # https://arxiv.org/pdf/1903.02492.pdf
-        leakage[key] = 0.5 * float(
-            np.mean(data[target, control, "X"][1] - data[target, control, "I"][1])
-        )
+        leakage[pair] = 0.5 * float(np.mean(data[*pair, "X"][1] - data[*pair, "I"][1]))
 
-        angle[key] = phase_diff(
-            fitted_param[target, control, "X"][2],
-            fitted_param[target, control, "I"][2],
+        angle[pair] = phase_diff(
+            fitted_param[*pair, "X"][2],
+            fitted_param[*pair, "I"][2],
         )
-        virtual_phase[key] = fitted_param[target, control, "I"][2]
-        fitted_parameters[key, setup] = fitted_param[target, control, setup]
+        virtual_phase[pair] = fitted_param[*pair, "I"][2]
+        fitted_parameters[pair, setup] = fitted_param[*pair, setup]
 
     return fitted_parameters, virtual_phase, angle, leakage

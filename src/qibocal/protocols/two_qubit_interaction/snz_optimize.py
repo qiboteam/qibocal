@@ -113,7 +113,10 @@ class SNZFinetuningData(Data):
     amplitudes: list = field(default_factory=list)
     """"Amplitudes swept."""
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
-    """Raw data, for each (lower-frequency qubit, higher-frequency qubit, setup)."""
+    """Raw data, for each canonical pair and setup.
+
+    The first axis is (lower-frequency qubit, higher-frequency qubit).
+    """
     tp: float | None = None
     """Pulse time, i.e. the non-zero flux part of the SNZ shape [ns]."""
     t_idling: float | None = None
@@ -152,7 +155,7 @@ def _aquisition(
     t_idling = to_samples(params.t_idling, platform.sampling_rate)
     padding = to_samples(params.padding_duration, platform.sampling_rate)
 
-    for pair in targets:
+    for pair in map(canonical, targets):
         target_vz, other_qubit_vz = order_pair(pair, platform)
         # Find CZ flux pulse
         cz_sequence = two_qubit_native(platform, pair, "CZ")
@@ -161,8 +164,8 @@ def _aquisition(
         assert len(flux_pulses) == 1, "Only 1 flux pulse is supported"
         cz_flux_pulse = flux_pulses[0]
 
-        data.data[target_vz, other_qubit_vz, "I"] = []
-        data.data[target_vz, other_qubit_vz, "X"] = []
+        data.data[*pair, "I"] = []
+        data.data[*pair, "X"] = []
 
         # Build all sequences (one per amplitude-ratio/setup combination) so that a
         # single platform.execute call can acquire the whole sweep grid.
@@ -190,7 +193,6 @@ def _aquisition(
                     setup,
                     target_vz,
                     other_qubit_vz,
-                    pair,
                     dt=params.flux_time_delay,  # TODO: when dt is zero a 16 ns is added
                     flux_pulse=flux_pulse,
                 )
@@ -231,13 +233,13 @@ def _aquisition(
         for ratio in params.amplitude_ratio_range:
             for setup in ("I", "X"):
                 ro_target_id, ro_control_id = readout_ids[(setup, ratio)]
-                data.data[target_vz, other_qubit_vz, setup].append(
+                data.data[*pair, setup].append(
                     np.stack([results[ro_target_id], results[ro_control_id]])
                 )
 
         for setup in ("I", "X"):
-            data.data[target_vz, other_qubit_vz, setup] = np.moveaxis(
-                np.array(data.data[target_vz, other_qubit_vz, setup]), [0, 1], [2, 0]
+            data.data[*pair, setup] = np.moveaxis(
+                np.array(data.data[*pair, setup]), [0, 1], [2, 0]
             )
     return data
 
@@ -254,11 +256,10 @@ def _fit(
     best_amplitude, best_rel_amplitude = {}, {}
     best_leakage, best_angle = {}, {}
     for pair in data.pairs:
-        _pair = canonical(pair)
-        angles[_pair], leakages[_pair], virtual_phases[_pair] = [], [], []
+        angles[pair], leakages[pair], virtual_phases[pair] = [], [], []
         (
-            fitted_parameters[_pair[0], _pair[1], "I"],
-            fitted_parameters[_pair[0], _pair[1], "X"],
+            fitted_parameters[*pair, "I"],
+            fitted_parameters[*pair, "X"],
         ) = [], []
 
         for i in range(len(data.amplitudes)):
@@ -267,22 +268,21 @@ def _fit(
                     data.parse(i, j),
                     pair,
                     thetas=data.thetas,
-                    key=_pair,
                 )
-                angles[_pair].append(new_angle[_pair])
-                leakages[_pair].append(new_leak[_pair])
-                virtual_phases[_pair].append(new_phases[_pair])
+                angles[pair].append(new_angle[pair])
+                leakages[pair].append(new_leak[pair])
+                virtual_phases[pair].append(new_phases[pair])
                 for setup in ["I", "X"]:
-                    fitted_parameters[_pair[0], _pair[1], setup].append(
-                        new_fitted_parameter[_pair, setup]
+                    fitted_parameters[*pair, setup].append(
+                        new_fitted_parameter[pair, setup]
                     )
         angles_ = (
-            np.array(angles[_pair])
+            np.array(angles[pair])
             .reshape(len(data.amplitudes), len(data.rel_amplitudes))
             .T
         )
         leakages_ = (
-            np.array(leakages[_pair])
+            np.array(leakages[pair])
             .reshape(len(data.amplitudes), len(data.rel_amplitudes))
             .T
         )
@@ -291,10 +291,10 @@ def _fit(
         best = best_snz_point(angles_, leakages_, x, y)
         if best is not None:
             (
-                best_amplitude[_pair],
-                best_rel_amplitude[_pair],
-                best_angle[_pair],
-                best_leakage[_pair],
+                best_amplitude[pair],
+                best_rel_amplitude[pair],
+                best_angle[pair],
+                best_leakage[pair],
             ) = best
     return SNZFinetuningResults(
         virtual_phases=virtual_phases,
