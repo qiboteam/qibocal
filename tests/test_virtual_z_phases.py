@@ -22,9 +22,9 @@ def test_create_sequence_keyword_phase(platform):
         signature(create_sequence).parameters["vzphase"].kind == Parameter.KEYWORD_ONLY
     )
     pair = order_pair((0, 1), platform)
-    _, flux_pulse, _ = create_sequence(platform, "I", *pair, pair, 16)
+    _, flux_pulse, _ = create_sequence(platform, "I", *pair, 16)
     sequence, flux, vz = create_sequence(
-        platform, "I", *pair, pair, 16, 80, flux_pulse, vzphase=-0.7
+        platform, "I", *pair, 16, 80, flux_pulse, vzphase=-0.7
     )
 
     assert flux.duration == 80
@@ -36,7 +36,7 @@ def test_create_sequence_keyword_phase(platform):
     ]
     assert fluxes == [flux]
     with pytest.raises(TypeError):
-        create_sequence(platform, "I", *pair, pair, 16, 80, flux_pulse, -0.7)
+        create_sequence(platform, "I", *pair, 16, 80, flux_pulse, -0.7)
 
 
 def test_phase_correction_sign(platform):
@@ -45,7 +45,7 @@ def test_phase_correction_sign(platform):
     pair = order_pair((0, 1), platform)
     probabilities = []
     for theta in thetas:
-        sequence, _, _ = create_sequence(platform, "I", *pair, pair, 16, vzphase=-theta)
+        sequence, _, _ = create_sequence(platform, "I", *pair, 16, vzphase=-theta)
         pulses = [
             pulse
             for pulse in sequence.to_relative_phases().channel(

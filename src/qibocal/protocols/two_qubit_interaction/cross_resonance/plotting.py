@@ -48,7 +48,6 @@ def tomography_cr_plot(
     else:
         annotation = "CR gate duration [ns]"
 
-    target = target if target in data.pairs else (target[1], target[0])
     for i, basis in enumerate(Basis):
         for setup in SetControl:
             pair_data = data.data[target[0], target[1], basis, setup]

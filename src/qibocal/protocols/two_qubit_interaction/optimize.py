@@ -20,7 +20,7 @@ from qibocal.auto.operation import (
 from qibocal.calibration import CalibrationPlatform
 from qibocal.protocols.utils import table_dict, table_html
 
-from .utils import fit_virtualz, order_pair
+from .utils import fit_virtualz
 from .virtual_z_phases import create_sequence
 
 __all__ = ["optimize_two_qubit_gate"]
@@ -113,7 +113,6 @@ class OptimizeTwoQubitGateData(Data):
 
     data: dict[tuple, npt.NDArray] = field(default_factory=dict)
     """Raw data."""
-    _sorted_pairs: list[QubitPairId] = field(default_factory=dict)
     thetas: list = field(default_factory=list)
     """Angles swept."""
     native: str = "CZ"
@@ -122,17 +121,6 @@ class OptimizeTwoQubitGateData(Data):
     """"Amplitudes swept."""
     durations: list = field(default_factory=list)
     """Durations swept."""
-
-    @property
-    def sorted_pairs(self):
-        return [
-            pair if isinstance(pair, tuple) else tuple(pair)
-            for pair in self._sorted_pairs
-        ]
-
-    @sorted_pairs.setter
-    def sorted_pairs(self, value):
-        self._sorted_pairs = value
 
     def parse(self, i, j):
         return {
@@ -155,16 +143,15 @@ def _acquisition(
     """
 
     data = OptimizeTwoQubitGateData(
-        _sorted_pairs=[order_pair(pair, platform) for pair in targets],
         thetas=params.theta_range.tolist(),
         amplitudes=params.amplitude_range.tolist(),
         durations=params.duration_range.tolist(),
         native=params.native,
     )
-    for ordered_pair in data.sorted_pairs:
+    for pair in targets:
         for target_q, control_q in (
-            (ordered_pair[0], ordered_pair[1]),
-            (ordered_pair[1], ordered_pair[0]),
+            (pair[0], pair[1]),
+            (pair[1], pair[0]),
         ):
             for setup in ("I", "X"):
                 (
@@ -176,7 +163,6 @@ def _acquisition(
                     setup,
                     target_q,
                     control_q,
-                    ordered_pair,
                     params.dt,
                     flux_pulse_max_duration=params.duration_max,
                 )
@@ -234,52 +220,47 @@ def _fit(
     best_amp = {}
     best_dur = {}
     best_virtual_phase = {}
-    for pair in data.sorted_pairs:
-        for target_q, control_q in (
-            (pair[0], pair[1]),
-            (pair[1], pair[0]),
-        ):
-            _pair = (target_q, control_q)
-            angles[_pair], leakages[_pair], virtual_phases[_pair] = [], [], []
-            best_angles[_pair], best_leakages[_pair] = [], []
-            best_angles_per_duration[_pair], best_leakages_per_duration[_pair] = [], []
-            (
-                fitted_parameters[_pair[0], _pair[1], "I"],
-                fitted_parameters[_pair[0], _pair[1], "X"],
-            ) = [], []
-            for i in range(len(data.durations)):
-                temp_angles = []
-                temp_leakages = []
-                for j in range(len(data.amplitudes)):
-                    new_fitted_parameter, new_phases, new_angle, new_leak = (
-                        fit_virtualz(data.parse(i, j), _pair, data.thetas)
+    for pair in data.pairs:
+        angles[pair], leakages[pair], virtual_phases[pair] = [], [], []
+        best_angles[pair], best_leakages[pair] = [], []
+        best_angles_per_duration[pair], best_leakages_per_duration[pair] = [], []
+        (
+            fitted_parameters[pair[0], pair[1], "I"],
+            fitted_parameters[pair[0], pair[1], "X"],
+        ) = [], []
+        for i in range(len(data.durations)):
+            temp_angles = []
+            temp_leakages = []
+            for j in range(len(data.amplitudes)):
+                new_fitted_parameter, new_phases, new_angle, new_leak = fit_virtualz(
+                    data.parse(i, j), pair, data.thetas
+                )
+                temp_angles.append(new_angle[pair])
+                temp_leakages.append(new_leak[pair])
+                angles[pair].append(new_angle[pair])
+                leakages[pair].append(new_leak[pair])
+                virtual_phases[pair].append(new_phases[pair])
+                for setup in ["I", "X"]:
+                    fitted_parameters[pair[0], pair[1], setup].append(
+                        new_fitted_parameter[pair, setup]
                     )
-                    temp_angles.append(new_angle[_pair])
-                    temp_leakages.append(new_leak[_pair])
-                    angles[_pair].append(new_angle[_pair])
-                    leakages[_pair].append(new_leak[_pair])
-                    virtual_phases[_pair].append(new_phases[_pair])
-                    for setup in ["I", "X"]:
-                        fitted_parameters[_pair[0], _pair[1], setup].append(
-                            new_fitted_parameter[_pair, setup]
-                        )
-                best_angles_per_duration[_pair].append(
-                    int(np.argmin(np.abs(np.pi - np.array(temp_angles))))
-                )
-                best_leakages_per_duration[_pair].append(
-                    np.where(np.array(temp_leakages) < 0.015)[0].tolist()
-                )
-            duration_index = max(
-                range(len(best_leakages_per_duration[_pair])),
-                key=lambda i: len(best_leakages_per_duration[_pair][i]),
+            best_angles_per_duration[pair].append(
+                int(np.argmin(np.abs(np.pi - np.array(temp_angles))))
             )
-            amplitude_index = best_angles_per_duration[_pair][duration_index]
+            best_leakages_per_duration[pair].append(
+                np.where(np.array(temp_leakages) < 0.015)[0].tolist()
+            )
+        duration_index = max(
+            range(len(best_leakages_per_duration[pair])),
+            key=lambda i: len(best_leakages_per_duration[pair][i]),
+        )
+        amplitude_index = best_angles_per_duration[pair][duration_index]
 
-            best_virtual_phase[_pair] = virtual_phases[_pair][
-                int(len(data.amplitudes) * duration_index + amplitude_index)
-            ]
-            best_dur[_pair] = data.durations[duration_index]
-            best_amp[_pair] = data.amplitudes[amplitude_index]
+        best_virtual_phase[pair] = virtual_phases[pair][
+            int(len(data.amplitudes) * duration_index + amplitude_index)
+        ]
+        best_dur[pair] = data.durations[duration_index]
+        best_amp[pair] = data.amplitudes[amplitude_index]
 
     return OptimizeTwoQubitGateResults(
         angles=angles,
@@ -303,8 +284,6 @@ def _plot(
     target: QubitPairId,
 ):
     """Plot routine for OptimizeTwoQubitGate."""
-    if target not in data.sorted_pairs:
-        target = (target[1], target[0])
     fitting_report = ""
 
     fig = make_subplots(
@@ -327,7 +306,7 @@ def _plot(
                 go.Heatmap(
                     x=data.durations,
                     y=data.amplitudes,
-                    z=np.array(fit.angles[target])
+                    z=np.array(fit.angles[target_q, control_q])
                     .reshape(len(data.durations), len(data.amplitudes))
                     .T,
                     zmin=0,
@@ -344,7 +323,9 @@ def _plot(
                 go.Scatter(
                     x=data.durations,
                     y=[
-                        data.amplitudes[fit.best_angles_per_duration[target][i]]
+                        data.amplitudes[
+                            fit.best_angles_per_duration[target_q, control_q][i]
+                        ]
                         for i in range(len(data.durations))
                     ],
                     line={"color": "black"},
@@ -361,7 +342,7 @@ def _plot(
                 go.Heatmap(
                     x=data.durations,
                     y=data.amplitudes,
-                    z=np.array(fit.leakages[target])
+                    z=np.array(fit.leakages[target_q, control_q])
                     .reshape(len(data.durations), len(data.amplitudes))
                     .T,
                     zmin=0,
@@ -381,16 +362,25 @@ def _plot(
                             data.durations[i]
                             for i in range(len(data.durations))
                             for _ in range(
-                                len(fit.best_leakages_per_duration[target][i])
+                                len(
+                                    fit.best_leakages_per_duration[target_q, control_q][
+                                        i
+                                    ]
+                                )
                             )
-                            if len(fit.best_leakages_per_duration[target][i]) > 0
+                            if len(
+                                fit.best_leakages_per_duration[target_q, control_q][i]
+                            )
+                            > 0
                         ]
                     ),
                     y=np.array(
                         [
                             data.amplitudes[idx]
                             for i in range(len(data.durations))
-                            for idx in fit.best_leakages_per_duration[target][i]
+                            for idx in fit.best_leakages_per_duration[
+                                target_q, control_q
+                            ][i]
                         ]
                     ),
                     line={"color": "gray"},
@@ -452,8 +442,6 @@ def _update(
     platform: CalibrationPlatform,
     target: QubitPairId,
 ):
-    # FIXME: quick fix for qubit order
-    target = tuple(sorted(target))
     update.virtual_phases(results.best_virtual_phase, results.native, platform, target)
     getattr(update, f"{results.native}_duration")(
         (results.best_dur[target] + results.best_dur[target[1], target[0]]) / 2,

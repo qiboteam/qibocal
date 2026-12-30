@@ -109,7 +109,6 @@ def create_sequence(
     setup: Literal["I", "X"],
     target_qubit: QubitId,
     control_qubit: QubitId,
-    ordered_pair: tuple[QubitId, QubitId],
     dt: float,
     flux_pulse_max_duration: float | None = None,
     flux_pulse: Pulse | None = None,
@@ -146,7 +145,9 @@ def create_sequence(
         sequence += control_natives.RX()
 
     # CZ
-    flux_channel, cz_pulse = two_qubit_native(platform, ordered_pair, "CZ")[0]
+    flux_channel, cz_pulse = two_qubit_native(
+        platform, (target_qubit, control_qubit), "CZ"
+    )[0]
     if flux_pulse is None:
         assert isinstance(cz_pulse, Pulse), "Flux pulse must be a Pulse object."
         flux_pulse = cz_pulse
@@ -230,7 +231,6 @@ def _acquisition(
                     setup,
                     target_q,
                     control_q,
-                    ordered_pair,
                     dt=params.dt,
                 )
 

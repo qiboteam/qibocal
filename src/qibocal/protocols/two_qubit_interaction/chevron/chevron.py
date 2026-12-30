@@ -1,7 +1,6 @@
 """SWAP experiment for two qubit gates, chevron plot."""
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import ClassVar, Literal
 
 import numpy as np
@@ -10,7 +9,6 @@ from plotly.subplots import make_subplots
 from qibolab import AcquisitionType, AveragingMode
 
 from qibocal.auto.operation import (
-    DATAFILE,
     Data,
     Parameters,
     Protocol,
@@ -19,6 +17,7 @@ from qibocal.auto.operation import (
 )
 from qibocal.calibration import CalibrationPlatform
 from qibocal.config import log
+from qibocal.natives import canonical
 from qibocal.protocols.utils import Range, RangeLike, table_dict, table_html, to_range
 
 from .... import update
@@ -95,9 +94,7 @@ class ChevronResults(Results):
     """Resonance flux amplitude."""
 
     def __contains__(self, key):
-        # results are stored under the frequency-ordered pair, the report may ask for
-        # the pair in runcard order
-        return super().__contains__(key) or super().__contains__(tuple(key)[::-1])
+        return super().__contains__(canonical(key))
 
 
 @dataclass
@@ -116,46 +113,19 @@ class ChevronData(Data):
     """Swept durations [ns]."""
     nshots: int
     """Shots per point, which set the binomial noise of the probabilities."""
+    frequency_order: dict[QubitPairId, QubitPairId]
+    """Lower- and higher-frequency qubit of each pair."""
     interaction_model: dict[QubitPairId, dict] = field(default_factory=dict)
     """Calibration values entering the meaningful parameters for the interaction.
 
     It differs from iSWAP and CZ.
     """
-    _sorted_pairs: list = field(init=False, repr=False, metadata={"exclude": True})
-    """Pairs to be calibrated sorted by frequency."""
     data: dict[QubitPairId, np.ndarray] = field(default_factory=dict)
-    """Raw data acquired."""
+    """Populations of the lower- and of the higher-frequency qubit, for each pair."""
     label: str | None = None
     """Label for the data."""
     signal: ClassVar[bool] = False
     """Whether ``data`` is readout magnitude instead of probability."""
-
-    @property
-    def sorted_pairs(self) -> list:
-        return [
-            pair if isinstance(pair, tuple) else tuple(pair)
-            for pair in self._sorted_pairs
-        ]
-
-    @sorted_pairs.setter
-    def sorted_pairs(self, value):
-        self._sorted_pairs = value
-
-    @classmethod
-    def load(cls, path: Path):
-        """Generic load method."""
-        data_dict = cls.load_data(path, DATAFILE)
-        params = cls.load_params(path, DATAFILE)
-        pairs = params.pop("_sorted_pairs")
-        if data_dict is not None:
-            if params is not None:
-                instance = cls(data=data_dict, **params)
-            else:
-                instance = cls(data=data_dict)
-        elif params is not None:
-            instance = cls(**params)
-        instance.sorted_pairs = pairs
-        return instance
 
 
 def _aquisition(
@@ -181,14 +151,15 @@ def _aquisition(
         amplitude=amplitude,
         duration=duration,
         nshots=params.nshots,
+        frequency_order={
+            canonical(pair): order_pair(pair, platform) for pair in targets
+        },
     )
-
-    data.sorted_pairs = [order_pair(pair, platform) for pair in targets]
 
     # energy levels analysis, only shown in the report
     data.interaction_model = interaction.interaction_models(
         platform,
-        data.sorted_pairs,
+        list(data.frequency_order),
         params.native,
         amplitude_range=amplitude,
         strict=params.energy_levels_analysis_only,
@@ -199,7 +170,7 @@ def _aquisition(
     assert amplitude and duration
     sequence, sweepers_list, readout_ids = chevron_sequence(
         platform=platform,
-        ordered_pairs=data.sorted_pairs,
+        ordered_pairs=list(data.frequency_order.values()),
         amplitude=amplitude,
         duration=duration,
         parking=params.parking,
@@ -217,9 +188,9 @@ def _aquisition(
         averaging_mode=AveragingMode.CYCLIC,
     )
 
-    for pair in data.sorted_pairs:
-        data.data[pair[0], pair[1]] = np.stack(
-            [results[ro_id] for ro_id in readout_ids[pair]]
+    for pair, ordered_pair in data.frequency_order.items():
+        data.data[pair] = np.stack(
+            [results[ro_id] for ro_id in readout_ids[ordered_pair]]
         )
     return data
 
@@ -249,29 +220,25 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
     figures = []
     fitting_report = ""
 
-    # Data is stored under the frequency-ordered pair, but the report may pass
-    # the target in the platform's pair order.
-    reversed_target = (target[1], target[0])
-    data_target = target if target in data.sorted_pairs else reversed_target
-    # data acquired before the energy model was stored has no entry
-    if data_target in data.interaction_model:
+    target = canonical(target)
+    low, high = data.frequency_order[target]
+    # no entry if the model cannot be computed, e.g. missing calibration values
+    if target in data.interaction_model:
         gate_amplitude = None
-        if fit is not None and data_target in fit.amplitude:
-            gate_amplitude = fit.amplitude[data_target]
+        if fit is not None and target in fit.amplitude:
+            gate_amplitude = fit.amplitude[target]
         # energy levels analysis first, followed by the chevron
         figures.append(
             interaction.plot_two_qubits_state_energies(
-                model=data.interaction_model[data_target],
+                model=data.interaction_model[target],
                 native=data.native,
                 gate_amplitude=gate_amplitude,
                 # None when the model ignored the sweep (energy levels analysis only)
-                amplitude_sweep=data.interaction_model[data_target].get(
-                    "amplitude_sweep"
-                ),
+                amplitude_sweep=data.interaction_model[target].get("amplitude_sweep"),
             )
         )
 
-    if data_target not in data.data:
+    if target not in data.data:
         # not acquired: only the energy levels analysis is shown
         return figures, fitting_report
 
@@ -279,14 +246,14 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
         rows=1,
         cols=2,
         subplot_titles=(
-            f"Qubit {data_target[0]} - Low Frequency - Data",
-            f"Qubit {data_target[1]} - High Frequency - Data",
+            f"Qubit {low} - Low Frequency - Data",
+            f"Qubit {high} - High Frequency - Data",
         ),
         shared_xaxes="all",
     )
 
     amplitude, duration = np.arange(*data.amplitude), np.arange(*data.duration)
-    for i, _data in enumerate([data[data_target][0], data[data_target][1]]):
+    for i, _data in enumerate(data[target]):
         fig.add_trace(
             go.Heatmap(
                 x=duration,
@@ -298,8 +265,8 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
             col=1 + i,
         )
 
-    if fit is not None and data_target in fit:
-        amplitude0, duration0 = fit.amplitude[data_target], fit.duration[data_target]
+    if fit is not None and target in fit:
+        amplitude0, duration0 = fit.amplitude[target], fit.duration[target]
         x_range = [duration[0], duration[-1]]
         y_range = [amplitude[0], amplitude[-1]]
         lines = {
@@ -325,11 +292,11 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
 
         fitting_report = table_html(
             table_dict(
-                data_target[1],
+                high,
                 ["Resonance amplitude [a.u.]", f"{fit.native} duration [ns]"],
                 [
-                    fit.amplitude[data_target],
-                    np.round(fit.duration[data_target], 1),
+                    fit.amplitude[target],
+                    np.round(fit.duration[target], 1),
                 ],
             )
         )
@@ -362,17 +329,16 @@ def _plot(data: ChevronData, fit: ChevronResults | None, target: QubitPairId):
 def _update(
     results: ChevronResults, platform: CalibrationPlatform, target: QubitPairId
 ):
-    # Fit results use the acquisition order
-    reversed_target = (target[1], target[0])
-    if any(t in results for t in [target, reversed_target]):
-        result_target = target if target in results.amplitude else reversed_target
+    if target not in results:
+        return
 
-        getattr(update, f"{results.native}_duration")(
-            results.duration[result_target], platform, target
-        )
-        getattr(update, f"{results.native}_amplitude")(
-            results.amplitude[result_target], platform, target
-        )
+    pair = canonical(target)
+    getattr(update, f"{results.native}_duration")(
+        results.duration[pair], platform, target
+    )
+    getattr(update, f"{results.native}_amplitude")(
+        results.amplitude[pair], platform, target
+    )
 
 
 chevron = Protocol(_aquisition, _fit, _plot, _update, two_qubit_gates=True)
