@@ -12,6 +12,7 @@ from scipy import ndimage
 from scipy.optimize import OptimizeWarning, curve_fit
 
 from ...auto.operation import Parameters
+from ...calibration.dispersive import dressed_resonator_frequency
 from ..utils import (
     DISTANCE_XY,
     DISTANCE_Z,
@@ -344,9 +345,11 @@ def transmon_readout_frequency(
 ):
     r"""Approximation to flux dependent resonator frequency.
 
-    The formula holds in the transmon regime Ej / Ec >> 1.
+    It is the resonator frequency dressed by the qubit in its ground state, with the
+    transmon frequency given by :func:`transmon_frequency` (thus holding in the transmon
+    regime Ej / Ec >> 1).
 
-    See  https://arxiv.org/pdf/cond-mat/0703002.pdf for the complete formula.
+    See :func:`qibocal.calibration.dispersive.dressed_resonator_frequency`.
 
     Args:
          xi (float): bias of target qubit
@@ -375,10 +378,7 @@ def transmon_readout_frequency(
         crosstalk_element=crosstalk_element,
         charging_energy=charging_energy,
     )
-    return resonator_freq + g**2 * (
-        1 / (resonator_freq - qubit_frequency)
-        - 1 / (resonator_freq - qubit_frequency + charging_energy)
-    )
+    return dressed_resonator_frequency(resonator_freq, qubit_frequency, g)
 
 
 def filter_data(matrix_z: np.ndarray):
@@ -564,22 +564,28 @@ def ransac_fit(
     stop_probability: float = 0.999,
     random_state: int = 0,
     bounds: tuple[npt.ArrayLike, npt.ArrayLike] | None = None,
-) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_]]:
+    p0: npt.ArrayLike | None = None,
+    max_refinements: int = 1,
+) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.bool_], npt.NDArray[np.floating]]:
     """Fit a model to data using RANSAC, ignoring outliers.
 
     Repeatedly fits ``fit_function`` to minimal random subsets of the data (sized to the
-    function's degrees of freedom). Points with residual below ``residual_threshold``
-    are inliers. Candidate models are scored by summing the squared lengths of
-    consecutive inlier runs along the x-axis, favoring a continuous feature over
-    scattered noise.
+    function's degrees of freedom), starting from ``p0``, if given. Points with residual
+    below ``residual_threshold`` are inliers. Candidate models are scored by summing the
+    squared lengths of consecutive inlier runs along the x-axis, favoring a continuous
+    feature over scattered noise.
 
     The number of trials adapts dynamically based on the current inlier
     ratio, following the standard RANSAC stopping criterion, and is bounded by
     ``min_trials`` and ``max_trials``. A final least-squares refit is performed on the
-    best inlier set.
+    best inlier set. If ``max_refinements`` is above one, the inlier set is then updated
+    with the refined model, and refitted, until it is stable (at most
+    ``max_refinements`` refits). Thus, the result depends less on the random samples,
+    i.e. on the platform.
 
     Returns:
-        Tuple of (fit parameters, boolean array of inliers).
+        Tuple of (fit parameters, boolean array of inliers, covariance of the fit
+        parameters).
     """
     # A fixed seed makes debugging and regression tests reproducible. RandomState's
     # output is guaranteed to be stable across numpy versions:
@@ -639,6 +645,7 @@ def ransac_fit(
                     fit_function,
                     xvals[subset],
                     yvals[subset],
+                    p0=p0,
                     method=method,
                     **fit_kwargs,
                 )
@@ -682,18 +689,26 @@ def ransac_fit(
             f"inliers (residual_threshold={residual_threshold})."
         )
 
-    # Finally optimize by doing a least-squares fit to the best set of inliers.
-    popt, _ = curve_fit(
-        fit_function,
-        xvals[best_inliers],
-        yvals[best_inliers],
-        p0=best_params,
-        method=method,
-        maxfev=100000,
-        **fit_kwargs,
-    )
+    # Finally optimize by doing a least-squares fit to the best set of inliers, updated
+    # with the refined model until it is stable.
+    def refit(inliers, p0):
+        return curve_fit(
+            fit_function,
+            xvals[inliers],
+            yvals[inliers],
+            p0=p0,
+            method=method,
+            maxfev=100000,
+            **fit_kwargs,
+        )
 
-    # These are for visualization in the plot only
-    inliers_mask = best_inliers
+    inliers = best_inliers
+    popt, pcov = refit(inliers, best_params)
+    for _ in range(max_refinements - 1):
+        refined = np.abs(yvals - fit_function(xvals, *popt)) < residual_threshold
+        if np.array_equal(refined, inliers) or refined.sum() < function_dof:
+            break
+        inliers = refined
+        popt, pcov = refit(inliers, popt)
 
-    return popt, inliers_mask
+    return popt, inliers, pcov

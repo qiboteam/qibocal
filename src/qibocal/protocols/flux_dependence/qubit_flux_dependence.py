@@ -299,7 +299,7 @@ def _fit(data: QubitFluxData) -> QubitFluxResults:
         )
 
         try:
-            popt, inliers_mask = utils.ransac_fit(
+            popt, inliers_mask, _ = utils.ransac_fit(
                 peak_biases,
                 peak_frequencies,
                 fit_function=_fit_function(data, qubit),
